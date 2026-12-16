@@ -2073,6 +2073,8 @@
     const isUsEquity = cfg.group === 'us_equity';
     const isRdpu = cfg.name === 'RDPU';
     const isBonds = cfg.name === 'Bonds';
+    const isUsdCash = cfg.subGroup === 'usd_cash';
+    const isGold = cfg.name === 'Gold';
     const todayIso = opts.asOfDate || getTodayIso();
     const txNewestFirst = getTransactionsForAsset(cfg.name);
     // Replay chronologically (oldest first) for accurate average cost & realized P/L
@@ -2153,7 +2155,7 @@
         }
       } else if (tx.action_type === 'sell') {
         const netProceedsIdr = Math.max(0, toNum(tx.total_idr, 0) - toNum(tx.fee_idr, 0));
-        if ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds) && isSellToCash(tx)) {
+        if ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds || isUsdCash || isGold) && isSellToCash(tx)) {
           withdrawnToCashIdr += netProceedsIdr;
         }
         if (isRdpu) {
@@ -2267,13 +2269,14 @@
         const divIdr = toNum(tx.total_idr, 0);
         h.dividendIdr += divIdr;
         totalDividendIdr += divIdr;
-        if ((isUsEquity || isBonds) && isToCash(tx)) {
+        if ((isUsEquity || isBonds || isUsdCash) && isToCash(tx)) {
           withdrawnToCashIdr += divIdr;
         }
       }
     });
 
-    const effectiveUsdRate = (liveUsdRate && isFinite(liveUsdRate) && liveUsdRate > 1000)
+    const hasLiveFx = Boolean(liveUsdRate && isFinite(liveUsdRate) && liveUsdRate > 1000);
+    const effectiveUsdRate = hasLiveFx
       ? Number(liveUsdRate)
       : (lastKnownFxRate > 1000 ? lastKnownFxRate : DEFAULT_USD_RATE);
 
@@ -2292,7 +2295,7 @@
       const isActive = cfg.subGroup === 'idr_fund' ? h.costIdr > 0 : h.qty > 1e-10;
       if (!isActive) return;
 
-      const manualVal = (isBtc || isRdpu || isBonds) ? null : getManualPrice(cfg.name, h.ticker);
+      const manualVal = (isBtc || isRdpu || isBonds || isUsdCash) ? null : getManualPrice(cfg.name, h.ticker);
       let avgPrice = 0;
       let currentPrice = 0;
       let marketValueIdr = 0;
@@ -2338,9 +2341,11 @@
           currentPrice = hasManualPrice ? manualVal : avgPrice;
         }
         marketValueIdr = h.qty * currentPrice;
-      } else if (cfg.subGroup === 'usd_cash') {
+      } else if (isUsdCash) {
         avgPrice = h.qty > 0 ? h.costIdr / h.qty : effectiveUsdRate;
-        currentPrice = hasManualPrice ? manualVal : effectiveUsdRate;
+        currentPrice = effectiveUsdRate;
+        hasLivePrice = hasLiveFx;
+        hasManualPrice = false;
         marketValueUsd = h.qty;
         marketValueIdr = h.qty * currentPrice;
       } else if (isRdpu) {
@@ -2430,7 +2435,7 @@
     const allocatedIdr = typeof opts.allocatedIdr === 'number' && isFinite(opts.allocatedIdr)
       ? Math.round(opts.allocatedIdr)
       : Math.round(toNum(hooks.getAssetAllocation(cfg.name), 0));
-    const rdnDividendBonus = (isSahamId || isUsEquity || isBonds) ? totalDividendIdr : 0;
+    const rdnDividendBonus = (isSahamId || isUsEquity || isBonds || isUsdCash) ? totalDividendIdr : 0;
     const rawAvailableBalanceIdr = Math.round(allocatedIdr - totalModalIdr + totalRealizedPlIdr + rdnDividendBonus - withdrawnToCashIdr);
     const availableBalanceIdr = Math.max(0, rawAvailableBalanceIdr);
     const totalCombinedValueIdr = Math.round(availableBalanceIdr + totalEquityIdr);
@@ -2454,7 +2459,7 @@
       dividendIdr: Math.round(totalDividendIdr),
       totalRealizedAndDivIdr,
       effectiveUsdRate,
-      livePriceUsed: isBtc ? (btcLivePrice !== null) : (isSahamId ? anyIdxLivePrice : (isUsEquity ? anyUsLivePrice : false)),
+      livePriceUsed: isBtc ? (btcLivePrice !== null) : (isSahamId ? anyIdxLivePrice : (isUsEquity ? anyUsLivePrice : (isUsdCash ? hasLiveFx : false))),
       btcMarket: isBtc ? getBtcMarketState() : null,
       idxMarket: isSahamId ? getIdxMarketState() : null,
       usMarket: isUsEquity ? getUsMarketState() : null,

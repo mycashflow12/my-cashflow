@@ -1354,6 +1354,33 @@
       }
     }
 
+    // Sync USD Cash & Gold valuation (Saldo Tersedia + Nilai Pasar Aktif) & Sisa Kas transfer
+    ['USD Cash', 'Gold'].forEach((extraAssetName) => {
+      const entry = byInstrument.get(extraAssetName);
+      if (!entry || !window.AssetJournalStore) return;
+      const aData = window.AssetJournalStore.computeAssetPortfolio(extraAssetName, state.fx.rate, {
+        allocatedIdr: entry.amount
+      });
+      if (aData.transactions.length > 0) {
+        const allocated = entry.amount;
+        const displayValue = aData.totalCombinedValueIdr;
+        const delta = displayValue - allocated;
+        const allocBase = (aData.totalModalIdr || 0) + (aData.availableBalanceIdr || 0);
+        const allocPlPct = allocBase > 0 ? (aData.unrealizedPlIdr || 0) / allocBase : 0;
+        entry.amount = displayValue;
+        entry.btcLiveMeta = {
+          hasActivePosition: aData.holdings.length > 0,
+          unrealizedPlPct: allocPlPct,
+          unrealizedPlIdr: aData.unrealizedPlIdr,
+          livePriceUsed: aData.livePriceUsed
+        };
+        if (aData.withdrawnToCashIdr > 0) {
+          totalCashWithInitial += aData.withdrawnToCashIdr;
+        }
+        cumulative += (delta + aData.withdrawnToCashIdr);
+      }
+    });
+
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition));
 
@@ -2652,6 +2679,16 @@
                         <div class="instrument-val-stack">
                           <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
                           <span class="instrument-sub-val tabular">${usdSubValHtml}</span>
+                          ${inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition ? (() => {
+                            const plPct = (inst.btcLiveMeta.unrealizedPlPct || 0) * 100;
+                            const isNeg = inst.btcLiveMeta.unrealizedPlIdr < 0;
+                            const isPos = inst.btcLiveMeta.unrealizedPlIdr > 0;
+                            const arrow = isNeg ? '▼' : '▲';
+                            const sign = isPos ? '+' : (isNeg ? '-' : '');
+                            const cls = isNeg ? 'is-neg' : (isPos ? 'is-pos' : 'is-flat');
+                            const pctStr = Math.abs(plPct).toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+                            return `<span class="instrument-pl-sub ${cls} tabular">${arrow} ${sign}${pctStr}%</span>`;
+                          })() : ''}
                         </div>
                       ` : (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition ? `
                         <div class="instrument-val-stack">
@@ -5093,6 +5130,8 @@
         formatRp,
         escapeHtml,
         getUsdRate: () => state.fx.rate || 16000,
+        getFxState: () => ({ ...state.fx }),
+        refreshUsdRate: (force) => fetchUsdToIdr(Boolean(force)),
         getHideBalance: () => state.hideBalance,
         getAuthUser: () => state.auth.user,
         onBackToHome: () => {
