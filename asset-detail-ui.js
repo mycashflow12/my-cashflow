@@ -19,6 +19,7 @@
     refreshUsdRate: () => {},
     getHideBalance: () => false,
     getAuthUser: () => null,
+    getAssetAllocationHistory: () => [],
     onBackToHome: () => {}
   };
 
@@ -1410,6 +1411,161 @@
   }
 
   // --------------------------------------------------------------------------
+  // Dedicated Emergency Fund ("Kas Siaga") View Render
+  // --------------------------------------------------------------------------
+
+  function renderEmergencyFundView(data, syncBadge, syncClass) {
+    const store = global.AssetJournalStore;
+    const cfg = data.config;
+    const currentBal = Math.round(Number(data.currentBalanceIdr) || 0);
+    const totalIn = Math.round(Number(data.allocatedIdr) || 0);
+    const totalUsed = Math.round(Number(data.totalUsedIdr) || 0);
+
+    const allocHistory = (typeof ctx.getAssetAllocationHistory === 'function')
+      ? (ctx.getAssetAllocationHistory(data.assetName) || [])
+      : [];
+
+    const mutations = [];
+    allocHistory.forEach((item) => {
+      mutations.push({
+        kind: 'in',
+        id: item.id,
+        label: item.label,
+        subLabel: item.subLabel,
+        dateIso: item.dateIso || '0000-00-00',
+        dateText: item.dateText || '-',
+        amount: Math.round(Number(item.amount) || 0),
+        createdAt: ''
+      });
+    });
+
+    (data.transactions || []).forEach((tx) => {
+      const cleanNote = (store && store.stripInternalTags) ? store.stripInternalTags(tx.note) : (tx.note || '');
+      mutations.push({
+        kind: 'out',
+        id: tx.id,
+        label: cleanNote || 'Penggunaan Dana Darurat',
+        subLabel: 'Penggunaan kas siaga',
+        dateIso: tx.tx_date || '0000-00-00',
+        dateText: formatDateId(tx.tx_date),
+        amount: Math.round(Number(tx.total_idr) || 0),
+        createdAt: tx.created_at || ''
+      });
+    });
+
+    mutations.sort((a, b) => {
+      const d = String(b.dateIso).localeCompare(String(a.dateIso));
+      if (d !== 0) return d;
+      if (a.kind !== b.kind) return a.kind === 'out' ? -1 : 1;
+      return String(b.createdAt).localeCompare(String(a.createdAt));
+    });
+
+    const listHtml = mutations.length
+      ? `<div class="ad-tx-list">${mutations.map((m) => {
+          const isOut = m.kind === 'out';
+          const badgeClass = isOut ? 'is-sell' : 'is-buy';
+          const badgeText = isOut ? 'DIGUNAKAN' : 'MASUK';
+          const amountClass = isOut ? 'is-neg' : 'is-pos';
+          const amountSign = isOut ? '-' : '+';
+          const amountDisplay = `${amountSign}${maskMoney(ctx.formatRp(m.amount))}`;
+
+          return `
+            <article class="ad-tx-card">
+              <div class="ad-tx-main">
+                <div class="ad-tx-top">
+                  <div class="ad-tx-badges">
+                    <span class="ad-action-pill ${badgeClass}">${badgeText}</span>
+                    <span class="ad-tx-ticker">${ctx.escapeHtml(m.label)}</span>
+                  </div>
+                  <span class="ad-tx-date tabular">${ctx.escapeHtml(m.dateText)}</span>
+                </div>
+                <div class="ad-tx-mid">
+                  <div class="ad-tx-info">
+                    <span class="ad-tx-detail">${ctx.escapeHtml(m.subLabel)}</span>
+                  </div>
+                  <div class="ad-tx-amount-col tabular">
+                    <span class="ad-tx-total ${amountClass}">${ctx.escapeHtml(amountDisplay)}</span>
+                  </div>
+                </div>
+              </div>
+              ${isOut ? `
+                <div class="ad-tx-actions">
+                  <button type="button" class="ad-tx-btn" data-ad-action="edit-tx" data-tx-id="${ctx.escapeHtml(m.id)}">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                    Edit
+                  </button>
+                  <button type="button" class="ad-tx-btn is-danger" data-ad-action="delete-tx" data-tx-id="${ctx.escapeHtml(m.id)}">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                    Hapus
+                  </button>
+                </div>
+              ` : ''}
+            </article>
+          `;
+        }).join('')}</div>`
+      : `
+        <div class="ad-empty-card card">
+          <h4 class="ad-empty-title">Belum Ada Riwayat Mutasi</h4>
+          <p class="ad-empty-desc">
+            Saldo Dana Darurat akan masuk otomatis setiap kali Anda mengalokasikan dana di menu Cashflow/Alokasi. Gunakan tombol <strong>+ Catat</strong> untuk mencatat dana yang digunakan.
+          </p>
+        </div>
+      `;
+
+    return `
+      <div class="stack-md ad-page">
+        <div class="ad-topbar">
+          <button type="button" class="ad-back-btn" data-ad-action="back-home" aria-label="Kembali ke Home">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><polyline points="12 19 5 12 12 5"/></svg>
+            <span>Home</span>
+          </button>
+
+          <div class="ad-title-center">
+            <span class="ad-asset-dot" style="background:${cfg.accentColor}"></span>
+            <h1 class="ad-asset-title">${ctx.escapeHtml(data.assetName)}</h1>
+          </div>
+
+          <span class="ad-sync-pill ${syncClass}">${ctx.escapeHtml(syncBadge)}</span>
+        </div>
+
+        <section class="ad-summary-card">
+          <div class="ad-summary-head">
+            <span class="ad-group-chip">${ctx.escapeHtml(cfg.groupLabel || 'Kas Siaga')}</span>
+            <button type="button" class="ad-quick-add-btn" data-ad-action="add-tx">+ Catat</button>
+          </div>
+
+          <div class="ad-hero-equity">
+            <span class="ad-hero-label">Saldo Saat Ini</span>
+            <div class="ad-hero-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(currentBal)))}</div>
+          </div>
+
+          <div class="ad-summary-grid">
+            <div class="ad-stat-box">
+              <span class="ad-stat-label">Total Masuk (Alokasi)</span>
+              <span class="ad-stat-val is-pos tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(totalIn)))}</span>
+            </div>
+
+            <div class="ad-stat-box">
+              <span class="ad-stat-label">Total Digunakan</span>
+              <span class="ad-stat-val ${totalUsed > 0 ? 'is-neg' : 'is-flat'} tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(totalUsed)))}</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="ad-subtab-panel">
+          <div class="ad-journal-bar">
+            <span class="ad-journal-count">Riwayat Mutasi (${mutations.length})</span>
+            <button type="button" class="btn-primary ad-btn-add" data-ad-action="add-tx">
+              + Catat
+            </button>
+          </div>
+          ${listHtml}
+        </section>
+      </div>
+    `;
+  }
+
+  // --------------------------------------------------------------------------
   // Main View Render
   // --------------------------------------------------------------------------
 
@@ -1429,12 +1585,18 @@
     const isBonds = cfg.name === 'Bonds';
     const isUsdCash = cfg.subGroup === 'usd_cash';
     const isGold = cfg.name === 'Gold';
+    const isEmergencyFund = Boolean(data.isEmergencyFund || cfg.subGroup === 'emergency_cash' || cfg.name === 'Dana Darurat');
     const hasRdnFlow = isBtc || isSahamId || isUsEquity || isRdpu || isBonds || isUsdCash || isGold;
     const user = ctx.getAuthUser();
     const syncBadge = user
       ? (data.pendingCount > 0 ? 'Menunggu Sync' : 'Cloud Sync')
       : 'Lokal';
     const syncClass = user ? (data.pendingCount > 0 ? 'is-pending' : 'is-cloud') : 'is-local';
+
+    if (isEmergencyFund) {
+      root.innerHTML = renderEmergencyFundView(data, syncBadge, syncClass);
+      return;
+    }
 
     const unPlClass = data.unrealizedPlIdr > 0 ? 'is-pos' : (data.unrealizedPlIdr < 0 ? 'is-neg' : 'is-flat');
     const heroEquityVal = hasRdnFlow
@@ -2180,12 +2342,159 @@
   }
 
   // --------------------------------------------------------------------------
+  // Modal: Dedicated Emergency Fund Usage ("Digunakan") Form
+  // --------------------------------------------------------------------------
+
+  function openEmergencyUsageModal(editTx = null) {
+    const store = global.AssetJournalStore;
+    const cfg = store.getAssetConfig(uiState.assetName);
+    const isEdit = Boolean(editTx);
+    const liveFx = Math.round(ctx.getUsdRate() || 16000);
+    const currentData = store.computeAssetPortfolio(cfg.name, liveFx);
+    const prevUsedIdr = (isEdit && editTx.action_type === 'sell')
+      ? Math.round(Number(editTx.total_idr) || 0)
+      : 0;
+    const maxUsableIdr = Math.max(0, (currentData.currentBalanceIdr || 0) + prevUsedIdr);
+
+    const dateVal = isEdit && editTx.tx_date ? editTx.tx_date : getTodayIso();
+    const amountVal = isEdit && editTx.total_idr
+      ? Math.round(Number(editTx.total_idr) || 0).toLocaleString('id-ID')
+      : '';
+    const noteVal = isEdit
+      ? ((store && store.stripInternalTags) ? store.stripInternalTags(editTx.note) : (editTx.note || ''))
+      : '';
+
+    ctx.openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">${isEdit ? 'Edit Penggunaan Dana Darurat' : 'Catat Penggunaan Dana Darurat'}</h3>
+        <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
+      </div>
+
+      <form id="ad-em-usage-form" class="ad-form">
+        <div class="ad-em-type-bar">
+          <span class="ad-action-pill is-sell">DIGUNAKAN</span>
+          <span class="ad-em-type-desc">Mengurangi saldo Dana Darurat</span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="ad-em-date">Tanggal</label>
+          <input id="ad-em-date" class="form-input tabular" type="date" value="${ctx.escapeHtml(dateVal)}" required />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="ad-em-amount">Nominal (Rp)</label>
+          <div class="ad-input-wrap">
+            <span class="ad-input-prefix">Rp</span>
+            <input id="ad-em-amount" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+              placeholder="cth: 1.500.000" value="${ctx.escapeHtml(amountVal)}" required autocomplete="off" />
+          </div>
+          <span class="ad-field-hint tabular">Saldo tersedia: <strong>${ctx.escapeHtml(ctx.formatRp(maxUsableIdr))}</strong></span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="ad-em-note">Keterangan</label>
+          <input id="ad-em-note" class="form-input" type="text"
+            placeholder="cth: Biaya berobat, servis kendaraan, perbaikan darurat"
+            value="${ctx.escapeHtml(noteVal)}" autocomplete="off" />
+        </div>
+
+        <div id="ad-em-error" class="ad-form-error" style="display:none;"></div>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+          <button type="submit" id="ad-em-submit" class="btn-primary" style="flex:1">
+            ${isEdit ? 'Simpan Perubahan' : 'Simpan'}
+          </button>
+        </div>
+      </form>
+    `);
+
+    const amountEl = document.getElementById('ad-em-amount');
+    const dateEl = document.getElementById('ad-em-date');
+    const noteEl = document.getElementById('ad-em-note');
+    const errorEl = document.getElementById('ad-em-error');
+
+    const showErr = (msg) => {
+      if (!errorEl) return;
+      errorEl.textContent = msg;
+      errorEl.style.display = msg ? 'block' : 'none';
+    };
+
+    if (amountEl) {
+      amountEl.addEventListener('input', () => {
+        formatIdrLive(amountEl);
+        showErr('');
+      });
+      setTimeout(() => { amountEl.focus(); }, 60);
+    }
+
+    const form = document.getElementById('ad-em-usage-form');
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const amountIdr = Math.round(parseIdrInput(amountEl ? amountEl.value : ''));
+        const txDate = (dateEl && dateEl.value) ? dateEl.value : getTodayIso();
+        const noteText = (noteEl && noteEl.value) ? noteEl.value.trim() : '';
+
+        if (!isFinite(amountIdr) || amountIdr <= 0) {
+          showErr('Masukkan nominal lebih dari Rp 0.');
+          if (amountEl) amountEl.focus();
+          return;
+        }
+        if (maxUsableIdr <= 0) {
+          showErr('Saldo Dana Darurat saat ini Rp 0. Tambahkan alokasi terlebih dahulu di Cashflow/Alokasi.');
+          return;
+        }
+        if (amountIdr > maxUsableIdr) {
+          showErr(`Nominal melebihi saldo tersedia (${ctx.formatRp(maxUsableIdr)}).`);
+          if (amountEl) amountEl.focus();
+          return;
+        }
+
+        const submitBtn = document.getElementById('ad-em-submit');
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Menyimpan...';
+        }
+
+        const payload = {
+          asset_name: cfg.name,
+          action_type: 'sell',
+          ticker: cfg.defaultTicker || 'DANA DARURAT',
+          quantity: 1,
+          price_per_unit: amountIdr,
+          fx_rate_idr: 1,
+          total_idr: amountIdr,
+          fee_idr: 0,
+          currency: 'IDR',
+          tx_date: txDate,
+          note: noteText
+        };
+
+        if (isEdit) {
+          await store.updateTransaction(editTx.id, payload);
+        } else {
+          await store.createTransaction(payload);
+        }
+
+        ctx.closeModal();
+        render();
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // Modal: Adaptive Add / Edit Transaction Form
   // --------------------------------------------------------------------------
 
   function openTransactionModal(editTx = null) {
     const store = global.AssetJournalStore;
     const cfg = store.getAssetConfig(uiState.assetName);
+    if (cfg.name === 'Dana Darurat' || cfg.subGroup === 'emergency_cash') {
+      openEmergencyUsageModal(editTx);
+      return;
+    }
     const isBtc = cfg.name === 'BTC';
     const isSahamId = cfg.group === 'saham_id';
     const isUsEquity = cfg.group === 'us_equity';
@@ -4372,19 +4681,21 @@
     const tx = list.find((t) => t.id === txId);
     if (!tx) return;
 
-    const actionText = tx.action_type === 'buy' ? 'Beli' : (tx.action_type === 'sell' ? 'Jual' : 'Dividen/Kupon');
+    const isEmergency = uiState.assetName === 'Dana Darurat';
+    const actionText = isEmergency
+      ? 'Digunakan'
+      : (tx.action_type === 'buy' ? 'Beli' : (tx.action_type === 'sell' ? 'Jual' : 'Dividen/Kupon'));
 
     ctx.openModal(`
       <div class="sheet-handle"></div>
       <div class="sheet-head">
-        <h3 class="sheet-title">Hapus Transaksi?</h3>
+        <h3 class="sheet-title">${isEmergency ? 'Hapus Catatan Penggunaan?' : 'Hapus Transaksi?'}</h3>
         <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
       </div>
       <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;line-height:1.5;">
-        Hapus catatan <strong>${ctx.escapeHtml(actionText)} ${ctx.escapeHtml(tx.ticker)}</strong> tanggal
-        <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai
-        <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>?
-        Portofolio Aktif akan otomatis dihitung ulang.
+        ${isEmergency
+          ? `Hapus catatan <strong>Digunakan</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Saldo Dana Darurat akan otomatis dikembalikan.`
+          : `Hapus catatan <strong>${ctx.escapeHtml(actionText)} ${ctx.escapeHtml(tx.ticker)}</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Portofolio Aktif akan otomatis dihitung ulang.`}
       </p>
       <div class="sheet-footer">
         <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>

@@ -130,12 +130,12 @@
     'Dana Darurat': {
       name: 'Dana Darurat',
       group: 'fixed_cash',
-      subGroup: 'idr_fund',
-      groupLabel: 'Dana Darurat',
+      subGroup: 'emergency_cash',
+      groupLabel: 'Kas Siaga',
       currency: 'IDR',
       unitLabel: 'Unit',
       lotMultiplier: 1,
-      hasTicker: true,
+      hasTicker: false,
       tickerOptional: true,
       tickerLabel: 'Tempat Simpan / Bank (opsional)',
       tickerPlaceholder: 'cth: SeaBank, BCA, Deposito, RDPU',
@@ -2075,8 +2075,56 @@
     const isBonds = cfg.name === 'Bonds';
     const isUsdCash = cfg.subGroup === 'usd_cash';
     const isGold = cfg.name === 'Gold';
+    const isEmergencyFund = cfg.name === 'Dana Darurat' || cfg.subGroup === 'emergency_cash';
     const todayIso = opts.asOfDate || getTodayIso();
     const txNewestFirst = getTransactionsForAsset(cfg.name);
+
+    if (isEmergencyFund) {
+      const allocatedIdr = typeof opts.allocatedIdr === 'number' && isFinite(opts.allocatedIdr)
+        ? Math.round(opts.allocatedIdr)
+        : Math.round(toNum(hooks.getAssetAllocation(cfg.name), 0));
+      const usageTransactions = txNewestFirst.filter((t) => t.action_type === 'sell');
+      const totalUsedIdr = Math.round(
+        usageTransactions.reduce((sum, t) => sum + Math.max(0, toNum(t.total_idr, 0)), 0)
+      );
+      const currentBalanceIdr = Math.round(allocatedIdr - totalUsedIdr);
+      const fxFallback = (liveUsdRate && isFinite(liveUsdRate) && liveUsdRate > 1000)
+        ? Number(liveUsdRate)
+        : DEFAULT_USD_RATE;
+      return {
+        assetName: cfg.name,
+        config: cfg,
+        isEmergencyFund: true,
+        allocatedIdr,
+        totalUsedIdr,
+        currentBalanceIdr,
+        availableBalanceIdr: Math.max(0, currentBalanceIdr),
+        rawAvailableBalanceIdr: currentBalanceIdr,
+        withdrawnToCashIdr: 0,
+        totalCombinedValueIdr: currentBalanceIdr,
+        totalModalIdr: 0,
+        totalEquityIdr: 0,
+        totalEquityUsd: null,
+        unrealizedPlIdr: 0,
+        unrealizedPlPct: 0,
+        realizedPlIdr: 0,
+        dividendIdr: 0,
+        totalRealizedAndDivIdr: 0,
+        effectiveUsdRate: fxFallback,
+        livePriceUsed: false,
+        btcMarket: null,
+        idxMarket: null,
+        usMarket: null,
+        rdpuSip: null,
+        rdpuSipDue: false,
+        buyTxCount: 0,
+        singleBuyTx: null,
+        holdings: [],
+        transactions: usageTransactions,
+        pendingCount: pendingQueue.upserts.length + pendingQueue.deletes.length
+      };
+    }
+
     // Replay chronologically (oldest first) for accurate average cost & realized P/L
     const txChrono = [...txNewestFirst].reverse();
 

@@ -1330,6 +1330,56 @@
     return Math.round(total);
   }
 
+  function getAssetAllocationHistory(assetName) {
+    const target = normalizeLegacyLabel(assetName).toLowerCase();
+    const history = [];
+    const initAssetsList = Array.isArray(state.initialAssets && state.initialAssets.assets)
+      ? state.initialAssets.assets
+      : [];
+    initAssetsList.forEach((item, idx) => {
+      if (!item) return;
+      if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
+      if (normalizeLegacyLabel(item.name).toLowerCase() !== target) return;
+      const amt = Math.round(Number(item.amount) || 0);
+      if (amt <= 0) return;
+      const noteText = typeof item.note === 'string' ? item.note.trim() : '';
+      history.push({
+        id: `init_${item.id || idx}`,
+        source: 'initial',
+        label: 'Saldo Awal',
+        subLabel: noteText ? `Aset Awal · ${noteText}` : 'Otomatis dari Aset Awal',
+        dateIso: '0000-00-00',
+        dateText: 'Aset Awal',
+        amount: amt
+      });
+    });
+
+    (Array.isArray(state.months) ? state.months : []).forEach((m) => {
+      (Array.isArray(m.allocations) ? m.allocations : []).forEach((item, idx) => {
+        if (!item) return;
+        if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
+        if (normalizeLegacyLabel(item.name).toLowerCase() !== target) return;
+        const amt = Math.round(Number(item.amount) || 0);
+        if (amt <= 0) return;
+        const yyyy = String(m.year || 0).padStart(4, '0');
+        const mm = String(m.month || 1).padStart(2, '0');
+        const periodLabel = m.label || `${mm}/${yyyy}`;
+        const noteText = typeof item.note === 'string' ? item.note.trim() : '';
+        history.push({
+          id: `alloc_${m.id}_${item.id || idx}`,
+          source: 'allocation',
+          label: `Alokasi ${periodLabel}`,
+          subLabel: noteText ? `Cashflow/Alokasi · ${noteText}` : 'Otomatis dari Cashflow/Alokasi',
+          dateIso: `${yyyy}-${mm}-01`,
+          dateText: periodLabel,
+          amount: amt
+        });
+      });
+    });
+
+    return history;
+  }
+
   function computePortfolioSummary() {
     const byInstrument = new Map();
     const monthlySeries = [];
@@ -1407,7 +1457,7 @@
       });
     });
 
-    const pureModalTotal = cumulative;
+    let pureModalTotal = cumulative;
     let totalCashWithInitial = totalNetCashAll + initialCash;
 
     // Sync BTC realtime valuation (Saldo Tersedia + Equity Live) & Sisa Kas transfer
@@ -1580,6 +1630,26 @@
       }
     });
 
+    // Sync Dana Darurat (Kas Siaga): Saldo = Total Alokasi Masuk - Total Digunakan
+    // Tetap masuk dalam Total Aset di Home, tetapi dikecualikan dari Total PnL & totalLiveDelta
+    const emergencyEntry = byInstrument.get('Dana Darurat');
+    if (emergencyEntry && window.AssetJournalStore) {
+      const emData = window.AssetJournalStore.computeAssetPortfolio('Dana Darurat', state.fx.rate, {
+        allocatedIdr: emergencyEntry.amount
+      });
+      const usedIdr = emData.totalUsedIdr || 0;
+      if (emData.allocatedIdr > 0 || usedIdr > 0) {
+        emergencyEntry.hasEmergencyHistory = true;
+      }
+      if (usedIdr > 0) {
+        const nextBal = Math.round(emergencyEntry.amount - usedIdr);
+        const delta = nextBal - emergencyEntry.amount;
+        emergencyEntry.amount = nextBal;
+        cumulative += delta;
+        pureModalTotal += delta;
+      }
+    }
+
     // Enrich monthlySeries with Total Equity (live for current month, frozen snapshot or Modal fallback for past months)
     const totalLiveDelta = cumulative - pureModalTotal;
     const nowDate = new Date();
@@ -1629,7 +1699,7 @@
     const totalInvestPnlPct = totalInvestModalIdr > 0 ? (totalInvestPnlIdr / totalInvestModalIdr) : 0;
 
     const instruments = Array.from(byInstrument.values())
-      .filter((inst) => inst.amount > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition));
+      .filter((inst) => inst.amount > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition) || inst.hasEmergencyHistory);
 
     if (state.months.length > 0 || initialCash !== 0) {
       instruments.push({
@@ -5786,6 +5856,7 @@
         refreshUsdRate: (force) => fetchUsdToIdr(Boolean(force)),
         getHideBalance: () => state.hideBalance,
         getAuthUser: () => state.auth.user,
+        getAssetAllocationHistory,
         onBackToHome: () => {
           state.activeTab = 'overview';
           renderAll();

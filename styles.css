@@ -4772,6 +4772,41 @@ button, input, select {
   color: var(--ink-primary);
 }
 
+.ad-tx-total.is-pos {
+  color: var(--emerald-dark, #059669);
+}
+
+.ad-tx-total.is-neg {
+  color: var(--red-primary, #DC2626);
+}
+
+.ad-em-type-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid rgba(239, 68, 68, 0.16);
+}
+
+.ad-em-type-desc {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.ad-form-error {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  color: var(--red-primary, #DC2626);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .ad-tx-usd {
   font-size: 11px;
   font-weight: 600;
