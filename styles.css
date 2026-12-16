@@ -2892,67 +2892,6 @@ button, input, select {
   box-shadow: 0 6px 16px rgba(239, 68, 68, 0.34);
 }
 
-/* Toast Notification */
-.toast {
-  position: fixed;
-  left: 50%;
-  bottom: calc(var(--nav-height) + var(--safe-bottom) + 16px);
-  transform: translateX(-50%) translateY(16px);
-  z-index: 80;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  max-width: calc(100vw - 24px);
-  background: var(--ink-primary);
-  color: #FFFFFF;
-  font-size: 12.5px;
-  font-weight: 600;
-  padding: 10px 16px;
-  border-radius: var(--radius-full);
-  box-shadow: var(--shadow-md);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease, transform 0.2s ease;
-  white-space: nowrap;
-}
-
-.toast.show {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
-
-.toast.show.has-action {
-  pointer-events: auto;
-  padding: 8px 10px 8px 16px;
-}
-
-.toast-msg {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.toast-action-btn {
-  flex-shrink: 0;
-  border: 0;
-  background: #60A5FA;
-  color: #0F172A;
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 800;
-  padding: 6px 12px;
-  border-radius: var(--radius-full);
-  cursor: pointer;
-  transition: background 0.15s ease, transform 0.12s ease;
-}
-
-.toast-action-btn:hover {
-  background: #93C5FD;
-}
-
-.toast-action-btn:active {
-  transform: scale(0.95);
-}
-
 /* Empty State */
 .empty-state {
   text-align: center;
@@ -3584,10 +3523,6 @@ button, input, select {
 
   .month-preview-list {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .toast {
-    bottom: 24px;
   }
 }
 

@@ -1680,40 +1680,8 @@
   // Toast Helper
   // ==========================================================================
 
-  let toastTimer = null;
-  function showToast(msg, opts = {}) {
-    const el = document.getElementById('toast');
-    if (!el) return;
-    el.innerHTML = '';
-
-    const textSpan = document.createElement('span');
-    textSpan.className = 'toast-msg';
-    textSpan.textContent = msg;
-    el.appendChild(textSpan);
-
-    const hasAction = Boolean(opts && opts.actionLabel && typeof opts.onAction === 'function');
-    el.classList.toggle('has-action', hasAction);
-
-    if (hasAction) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'toast-action-btn';
-      btn.textContent = opts.actionLabel;
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        clearTimeout(toastTimer);
-        el.classList.remove('show');
-        opts.onAction();
-      });
-      el.appendChild(btn);
-    }
-
-    el.classList.add('show');
-    clearTimeout(toastTimer);
-    const duration = (opts && Number(opts.duration)) || (hasAction ? 7000 : 2400);
-    toastTimer = setTimeout(() => {
-      el.classList.remove('show');
-    }, duration);
+  function showToast() {
+    // Toast notifications disabled
   }
 
   // ==========================================================================
