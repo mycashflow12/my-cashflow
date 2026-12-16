@@ -1385,6 +1385,43 @@ button, input, select {
   flex-shrink: 0;
 }
 
+.btn-undo-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7.5px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  font-family: inherit;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-blue);
+  background: var(--bg-blue-wash);
+  color: var(--blue-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: background 0.16s ease, transform 0.12s ease, box-shadow 0.16s ease;
+}
+
+.btn-undo-inline:hover {
+  background: #DBEAFE;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.16);
+}
+
+.btn-undo-inline:active {
+  transform: scale(0.96);
+}
+
+@media (max-width: 420px) {
+  .btn-undo-inline {
+    padding: 7.5px 9px;
+  }
+
+  .btn-undo-inline .btn-undo-label {
+    display: none;
+  }
+}
+
 .month-pills {
   display: flex;
   align-items: center;
@@ -2813,6 +2850,10 @@ button, input, select {
   bottom: calc(var(--nav-height) + var(--safe-bottom) + 16px);
   transform: translateX(-50%) translateY(16px);
   z-index: 80;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
   background: var(--ink-primary);
   color: #FFFFFF;
   font-size: 12.5px;
@@ -2829,6 +2870,38 @@ button, input, select {
 .toast.show {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+
+.toast.show.has-action {
+  pointer-events: auto;
+  padding: 8px 10px 8px 16px;
+}
+
+.toast-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toast-action-btn {
+  flex-shrink: 0;
+  border: 0;
+  background: #60A5FA;
+  color: #0F172A;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.toast-action-btn:hover {
+  background: #93C5FD;
+}
+
+.toast-action-btn:active {
+  transform: scale(0.95);
 }
 
 /* Empty State */

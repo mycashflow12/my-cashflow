@@ -431,6 +431,143 @@
   }
 
   // ==========================================================================
+  // Undo / Redo History (Ctrl+Z / Cmd+Z & Mobile Recovery)
+  // ==========================================================================
+
+  const UNDO_HISTORY_STORAGE_KEY = 'my_cashflow_undo_history_v1';
+  const MAX_UNDO_HISTORY = 20;
+
+  let undoStack = [];
+  let redoStack = [];
+
+  function cloneStateSnapshot() {
+    return {
+      months: JSON.parse(JSON.stringify(state.months || [])),
+      initialAssets: JSON.parse(JSON.stringify(state.initialAssets || createDefaultInitialAssets())),
+      selectedMonthId: state.selectedMonthId || null
+    };
+  }
+
+  function persistUndoHistory() {
+    try {
+      localStorage.setItem(UNDO_HISTORY_STORAGE_KEY, JSON.stringify(undoStack.slice(-15)));
+    } catch (err) {
+      try {
+        localStorage.setItem(UNDO_HISTORY_STORAGE_KEY, JSON.stringify(undoStack.slice(-5)));
+      } catch (_) {
+        // ignore quota errors
+      }
+    }
+  }
+
+  function loadUndoHistory() {
+    try {
+      const raw = localStorage.getItem(UNDO_HISTORY_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        undoStack = parsed
+          .filter((entry) => entry && entry.snapshot && Array.isArray(entry.snapshot.months))
+          .slice(-MAX_UNDO_HISTORY);
+      }
+    } catch (err) {
+      undoStack = [];
+    }
+  }
+
+  function clearUndoHistory() {
+    undoStack = [];
+    redoStack = [];
+    try {
+      localStorage.removeItem(UNDO_HISTORY_STORAGE_KEY);
+    } catch (err) {}
+  }
+
+  function pushUndoSnapshot(label) {
+    undoStack.push({
+      label: String(label || 'Perubahan terakhir'),
+      at: Date.now(),
+      snapshot: cloneStateSnapshot()
+    });
+    if (undoStack.length > MAX_UNDO_HISTORY) {
+      undoStack = undoStack.slice(-MAX_UNDO_HISTORY);
+    }
+    redoStack = [];
+    persistUndoHistory();
+  }
+
+  function applyHistorySnapshot(snapshot) {
+    state.months = JSON.parse(JSON.stringify(snapshot.months || []));
+    state.initialAssets = normalizeInitialAssets(
+      JSON.parse(JSON.stringify(snapshot.initialAssets || createDefaultInitialAssets()))
+    );
+    state.selectedMonthId = snapshot.selectedMonthId || getDefaultCashflowTargetId();
+    if (state.months.length) {
+      state.selectedChartIdx = state.months.length - 1;
+    }
+  }
+
+  function performUndo() {
+    if (!undoStack.length) {
+      showToast('Tidak ada perubahan untuk dibatalkan');
+      return false;
+    }
+    const entry = undoStack.pop();
+    redoStack.push({
+      label: entry.label,
+      at: Date.now(),
+      snapshot: cloneStateSnapshot()
+    });
+    if (redoStack.length > MAX_UNDO_HISTORY) {
+      redoStack = redoStack.slice(-MAX_UNDO_HISTORY);
+    }
+    applyHistorySnapshot(entry.snapshot);
+    persistUndoHistory();
+    saveState();
+    closeModal();
+    renderAll({ focusMonthId: state.selectedMonthId });
+    if (state.activeTab === 'cashflow') {
+      scrollCashflowToMonth(state.selectedMonthId);
+    }
+    showToast(`Dikembalikan: ${entry.label}`, {
+      actionLabel: 'Ulangi',
+      onAction: () => performRedo(),
+      duration: 4500
+    });
+    return true;
+  }
+
+  function performRedo() {
+    if (!redoStack.length) {
+      showToast('Tidak ada perubahan untuk diulangi');
+      return false;
+    }
+    const entry = redoStack.pop();
+    undoStack.push({
+      label: entry.label,
+      at: Date.now(),
+      snapshot: cloneStateSnapshot()
+    });
+    if (undoStack.length > MAX_UNDO_HISTORY) {
+      undoStack = undoStack.slice(-MAX_UNDO_HISTORY);
+    }
+    applyHistorySnapshot(entry.snapshot);
+    persistUndoHistory();
+    saveState();
+    closeModal();
+    renderAll({ focusMonthId: state.selectedMonthId });
+    if (state.activeTab === 'cashflow') {
+      scrollCashflowToMonth(state.selectedMonthId);
+    }
+    showToast(`Diulangi: ${entry.label}`, {
+      actionLabel: 'Urungkan',
+      onAction: () => performUndo(),
+      duration: 4500
+    });
+    return true;
+  }
+
+  // ==========================================================================
   // Supabase Auth, Cloud Sync, Auto-Migration & Realtime
   // ==========================================================================
 
@@ -835,6 +972,7 @@
 
     // Reset local device state so private financial data isn't left behind on shared devices
     isApplyingRemote = true;
+    clearUndoHistory();
     try {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(HIDE_BALANCE_STORAGE_KEY);
@@ -1462,13 +1600,39 @@
   // ==========================================================================
 
   let toastTimer = null;
-  function showToast(msg) {
+  function showToast(msg, opts = {}) {
     const el = document.getElementById('toast');
     if (!el) return;
-    el.textContent = msg;
+    el.innerHTML = '';
+
+    const textSpan = document.createElement('span');
+    textSpan.className = 'toast-msg';
+    textSpan.textContent = msg;
+    el.appendChild(textSpan);
+
+    const hasAction = Boolean(opts && opts.actionLabel && typeof opts.onAction === 'function');
+    el.classList.toggle('has-action', hasAction);
+
+    if (hasAction) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action-btn';
+      btn.textContent = opts.actionLabel;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        clearTimeout(toastTimer);
+        el.classList.remove('show');
+        opts.onAction();
+      });
+      el.appendChild(btn);
+    }
+
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+    const duration = (opts && Number(opts.duration)) || (hasAction ? 7000 : 2400);
+    toastTimer = setTimeout(() => {
+      el.classList.remove('show');
+    }, duration);
   }
 
   // ==========================================================================
@@ -3363,6 +3527,12 @@
           <button class="view-mode-btn ${state.cashflowViewMode === 'single' ? 'active' : ''}" data-action="set-cf-mode" data-mode="single">1 Bulan</button>
           <button class="view-mode-btn ${state.cashflowViewMode === 'grid' ? 'active' : ''}" data-action="set-cf-mode" data-mode="grid">Semua</button>
         </div>
+        ${undoStack.length > 0 ? `
+          <button type="button" class="btn-undo-inline" data-action="undo-state" title="Urungkan: ${escapeHtml(undoStack[undoStack.length - 1].label)} (Ctrl+Z)" aria-label="Urungkan ${escapeHtml(undoStack[undoStack.length - 1].label)}">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+            <span class="btn-undo-label">Urungkan</span>
+          </button>
+        ` : ''}
         <button id="btn-add-month" class="btn-primary btn-add-month-inline" data-action="open-add-month">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="12" y1="14" x2="12" y2="18"/><line x1="10" y1="16" x2="14" y2="16"/></svg>
           <span>+ Bulan Baru</span>
@@ -4061,6 +4231,11 @@
     const delBtn = document.getElementById('btn-delete-item');
     if (delBtn) {
       delBtn.addEventListener('click', () => {
+        const targetItem = isInitialAsset
+          ? state.initialAssets.assets.find((i) => i.id === itemId)
+          : month[section].find((i) => i.id === itemId);
+        const itemLabel = targetItem && targetItem.name ? targetItem.name : (isInitialAsset ? 'Aset awal' : 'Pos');
+        pushUndoSnapshot(`Hapus ${itemLabel}`);
         if (isInitialAsset) {
           state.initialAssets.assets = state.initialAssets.assets.filter((i) => i.id !== itemId);
         } else {
@@ -4069,7 +4244,11 @@
         saveState();
         closeModal();
         renderAll();
-        showToast(isInitialAsset ? 'Aset awal berhasil dihapus' : 'Pos berhasil dihapus');
+        showToast(isInitialAsset ? 'Aset awal berhasil dihapus' : 'Pos berhasil dihapus', {
+          actionLabel: 'Urungkan',
+          onAction: () => performUndo(),
+          duration: 7000
+        });
       });
     }
 
@@ -4100,6 +4279,7 @@
         return;
       }
 
+      pushUndoSnapshot(existing ? `Ubah ${existing.name || name}` : `Tambah ${name}`);
       if (existing) {
         existing.name = name;
         existing.amount = amount;
@@ -4456,6 +4636,7 @@
         }));
       }
 
+      pushUndoSnapshot(`Tambah ${label}`);
       state.months.push({ id: newId, label, year: yNum, month: mNum, income, allocations, dailyExpenses: [] });
       sortMonthsChronologically();
       state.selectedMonthId = newId;
@@ -4590,11 +4771,18 @@
     const delBtn = document.getElementById('btn-delete-daily');
     if (delBtn) {
       delBtn.addEventListener('click', () => {
+        const targetDaily = month.dailyExpenses.find((d) => d.id === dailyId);
+        const dailyLabel = targetDaily && targetDaily.category ? targetDaily.category : 'Pengeluaran harian';
+        pushUndoSnapshot(`Hapus ${dailyLabel}`);
         month.dailyExpenses = month.dailyExpenses.filter((d) => d.id !== dailyId);
         saveState();
         closeModal();
         renderAll();
-        showToast('Pengeluaran dihapus & Sisa Kas diperbarui');
+        showToast('Pengeluaran dihapus & Sisa Kas diperbarui', {
+          actionLabel: 'Urungkan',
+          onAction: () => performUndo(),
+          duration: 7000
+        });
       });
     }
 
@@ -4608,6 +4796,7 @@
       if (!date) return showToast('Pilih tanggal terlebih dahulu');
       if (isNaN(amount) || amount <= 0) return showToast('Masukkan nominal lebih dari Rp 0');
 
+      pushUndoSnapshot(existing ? `Ubah ${existing.category || category}` : `Catat ${category}`);
       if (existing) {
         existing.date = date;
         existing.category = category;
@@ -4671,6 +4860,7 @@
         showToast(`${label} sudah tercatat`);
         return;
       }
+      pushUndoSnapshot(`Ubah bulan ${month.label}`);
       month.month = mNum;
       month.year = yNum;
       month.label = label;
@@ -4687,6 +4877,7 @@
       const startY = current.month === 12 ? current.year + 1 : current.year;
       const nextSlot = findNextAvailableMonthYear(startM, startY);
       const dupLabel = `${MONTH_NAMES[nextSlot.month - 1]} ${nextSlot.year}`;
+      pushUndoSnapshot(`Duplikasi ${dupLabel}`);
       const copy = {
         id: `${nextSlot.year}-${String(nextSlot.month).padStart(2, '0')}_${Date.now().toString(36).slice(-3)}`,
         label: dupLabel,
@@ -4766,6 +4957,7 @@
         if (!Array.isArray(parsed.months) || !parsed.months.length) {
           throw new Error('Struktur JSON tidak sesuai');
         }
+        pushUndoSnapshot('Import JSON');
         state.months = parsed.months;
         state.initialAssets = normalizeInitialAssets(parsed.initialAssets);
         cleanLegacySeedNotes(state.months);
@@ -4775,7 +4967,11 @@
         state.selectedMonthId = getDefaultCashflowTargetId();
         saveState();
         renderAll();
-        showToast(`Berhasil import ${state.months.length} bulan`);
+        showToast(`Berhasil import ${state.months.length} bulan`, {
+          actionLabel: 'Urungkan',
+          onAction: () => performUndo(),
+          duration: 7000
+        });
       } catch (err) {
         showToast('Gagal import: file JSON tidak valid');
       }
@@ -4851,6 +5047,10 @@
       const action = actionEl.dataset.action;
       if (action === 'close-modal') {
         closeModal();
+      } else if (action === 'undo-state') {
+        performUndo();
+      } else if (action === 'redo-state') {
+        performRedo();
       } else if (action === 'open-add-month') {
         openAddMonthModal();
       } else if (action === 'go-cashflow') {
@@ -4860,6 +5060,7 @@
         renderAll({ focusMonthId: targetId });
         scrollAppToTop();
       } else if (action === 'skip-initial-assets') {
+        pushUndoSnapshot('Lewati Aset Awal');
         if (!state.initialAssets) state.initialAssets = createDefaultInitialAssets();
         state.initialAssets.skipped = true;
         const curMonth = findCurrentCalendarMonth();
@@ -4919,7 +5120,7 @@
             <button class="icon-btn" data-action="close-modal">&times;</button>
           </div>
           <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;">
-            Seluruh data income dan alokasi dana pada bulan <strong>${escapeHtml(m.label)}</strong> akan dihapus dari perangkat ini.
+            Seluruh data income dan alokasi dana pada bulan <strong>${escapeHtml(m.label)}</strong> akan dihapus dari perangkat ini. Anda masih bisa mengembalikannya dengan tombol <strong>Urungkan</strong> atau <strong>Ctrl+Z</strong>.
           </p>
           <div class="sheet-footer">
             <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
@@ -4927,6 +5128,7 @@
           </div>
         `);
         document.getElementById('confirm-del-month').addEventListener('click', () => {
+          pushUndoSnapshot(`Hapus ${m.label}`);
           state.months = state.months.filter((x) => x.id !== mId);
           if (state.selectedMonthId === mId) {
             state.selectedMonthId = state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID;
@@ -4934,7 +5136,11 @@
           saveState();
           closeModal();
           renderAll();
-          showToast(`${m.label} dihapus`);
+          showToast(`${m.label} dihapus`, {
+            actionLabel: 'Urungkan',
+            onAction: () => performUndo(),
+            duration: 8000
+          });
         });
       } else if (action === 'export-json') {
         exportJSON();
@@ -4959,6 +5165,7 @@
           </div>
         `);
         document.getElementById('confirm-reset').addEventListener('click', () => {
+          pushUndoSnapshot('Reset Data Awal');
           state.months = createSeedData();
           state.initialAssets = createDefaultInitialAssets();
           state.selectedMonthId = getDefaultCashflowTargetId();
@@ -4969,7 +5176,11 @@
           saveState();
           closeModal();
           renderAll();
-          showToast('Data dikembalikan ke data awal');
+          showToast('Data dikembalikan ke data awal', {
+            actionLabel: 'Urungkan',
+            onAction: () => performUndo(),
+            duration: 8000
+          });
         });
       } else if (action === 'toggle-hide-balance') {
         state.hideBalance = !state.hideBalance;
@@ -5047,6 +5258,7 @@
         if (input) input.focus();
         return;
       }
+      pushUndoSnapshot('Ubah Cash awal');
       if (!state.initialAssets) state.initialAssets = createDefaultInitialAssets();
       state.initialAssets.cash = Math.round(val);
       saveState();
@@ -5055,7 +5267,36 @@
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeModal();
+      if (e.key === 'Escape') {
+        closeModal();
+        return;
+      }
+      const isMod = e.ctrlKey || e.metaKey;
+      if (!isMod || e.altKey) return;
+
+      const active = document.activeElement;
+      const isEditable = Boolean(
+        active && (
+          active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable
+        )
+      );
+      if (isEditable) return;
+
+      const key = String(e.key || '').toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          performUndo();
+        }
+      } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
+        if (redoStack.length > 0) {
+          e.preventDefault();
+          performRedo();
+        }
+      }
     });
 
     let resizeTimer = null;
@@ -5150,6 +5391,7 @@
       // ignore storage errors
     }
     loadState();
+    loadUndoHistory();
     loadSimPrefs();
     loadFxCache();
     if (window.AssetJournalStore) {
