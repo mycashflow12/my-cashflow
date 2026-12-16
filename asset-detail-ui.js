@@ -1464,7 +1464,7 @@
       ? `<div class="ad-tx-list">${mutations.map((m) => {
           const isOut = m.kind === 'out';
           const badgeClass = isOut ? 'is-sell' : 'is-buy';
-          const badgeText = isOut ? 'DIGUNAKAN' : 'MASUK';
+          const badgeText = isOut ? 'KELUAR' : 'MASUK';
           const amountClass = isOut ? 'is-neg' : 'is-pos';
           const amountSign = isOut ? '-' : '+';
           const amountDisplay = `${amountSign}${maskMoney(ctx.formatRp(m.amount))}`;
@@ -1507,7 +1507,7 @@
         <div class="ad-empty-card card">
           <h4 class="ad-empty-title">Belum Ada Riwayat Mutasi</h4>
           <p class="ad-empty-desc">
-            Saldo Dana Darurat akan masuk otomatis setiap kali Anda mengalokasikan dana di menu Cashflow/Alokasi. Gunakan tombol <strong>+ Catat</strong> untuk mencatat dana yang digunakan.
+            Saldo Dana Darurat akan masuk otomatis setiap kali Anda mengalokasikan dana di menu Cashflow/Alokasi. Gunakan tombol <strong>Gunakan</strong> untuk mencatat pemakaian dana darurat.
           </p>
         </div>
       `;
@@ -1531,7 +1531,7 @@
         <section class="ad-summary-card">
           <div class="ad-summary-head">
             <span class="ad-group-chip">${ctx.escapeHtml(cfg.groupLabel || 'Kas Siaga')}</span>
-            <button type="button" class="ad-quick-add-btn" data-ad-action="add-tx">+ Catat</button>
+            <button type="button" class="ad-quick-add-btn" data-ad-action="add-tx">Gunakan</button>
           </div>
 
           <div class="ad-hero-equity">
@@ -1555,9 +1555,6 @@
         <section class="ad-subtab-panel">
           <div class="ad-journal-bar">
             <span class="ad-journal-count">Riwayat Mutasi (${mutations.length})</span>
-            <button type="button" class="btn-primary ad-btn-add" data-ad-action="add-tx">
-              + Catat
-            </button>
           </div>
           ${listHtml}
         </section>
@@ -2356,7 +2353,7 @@
       : 0;
     const maxUsableIdr = Math.max(0, (currentData.currentBalanceIdr || 0) + prevUsedIdr);
 
-    const dateVal = isEdit && editTx.tx_date ? editTx.tx_date : getTodayIso();
+    const dateVal = isEdit && editTx.tx_date ? editTx.tx_date : store.getTodayIso();
     const amountVal = isEdit && editTx.total_idr
       ? Math.round(Number(editTx.total_idr) || 0).toLocaleString('id-ID')
       : '';
@@ -2367,14 +2364,14 @@
     ctx.openModal(`
       <div class="sheet-handle"></div>
       <div class="sheet-head">
-        <h3 class="sheet-title">${isEdit ? 'Edit Penggunaan Dana Darurat' : 'Catat Penggunaan Dana Darurat'}</h3>
+        <h3 class="sheet-title">${isEdit ? 'Edit Pemakaian Dana Darurat' : 'Gunakan Dana Darurat'}</h3>
         <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
       </div>
 
       <form id="ad-em-usage-form" class="ad-form">
         <div class="ad-em-type-bar">
-          <span class="ad-action-pill is-sell">DIGUNAKAN</span>
-          <span class="ad-em-type-desc">Mengurangi saldo Dana Darurat</span>
+          <span class="ad-action-pill is-sell">KELUAR</span>
+          <span class="ad-em-type-desc">Mengurangi Saldo Saat Ini Dana Darurat</span>
         </div>
 
         <div class="form-group">
@@ -2389,13 +2386,13 @@
             <input id="ad-em-amount" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
               placeholder="cth: 1.500.000" value="${ctx.escapeHtml(amountVal)}" required autocomplete="off" />
           </div>
-          <span class="ad-field-hint tabular">Saldo tersedia: <strong>${ctx.escapeHtml(ctx.formatRp(maxUsableIdr))}</strong></span>
+          <span class="ad-field-hint tabular">Saldo Saat Ini: <strong>${ctx.escapeHtml(ctx.formatRp(maxUsableIdr))}</strong></span>
         </div>
 
         <div class="form-group">
           <label class="form-label" for="ad-em-note">Keterangan</label>
           <input id="ad-em-note" class="form-input" type="text"
-            placeholder="cth: Biaya berobat, servis kendaraan, perbaikan darurat"
+            placeholder="cth: Biaya berobat, Servis darurat"
             value="${ctx.escapeHtml(noteVal)}" autocomplete="off" />
         </div>
 
@@ -2434,7 +2431,7 @@
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const amountIdr = Math.round(parseIdrInput(amountEl ? amountEl.value : ''));
-        const txDate = (dateEl && dateEl.value) ? dateEl.value : getTodayIso();
+        const txDate = (dateEl && dateEl.value) ? dateEl.value : store.getTodayIso();
         const noteText = (noteEl && noteEl.value) ? noteEl.value.trim() : '';
 
         if (!isFinite(amountIdr) || amountIdr <= 0) {
