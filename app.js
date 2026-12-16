@@ -96,12 +96,55 @@
       customInitial: null,
       customMonthly: null,
       selectedYear: null
-    }
+    },
+    equitySnapshots: {}        // 'YYYY-MM' -> number (frozen end-of-month Total Equity)
   };
 
   const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
   const SIM_PREFS_STORAGE_KEY = 'my_cashflow_sim_prefs_v1';
+  const EQUITY_SNAPSHOTS_STORAGE_KEY = 'my_cashflow_equity_snapshots_v1';
   const MASKED_NOMINAL = 'Rp ••••••••';
+
+  function normalizeEquitySnapshots(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    Object.keys(raw).forEach((k) => {
+      if (!/^\d{4}-\d{2}$/.test(k)) return;
+      const val = Number(raw[k]);
+      if (isFinite(val)) out[k] = Math.round(val);
+    });
+    return out;
+  }
+
+  function loadEquitySnapshots() {
+    try {
+      const raw = localStorage.getItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
+      if (!raw) return;
+      state.equitySnapshots = normalizeEquitySnapshots(JSON.parse(raw));
+    } catch (err) {
+      state.equitySnapshots = {};
+    }
+  }
+
+  function saveEquitySnapshots() {
+    try {
+      localStorage.setItem(EQUITY_SNAPSHOTS_STORAGE_KEY, JSON.stringify(state.equitySnapshots || {}));
+    } catch (err) {
+      // ignore storage errors
+    }
+  }
+
+  function recordEquitySnapshot(monthKey, equityVal) {
+    if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return;
+    const rounded = Math.round(Number(equityVal) || 0);
+    if (!state.equitySnapshots || typeof state.equitySnapshots !== 'object') {
+      state.equitySnapshots = {};
+    }
+    if (state.equitySnapshots[monthKey] !== rounded) {
+      state.equitySnapshots[monthKey] = rounded;
+      saveEquitySnapshots();
+    }
+  }
 
   function loadSimPrefs() {
     try {
@@ -977,8 +1020,10 @@
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(HIDE_BALANCE_STORAGE_KEY);
       localStorage.removeItem(SIM_PREFS_STORAGE_KEY);
+      localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
     } catch (err) {}
     state.hideBalance = false;
+    state.equitySnapshots = {};
     state.sim.years = 10;
     state.sim.cagr = 10;
     state.sim.customInitial = null;
@@ -1359,6 +1404,7 @@
       });
     });
 
+    const pureModalTotal = cumulative;
     let totalCashWithInitial = totalNetCashAll + initialCash;
 
     // Sync BTC realtime valuation (Saldo Tersedia + Equity Live) & Sisa Kas transfer
@@ -1529,6 +1575,41 @@
         }
         cumulative += (delta + aData.withdrawnToCashIdr);
       }
+    });
+
+    // Enrich monthlySeries with Total Equity (live for current month, frozen snapshot or Modal fallback for past months)
+    const totalLiveDelta = cumulative - pureModalTotal;
+    const nowDate = new Date();
+    const curYM = nowDate.getFullYear() * 100 + (nowDate.getMonth() + 1);
+    const calIdx = monthlySeries.findIndex((s) => (s.year * 100 + s.month) === curYM);
+    const lastSeriesItem = monthlySeries.length ? monthlySeries[monthlySeries.length - 1] : null;
+    const lastYM = lastSeriesItem ? (lastSeriesItem.year * 100 + lastSeriesItem.month) : 0;
+    const liveIdx = calIdx >= 0
+      ? calIdx
+      : (lastSeriesItem && lastYM >= curYM ? monthlySeries.length - 1 : -1);
+
+    monthlySeries.forEach((s, idx) => {
+      const monthKey = `${s.year}-${String(s.month).padStart(2, '0')}`;
+      const itemYM = s.year * 100 + s.month;
+      const modal = Math.round(Number(s.cumulative) || 0);
+      let equity = modal;
+      if (idx === liveIdx) {
+        equity = Math.round(modal + totalLiveDelta);
+        recordEquitySnapshot(monthKey, equity);
+      } else if (itemYM < curYM || (liveIdx >= 0 && idx < liveIdx)) {
+        const snap = state.equitySnapshots && state.equitySnapshots[monthKey];
+        if (typeof snap === 'number' && isFinite(snap)) {
+          equity = Math.round(snap);
+        }
+      }
+      const pnl = equity - modal;
+      const pnlPct = modal > 0 ? pnl / modal : 0;
+      s.monthKey = monthKey;
+      s.modal = modal;
+      s.equity = equity;
+      s.pnl = pnl;
+      s.pnlPct = pnlPct;
+      s.isCurrentMonth = (idx === liveIdx);
     });
 
     // Total PnL khusus dari instrumen investasi saja (abaikan tabungan/kas & dana darurat)
@@ -1799,7 +1880,12 @@
     const plotW = Math.max(120, W - padL - padR);
     const plotH = H - padT - padB;
 
-    const maxVal = Math.max(1000000, ...series.map((d) => Math.max(d.cumulative, d.deposit)));
+    const maxVal = Math.max(1000000, ...series.map((d) => {
+      const eq = Number(d.equity != null ? d.equity : d.cumulative) || 0;
+      const mod = Number(d.modal != null ? d.modal : d.cumulative) || 0;
+      const dep = Number(d.deposit) || 0;
+      return Math.max(eq, mod, dep);
+    }));
     const { yMax, ticks } = niceScale(maxVal * 1.06, 4);
 
     const slot = plotW / n;
@@ -1807,18 +1893,30 @@
     const getY = (val) => padT + plotH - (Math.max(0, val) / yMax) * plotH;
     const baseY = padT + plotH;
 
-    const points = series.map((d, i) => ({
-      ...d,
-      i,
-      x: getX(i),
-      yCum: getY(d.cumulative),
-      yDep: getY(d.deposit),
-      barH: d.deposit > 0 ? Math.max(4.5, baseY - getY(d.deposit)) : 2.5
-    }));
+    const points = series.map((d, i) => {
+      const modalVal = Math.round(Number(d.modal != null ? d.modal : d.cumulative) || 0);
+      const equityVal = Math.round(Number(d.equity != null ? d.equity : d.cumulative) || 0);
+      const pnlVal = equityVal - modalVal;
+      const pnlPctVal = modalVal > 0 ? (pnlVal / modalVal) * 100 : 0;
+      return {
+        ...d,
+        i,
+        modal: modalVal,
+        equity: equityVal,
+        pnl: pnlVal,
+        pnlPctVal,
+        x: getX(i),
+        yEquity: getY(equityVal),
+        yModal: getY(modalVal),
+        yDep: getY(d.deposit),
+        barH: d.deposit > 0 ? Math.max(4.5, baseY - getY(d.deposit)) : 2.5
+      };
+    });
 
-    const linePath = buildMonotonePath(points, 'yCum');
+    const equityPath = buildMonotonePath(points, 'yEquity');
+    const modalPath = buildMonotonePath(points, 'yModal');
     const areaPath = points.length > 1
-      ? `${linePath} L ${points[n - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
+      ? `${equityPath} L ${points[n - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
       : '';
 
     const barW = Math.max(3.5, Math.min(isWide ? 16 : 13, slot * 0.34));
@@ -1829,7 +1927,7 @@
     return `
       <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
         data-scrub-vbw="${W}" data-scrub-left="${padL}" data-scrub-width="${plotW}" data-scrub-count="${n}" data-scrub-mode="slot"
-        role="img" aria-label="Grafik Perkembangan Total Dana Investasi dan Tabungan">
+        role="img" aria-label="Grafik Perkembangan Total Aset">
         <defs>
           <linearGradient id="areaEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#10B981" stop-opacity="0.20"/>
@@ -1866,7 +1964,7 @@
             stroke="#6EE7B7" stroke-width="1" stroke-dasharray="3 3"/>
         ` : ''}
 
-        <!-- Smooth Emerald Gradient Area Fill -->
+        <!-- Smooth Emerald Gradient Area Fill (under Total Equity) -->
         ${areaPath ? `<path d="${areaPath}" fill="url(#areaEmeraldGrad)"/>` : ''}
 
         <!-- Mini Monthly Deposit Bars Aligned at Rp 0 Baseline -->
@@ -1879,9 +1977,14 @@
           `;
         }).join('')}
 
-        <!-- Smooth Cumulative Emerald Curve -->
+        <!-- Dashed Gray Curve: Akumulasi Modal -->
         ${points.length > 1
-          ? `<path d="${linePath}" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
+          ? `<path d="${modalPath}" fill="none" stroke="#94A3B8" stroke-width="1.9" stroke-dasharray="5 4" stroke-linecap="round" stroke-linejoin="round"/>`
+          : ''}
+
+        <!-- Solid Emerald Curve: Total Equity -->
+        ${points.length > 1
+          ? `<path d="${equityPath}" fill="none" stroke="#10B981" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>`
           : ''}
 
         <!-- Data Nodes (aligned to adaptive interval + selected point) -->
@@ -1889,9 +1992,14 @@
           const isSel = p.i === selectedIdx;
           const showNode = isSel || plan.isShown(p.i);
           if (!showNode) return '';
+          const showModalDot = Math.abs(p.yModal - p.yEquity) >= 1.5 || isSel;
           return `
-            ${isSel ? `<circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="8.5" fill="#10B981" fill-opacity="0.18"/>` : ''}
-            <circle cx="${p.x.toFixed(1)}" cy="${p.yCum.toFixed(1)}" r="${isSel ? 4.6 : 3.3}"
+            ${showModalDot ? `
+              <circle cx="${p.x.toFixed(1)}" cy="${p.yModal.toFixed(1)}" r="${isSel ? 3.8 : 2.6}"
+                fill="${isSel ? '#64748B' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#94A3B8'}" stroke-width="1.8"/>
+            ` : ''}
+            ${isSel ? `<circle cx="${p.x.toFixed(1)}" cy="${p.yEquity.toFixed(1)}" r="8.5" fill="#10B981" fill-opacity="0.18"/>` : ''}
+            <circle cx="${p.x.toFixed(1)}" cy="${p.yEquity.toFixed(1)}" r="${isSel ? 4.6 : 3.3}"
               fill="${isSel ? '#10B981' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#10B981'}" stroke-width="2"/>
           `;
         }).join('')}
@@ -1909,12 +2017,20 @@
         }).join('')}
 
         <!-- Interactive Full-Height Hit Columns -->
-        ${points.map((p) => `
-          <rect class="chart-hit chart-hit-emerald" data-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
-            width="${slot.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
-            <title>${escapeHtml(chartAxisLabel(p, true))} — Akumulasi ${escapeHtml(maskOverviewMoney(formatRp(p.cumulative)))} | Setoran ${escapeHtml(maskOverviewMoney(formatRp(p.deposit)))}</title>
-          </rect>
-        `).join('')}
+        ${points.map((p) => {
+          const isProfit = p.equity >= p.modal;
+          const sign = isProfit ? '+' : '-';
+          const pnlNom = state.hideBalance
+            ? 'Rp •••••••'
+            : `${sign}Rp ${Math.abs(p.pnl).toLocaleString('id-ID')}`;
+          const pnlPct = `${sign}${Math.abs(p.pnlPctVal).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+          return `
+            <rect class="chart-hit chart-hit-emerald" data-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
+              width="${slot.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
+              <title>${escapeHtml(chartAxisLabel(p, true))} — Equity ${escapeHtml(maskOverviewMoney(formatRp(p.equity)))} | Modal ${escapeHtml(maskOverviewMoney(formatRp(p.modal)))} | PnL ${escapeHtml(pnlNom)} (${escapeHtml(pnlPct)}) | Setoran ${escapeHtml(maskOverviewMoney(formatRp(p.deposit)))}</title>
+            </rect>
+          `;
+        }).join('')}
       </svg>
     `;
   }
@@ -2392,14 +2508,32 @@
 
   function renderGrowthReadoutHtml(pt) {
     if (!pt) return '';
+    const equity = Math.round(Number(pt.equity != null ? pt.equity : pt.cumulative) || 0);
+    const modal = Math.round(Number(pt.modal != null ? pt.modal : pt.cumulative) || 0);
+    const pnl = equity - modal;
+    const pnlPctVal = modal > 0 ? (pnl / modal) * 100 : 0;
+    const isProfit = equity >= modal;
+    const pnlSign = isProfit ? '+' : '-';
+    const pnlClass = isProfit ? 'is-emerald' : 'is-loss';
+    const pnlNominalText = state.hideBalance
+      ? 'Rp •••••••'
+      : `${pnlSign}Rp ${Math.abs(pnl).toLocaleString('id-ID')}`;
+    const pnlPctText = `${pnlSign}${Math.abs(pnlPctVal).toLocaleString('id-ID', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    })}%`;
     return `
       <div class="chart-readout-left">
         <span class="chart-readout-dot is-emerald"></span>
         <span class="chart-readout-month">${escapeHtml(chartAxisLabel(pt, true))}</span>
       </div>
-      <div class="chart-readout-metrics tabular">
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Akumulasi</span><strong class="is-emerald">${escapeHtml(maskOverviewMoney(formatRp(pt.cumulative)))}</strong></span>
-        <span class="chart-metric-sep" aria-hidden="true"></span>
+      <div class="chart-readout-metrics is-asset-metrics tabular">
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Equity</span><strong class="is-emerald">${escapeHtml(maskOverviewMoney(formatRp(equity)))}</strong></span>
+        <span class="chart-metric-sep is-always" aria-hidden="true"></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-muted">${escapeHtml(maskOverviewMoney(formatRp(modal)))}</strong></span>
+        <span class="chart-metric-sep is-always" aria-hidden="true"></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">PnL</span><strong class="${pnlClass}">${escapeHtml(pnlNominalText)} (${escapeHtml(pnlPctText)})</strong></span>
+        <span class="chart-metric-sep is-always" aria-hidden="true"></span>
         <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep">${escapeHtml(maskOverviewMoney(formatRp(pt.deposit)))}</strong></span>
       </div>
     `;
@@ -2932,20 +3066,21 @@
           ` : '<div class="empty-state">Belum ada alokasi investasi atau dana darurat.</div>'}
         </section>
 
-        <!-- Growth Combo Chart (Emerald Green #10B981) -->
+        <!-- Growth Combo Chart (Total Equity vs Akumulasi Modal + Setoran Bulanan) -->
         <section class="card chart-card">
           <div class="chart-header">
             <h2 class="section-title">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
-              Grafik Perkembangan Total Dana Investasi &amp; Tabungan
+              Grafik Perkembangan Total Aset
             </h2>
             <div class="chart-legend">
               ${(() => {
                 const st = getChartStepForView('view-overview', series.length);
                 return st > 1 ? `<span class="chart-step-chip">Interval ${st} bln</span>` : '';
               })()}
-              <span class="legend-item"><span class="legend-dot" style="background:#10B981"></span>Akumulasi Total</span>
-              <span class="legend-item"><span class="legend-dot" style="background:#6EE7B7"></span>Setoran Bulanan</span>
+              <span class="legend-item"><span class="legend-line-solid is-emerald"></span>Total Equity</span>
+              <span class="legend-item"><span class="legend-line-dashed is-gray"></span>Akumulasi Modal</span>
+              <span class="legend-item"><span class="legend-bar is-emerald-soft"></span>Setoran Bulanan</span>
             </div>
           </div>
 
@@ -4962,7 +5097,8 @@
       app: 'My Cashflow PWA',
       exportedAt: new Date().toISOString(),
       initialAssets: state.initialAssets,
-      months: state.months
+      months: state.months,
+      equitySnapshots: state.equitySnapshots || {}
     };
     downloadFile('my-cashflow-backup.json', JSON.stringify(payload, null, 2), 'application/json');
     showToast('Backup JSON diunduh');
@@ -5003,6 +5139,10 @@
         pushUndoSnapshot('Import JSON');
         state.months = parsed.months;
         state.initialAssets = normalizeInitialAssets(parsed.initialAssets);
+        if (parsed.equitySnapshots && typeof parsed.equitySnapshots === 'object') {
+          state.equitySnapshots = normalizeEquitySnapshots(parsed.equitySnapshots);
+          saveEquitySnapshots();
+        }
         cleanLegacySeedNotes(state.months);
         state.sim.customInitial = null;
         state.sim.customMonthly = null;
@@ -5434,6 +5574,7 @@
       // ignore storage errors
     }
     loadState();
+    loadEquitySnapshots();
     loadUndoHistory();
     loadSimPrefs();
     loadFxCache();

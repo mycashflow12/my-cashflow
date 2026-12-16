@@ -872,11 +872,39 @@ button, input, select {
   border-radius: 50%;
 }
 
+.legend-line-solid {
+  width: 14px;
+  height: 0;
+  border-top: 2.4px solid #10B981;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.legend-line-solid.is-emerald {
+  border-top-color: #10B981;
+}
+
 .legend-line-dashed {
   width: 14px;
   height: 0;
   border-top: 2px dashed #60A5FA;
   display: inline-block;
+}
+
+.legend-line-dashed.is-gray {
+  border-top-color: #94A3B8;
+}
+
+.legend-bar {
+  width: 6px;
+  height: 11px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #6EE7B7 0%, #A7F3D0 100%);
+  display: inline-block;
+}
+
+.legend-bar.is-emerald-soft {
+  background: linear-gradient(180deg, #6EE7B7 0%, #A7F3D0 100%);
 }
 
 .chart-readout {
@@ -932,10 +960,15 @@ button, input, select {
   color: var(--ink-secondary);
 }
 
+.chart-readout-metrics.is-asset-metrics {
+  gap: 4px 9px;
+}
+
 .chart-metric-item {
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
+  white-space: nowrap;
 }
 
 .chart-metric-lbl {
@@ -951,10 +984,18 @@ button, input, select {
   background: #CBD5E1;
 }
 
+.chart-metric-sep.is-always {
+  display: inline-block;
+}
+
 .chart-readout-metrics strong {
   color: var(--blue-primary);
   font-weight: 700;
   font-size: 12.5px;
+}
+
+.chart-readout-metrics.is-asset-metrics strong {
+  font-size: 12px;
 }
 
 .chart-readout-metrics strong.is-soft {
@@ -967,6 +1008,14 @@ button, input, select {
 
 .chart-readout-metrics strong.is-emerald-deep {
   color: #047857;
+}
+
+.chart-readout-metrics strong.is-muted {
+  color: #475569;
+}
+
+.chart-readout-metrics strong.is-loss {
+  color: #DC2626;
 }
 
 .chart-readout-metrics strong.is-blue-slate {
