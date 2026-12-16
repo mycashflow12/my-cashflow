@@ -97,7 +97,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Pesan atau gambar tidak boleh kosong.' }, 400);
     }
 
-    const model = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash';
+    const model = Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite';
     const contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
 
     // Inject financial context as initial grounded turn
@@ -135,10 +135,13 @@ Deno.serve(async (req: Request) => {
     });
     contents.push({ role: 'user', parts: currentParts });
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const geminiRes = await fetch(geminiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': geminiApiKey,
+      },
       body: JSON.stringify({
         systemInstruction: {
           parts: [{ text: SYSTEM_INSTRUCTION }],
