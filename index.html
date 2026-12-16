@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=59" />
+  <link rel="stylesheet" href="./styles.css?v=60" />
   <script>
     (function () {
       try {
@@ -118,6 +118,10 @@
         <nav class="desktop-nav" aria-label="Navigasi utama">
           <button class="desktop-nav-btn active" data-tab="overview">Home</button>
           <button class="desktop-nav-btn" data-tab="cashflow">Cashflow</button>
+          <button class="desktop-nav-btn desktop-nav-btn-ai" data-tab="ai">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/><path d="M5 2l.7 1.6L7.3 4.3 5.7 5 5 6.6 4.3 5 2.7 4.3l1.6-.7L5 2z"/></svg>
+            <span>AI</span>
+          </button>
           <button class="desktop-nav-btn" data-tab="analytics">Statistik</button>
           <button class="desktop-nav-btn" data-tab="data">Akun</button>
         </nav>
@@ -133,6 +137,7 @@
       <section id="view-overview" class="view-section active" aria-label="Ringkasan Portofolio"></section>
       <section id="view-asset-detail" class="view-section" aria-label="Detail Aset Investasi"></section>
       <section id="view-cashflow" class="view-section" aria-label="Arus Kas Bulanan"></section>
+      <section id="view-ai" class="view-section" aria-label="Asisten AI My Cashflow"></section>
       <section id="view-analytics" class="view-section" aria-label="Analitik Bulanan"></section>
       <section id="view-data" class="view-section" aria-label="Pengaturan Data dan PWA"></section>
     </main>
@@ -146,6 +151,12 @@
       <button class="nav-item" data-tab="cashflow" aria-label="Cashflow">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
         <span>Cashflow</span>
+      </button>
+      <button class="nav-item nav-item-ai" data-tab="ai" aria-label="Chat AI">
+        <span class="nav-ai-orb" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/><path d="M5 2l.7 1.6L7.3 4.3 5.7 5 5 6.6 4.3 5 2.7 4.3l1.6-.7L5 2z"/></svg>
+        </span>
+        <span>AI</span>
       </button>
       <button class="nav-item" data-tab="analytics" aria-label="Statistik">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -164,8 +175,9 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="./asset-journal-store.js?v=59"></script>
-  <script src="./asset-detail-ui.js?v=59"></script>
-  <script src="./app.js?v=59"></script>
+  <script src="./asset-journal-store.js?v=60"></script>
+  <script src="./asset-detail-ui.js?v=60"></script>
+  <script src="./chat-ai.js?v=60"></script>
+  <script src="./app.js?v=60"></script>
 </body>
 </html>

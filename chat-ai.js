@@ -1,0 +1,863 @@
+/* ==========================================================================
+   My Cashflow — Chat AI Assistant UI & Transaction Confirmation Module
+   Calls Supabase Edge Function `chat-assistant` securely (no API keys in client).
+   ========================================================================== */
+
+(function (global) {
+  'use strict';
+
+  const EDGE_FUNCTION_NAME = 'chat-assistant';
+  const MAX_HISTORY_TURNS = 12;
+  const MAX_IMAGE_DIM = 1280;
+  const IMAGE_QUALITY = 0.82;
+
+  const QUICK_PROMPTS = [
+    'Pengeluaran terbesar bulan ini?',
+    'Aset mana yang paling stabil?',
+    'Ringkasan arus kas & porsi investasi'
+  ];
+
+  const ASSET_INSTRUMENTS = [
+    'Saham ID',
+    'US Stock',
+    'US ETF',
+    'BTC',
+    'Gold',
+    'RDPU',
+    'Bonds',
+    'USD Cash',
+    'Dana Darurat'
+  ];
+
+  const EXPENSE_CATEGORIES = [
+    'Makan & Minum',
+    'Transportasi',
+    'Belanja Harian',
+    'Tagihan & Utilitas',
+    'Kesehatan',
+    'Hiburan',
+    'Pendidikan',
+    'Lainnya'
+  ];
+
+  const MONTH_SHORT_ID = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+    'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
+  ];
+
+  let hooks = {
+    getSupabase: () => null,
+    getUser: () => null,
+    getFinancialContext: () => ({}),
+    saveExpenseTransaction: async () => ({ ok: false, error: 'Handler belum siap' }),
+    saveAssetTransaction: async () => ({ ok: false, error: 'Handler belum siap' }),
+    formatRp: (n) => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID'),
+    escapeHtml: (s) => String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;'),
+    getUsdRate: () => 16000,
+    onGoToAccount: () => {}
+  };
+
+  const chatState = {
+    messages: [], // { id, role: 'user'|'assistant', text, imageDataUrl, timestamp, isError, transaction }
+    pendingImage: null, // { dataUrl, base64, mimeType, fileName, sizeLabel }
+    draftText: '',
+    isSending: false
+  };
+
+  function uid() {
+    return 'ai_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function todayIso() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function formatTimeNow() {
+    const d = new Date();
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function formatDateId(iso) {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(String(iso))) return iso || '-';
+    const parts = String(iso).slice(0, 10).split('-');
+    const y = parts[0];
+    const m = Math.max(0, Math.min(11, parseInt(parts[1], 10) - 1));
+    const day = parseInt(parts[2], 10);
+    return `${day} ${MONTH_SHORT_ID[m]} ${y}`;
+  }
+
+  function defaultUnitForInstrument(instrument) {
+    const map = {
+      'Saham ID': 'Lot',
+      'US Stock': 'Shares',
+      'US ETF': 'Shares',
+      'BTC': 'BTC',
+      'Gold': 'Gram',
+      'USD Cash': 'USD',
+      'RDPU': 'Unit',
+      'Bonds': 'Unit',
+      'Dana Darurat': 'Unit'
+    };
+    return map[instrument] || 'Unit';
+  }
+
+  function normalizeInstrument(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return 'Saham ID';
+    const lower = str.toLowerCase();
+    const exact = ASSET_INSTRUMENTS.find((a) => a.toLowerCase() === lower);
+    if (exact) return exact;
+    if (lower.includes('btc') || lower.includes('bitcoin') || lower.includes('kripto') || lower.includes('crypto')) return 'BTC';
+    if (lower.includes('etf')) return 'US ETF';
+    if (lower.includes('us') && (lower.includes('stock') || lower.includes('saham'))) return 'US Stock';
+    if (lower.includes('saham') || lower.includes('idx') || lower.includes('ihsg')) return 'Saham ID';
+    if (lower.includes('emas') || lower.includes('gold')) return 'Gold';
+    if (lower.includes('rdpu') || lower.includes('reksa')) return 'RDPU';
+    if (lower.includes('bond') || lower.includes('obligasi') || lower.includes('sbn') || lower.includes('ori') || lower.includes('sbr')) return 'Bonds';
+    if (lower.includes('usd') || lower.includes('dolar')) return 'USD Cash';
+    if (lower.includes('darurat')) return 'Dana Darurat';
+    return 'Saham ID';
+  }
+
+  function normalizeTransaction(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const rawType = String(raw.type || raw.tx_type || '').toLowerCase();
+    const isAsset = rawType === 'asset_buy' || rawType === 'beli_aset' || rawType === 'buy' || rawType === 'asset' || rawType === 'investasi';
+    const type = isAsset ? 'asset_buy' : 'expense';
+    const date = /^\d{4}-\d{2}-\d{2}/.test(String(raw.date || raw.tx_date || ''))
+      ? String(raw.date || raw.tx_date).slice(0, 10)
+      : todayIso();
+
+    const categoryOrInstrument = isAsset
+      ? normalizeInstrument(raw.instrument || raw.asset_name || raw.category)
+      : (String(raw.category || raw.instrument || 'Lainnya').trim() || 'Lainnya');
+
+    const itemName = String(raw.item_name || raw.ticker || raw.name || raw.merchant || (isAsset ? categoryOrInstrument : categoryOrInstrument)).trim();
+    const quantityNum = Number(raw.quantity ?? raw.lot ?? raw.qty ?? 1);
+    const quantity = isFinite(quantityNum) && quantityNum > 0 ? quantityNum : 1;
+    const unit = String(raw.unit || (isAsset ? defaultUnitForInstrument(categoryOrInstrument) : 'item')).trim();
+
+    const totalNum = Number(raw.total_amount ?? raw.total_idr ?? raw.amount ?? 0);
+    const totalAmount = isFinite(totalNum) && totalNum > 0 ? Math.round(totalNum) : 0;
+
+    const priceNum = Number(raw.price_per_unit ?? 0);
+    const pricePerUnit = isFinite(priceNum) && priceNum > 0 ? priceNum : 0;
+    const feeNum = Number(raw.fee_idr ?? raw.fee ?? 0);
+    const feeIdr = isFinite(feeNum) && feeNum >= 0 ? Math.round(feeNum) : 0;
+    const currency = String(raw.currency || (['US Stock', 'US ETF', 'USD Cash'].includes(categoryOrInstrument) ? 'USD' : 'IDR')).toUpperCase() === 'USD' ? 'USD' : 'IDR';
+    const fxNum = Number(raw.fx_rate_idr ?? hooks.getUsdRate());
+    const fxRateIdr = isFinite(fxNum) && fxNum > 0 ? fxNum : hooks.getUsdRate();
+    const note = String(raw.note || '').trim();
+
+    return {
+      id: uid(),
+      type,
+      date,
+      itemName,
+      categoryOrInstrument,
+      quantity,
+      unit,
+      totalAmount,
+      pricePerUnit,
+      feeIdr,
+      currency,
+      fxRateIdr,
+      note,
+      isEditing: false,
+      isSaving: false,
+      saved: false,
+      savedMessage: '',
+      errorMessage: ''
+    };
+  }
+
+  function formatQuantityDisplay(tx) {
+    const qty = Number(tx.quantity) || 1;
+    const formattedQty = Number.isInteger(qty)
+      ? qty.toLocaleString('id-ID')
+      : qty.toLocaleString('id-ID', { maximumFractionDigits: 6 });
+    return `${formattedQty} ${tx.unit || (tx.type === 'asset_buy' ? defaultUnitForInstrument(tx.categoryOrInstrument) : 'item')}`;
+  }
+
+  function renderMarkdownLite(text) {
+    const esc = hooks.escapeHtml(text || '');
+    const lines = esc.split(/\r?\n/);
+    let html = '';
+    let inList = false;
+
+    const applyInline = (line) =>
+      line
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+    lines.forEach((rawLine) => {
+      const line = rawLine.trim();
+      if (!line) {
+        if (inList) {
+          html += '</ul>';
+          inList = false;
+        }
+        return;
+      }
+      if (/^[-•*]\s+/.test(line)) {
+        if (!inList) {
+          html += '<ul>';
+          inList = true;
+        }
+        html += `<li>${applyInline(line.replace(/^[-•*]\s+/, ''))}</li>`;
+      } else {
+        if (inList) {
+          html += '</ul>';
+          inList = false;
+        }
+        html += `<p>${applyInline(line)}</p>`;
+      }
+    });
+
+    if (inList) html += '</ul>';
+    return html || '<p></p>';
+  }
+
+  function compressImageFile(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !file.type || !file.type.startsWith('image/')) {
+        reject(new Error('File harus berupa gambar (JPG, PNG, WEBP).'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Format gambar tidak dapat diproses.'));
+        img.onload = () => {
+          try {
+            let width = img.width;
+            let height = img.height;
+            if (width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM) {
+              const ratio = Math.min(MAX_IMAGE_DIM / width, MAX_IMAGE_DIM / height);
+              width = Math.round(width * ratio);
+              height = Math.round(height * ratio);
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+
+            const mimeType = 'image/jpeg';
+            const dataUrl = canvas.toDataURL(mimeType, IMAGE_QUALITY);
+            const base64 = dataUrl.split(',')[1] || '';
+            const approxKb = Math.max(1, Math.round((base64.length * 3) / 4 / 1024));
+            resolve({
+              dataUrl,
+              base64,
+              mimeType,
+              fileName: file.name || 'lampiran.jpg',
+              sizeLabel: approxKb >= 1024 ? `${(approxKb / 1024).toFixed(1)} MB` : `${approxKb} KB`
+            });
+          } catch (err) {
+            reject(err);
+          }
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // Rendering
+  // --------------------------------------------------------------------------
+
+  function renderTransactionCard(msgId, tx) {
+    const esc = hooks.escapeHtml;
+    const isAsset = tx.type === 'asset_buy';
+    const typeLabel = isAsset ? 'Beli Aset' : 'Pengeluaran';
+    const badgeClass = isAsset ? 'is-asset' : 'is-expense';
+
+    if (tx.isEditing && !tx.saved) {
+      const catFieldHtml = isAsset
+        ? `<select name="categoryOrInstrument">
+            ${ASSET_INSTRUMENTS.map((inst) => `<option value="${esc(inst)}" ${tx.categoryOrInstrument === inst ? 'selected' : ''}>${esc(inst)}</option>`).join('')}
+          </select>`
+        : `<input type="text" name="categoryOrInstrument" list="ai-expense-cat-list" value="${esc(tx.categoryOrInstrument)}" placeholder="Kategori pengeluaran" required />
+           <datalist id="ai-expense-cat-list">
+             ${EXPENSE_CATEGORIES.map((c) => `<option value="${esc(c)}"></option>`).join('')}
+           </datalist>`;
+
+      return `
+        <div class="ai-tx-card" data-msg-id="${esc(msgId)}">
+          <div class="ai-tx-card-head">
+            <span class="ai-tx-type-badge ${badgeClass}">Edit Transaksi</span>
+            <span class="ai-tx-date-tag">${esc(formatDateId(tx.date))}</span>
+          </div>
+          <form class="ai-tx-edit-form" data-ai-tx-form="${esc(msgId)}">
+            <div class="ai-tx-edit-row">
+              <div class="ai-tx-edit-group">
+                <label>Tipe</label>
+                <select name="type" data-ai-tx-type-select="${esc(msgId)}">
+                  <option value="expense" ${!isAsset ? 'selected' : ''}>Pengeluaran</option>
+                  <option value="asset_buy" ${isAsset ? 'selected' : ''}>Beli Aset</option>
+                </select>
+              </div>
+              <div class="ai-tx-edit-group">
+                <label>Tanggal</label>
+                <input type="date" name="date" value="${esc(tx.date)}" required />
+              </div>
+            </div>
+            <div class="ai-tx-edit-row">
+              <div class="ai-tx-edit-group">
+                <label>${isAsset ? 'Ticker / Nama Aset' : 'Nama Item / Merchant'}</label>
+                <input type="text" name="itemName" value="${esc(tx.itemName)}" placeholder="${isAsset ? 'cth: BBCA, VOO, BTC' : 'cth: Kopi Kenangan'}" required />
+              </div>
+              <div class="ai-tx-edit-group">
+                <label>${isAsset ? 'Instrumen' : 'Kategori'}</label>
+                ${catFieldHtml}
+              </div>
+            </div>
+            <div class="ai-tx-edit-row">
+              <div class="ai-tx-edit-group">
+                <label>${isAsset ? 'Jumlah / Lot' : 'Jumlah'}</label>
+                <input type="number" name="quantity" step="any" min="0.00000001" value="${esc(tx.quantity)}" required />
+              </div>
+              <div class="ai-tx-edit-group">
+                <label>Satuan</label>
+                <input type="text" name="unit" value="${esc(tx.unit)}" placeholder="${isAsset ? 'Lot / Shares / BTC' : 'item / pcs'}" />
+              </div>
+            </div>
+            <div class="ai-tx-edit-row">
+              <div class="ai-tx-edit-group">
+                <label>Total Nominal (Rp)</label>
+                <input type="number" name="totalAmount" step="1" min="1" value="${esc(tx.totalAmount)}" required />
+              </div>
+              <div class="ai-tx-edit-group">
+                <label>Catatan (opsional)</label>
+                <input type="text" name="note" value="${esc(tx.note)}" placeholder="Catatan tambahan" />
+              </div>
+            </div>
+            <div class="ai-tx-actions">
+              <button type="submit" class="ai-tx-btn-save">Terapkan Perubahan</button>
+              <button type="button" class="ai-tx-btn-edit" data-ai-action="cancel-edit" data-msg-id="${esc(msgId)}">Batal</button>
+            </div>
+          </form>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="ai-tx-card ${tx.saved ? 'is-saved' : ''}" data-msg-id="${esc(msgId)}">
+        <div class="ai-tx-card-head">
+          <span class="ai-tx-type-badge ${badgeClass}">${esc(typeLabel)}</span>
+          <span class="ai-tx-date-tag">${esc(formatDateId(tx.date))}</span>
+        </div>
+
+        <div class="ai-tx-grid">
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">${isAsset ? 'Ticker / Aset' : 'Nama Item'}</span>
+            <span class="ai-tx-value" title="${esc(tx.itemName)}">${esc(tx.itemName || '-')}</span>
+          </div>
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">${isAsset ? 'Instrumen' : 'Kategori'}</span>
+            <span class="ai-tx-value" title="${esc(tx.categoryOrInstrument)}">${esc(tx.categoryOrInstrument || '-')}</span>
+          </div>
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">Jumlah / Lot</span>
+            <span class="ai-tx-value tabular">${esc(formatQuantityDisplay(tx))}</span>
+          </div>
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">Tanggal</span>
+            <span class="ai-tx-value tabular">${esc(formatDateId(tx.date))}</span>
+          </div>
+          <div class="ai-tx-field is-full">
+            <span class="ai-tx-label">Total Nominal</span>
+            <span class="ai-tx-total tabular">${esc(hooks.formatRp(tx.totalAmount))}</span>
+          </div>
+        </div>
+
+        ${tx.note ? `<p class="ai-tx-note">Catatan: ${esc(tx.note)}</p>` : ''}
+        ${tx.errorMessage ? `<div class="ai-tx-error-banner">${esc(tx.errorMessage)}</div>` : ''}
+
+        ${tx.saved
+          ? `<div class="ai-tx-saved-banner">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>${esc(tx.savedMessage || 'Berhasil disimpan ke Jurnal')}</span>
+            </div>`
+          : `<div class="ai-tx-actions">
+              <button type="button" class="ai-tx-btn-save" data-ai-action="save-tx" data-msg-id="${esc(msgId)}" ${tx.isSaving ? 'disabled' : ''}>
+                ${tx.isSaving ? 'Menyimpan...' : 'Simpan ke Jurnal'}
+              </button>
+              <button type="button" class="ai-tx-btn-edit" data-ai-action="edit-tx" data-msg-id="${esc(msgId)}" ${tx.isSaving ? 'disabled' : ''}>
+                Edit
+              </button>
+            </div>`
+        }
+      </div>
+    `;
+  }
+
+  function renderMessagesHtml() {
+    const esc = hooks.escapeHtml;
+    const user = hooks.getUser();
+
+    if (chatState.messages.length === 0) {
+      return `
+        <div class="ai-empty-state">
+          <div class="ai-empty-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/><path d="M5 2l.7 1.6L7.3 4.3 5.7 5 5 6.6 4.3 5 2.7 4.3l1.6-.7L5 2z"/></svg>
+          </div>
+          <h2 class="ai-empty-heading">Halo! Ada yang bisa dibantu?</h2>
+          <p class="ai-empty-desc">
+            Kirim foto struk belanja, screenshot transaksi saham/ETF/kripto, atau tanyakan analisis arus kas dan portofoliomu.
+          </p>
+          <div class="ai-empty-caps">
+            <span class="ai-empty-cap-pill">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              Scan Struk &amp; Screenshot
+            </span>
+            <span class="ai-empty-cap-pill">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              Analisis Cashflow &amp; Aset
+            </span>
+          </div>
+          ${!user ? `
+            <div class="ai-auth-banner">
+              <span>Masuk dengan akun Google agar Chat AI dapat terhubung ke server &amp; menyinkronkan jurnalmu.</span>
+              <button type="button" class="ai-auth-banner-btn" data-ai-action="go-account">Masuk</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    const bubbles = chatState.messages.map((msg) => {
+      const roleClass = msg.role === 'user' ? 'is-user' : 'is-assistant';
+      const errClass = msg.isError ? 'is-error' : '';
+      const imgHtml = msg.imageDataUrl
+        ? `<img class="ai-msg-image" src="${esc(msg.imageDataUrl)}" alt="Lampiran transaksi" />`
+        : '';
+      const textHtml = msg.text ? `<div class="ai-msg-text">${renderMarkdownLite(msg.text)}</div>` : '';
+      const txHtml = msg.transaction ? renderTransactionCard(msg.id, msg.transaction) : '';
+
+      return `
+        <div class="ai-msg-row ${roleClass} ${errClass}">
+          <div class="ai-msg-bubble">
+            ${imgHtml}
+            ${textHtml}
+            ${txHtml}
+          </div>
+          <span class="ai-msg-time">${esc(msg.timestamp || '')}</span>
+        </div>
+      `;
+    }).join('');
+
+    const typingHtml = chatState.isSending ? `
+      <div class="ai-msg-row is-assistant">
+        <div class="ai-msg-bubble">
+          <div class="ai-typing-dots" aria-label="Asisten sedang mengetik">
+            <span></span><span></span><span></span>
+          </div>
+        </div>
+      </div>
+    ` : '';
+
+    return bubbles + typingHtml;
+  }
+
+  function render() {
+    const root = document.getElementById('view-ai');
+    if (!root) return;
+    const esc = hooks.escapeHtml;
+    const isEmpty = chatState.messages.length === 0;
+    const canSend = !chatState.isSending && (Boolean(chatState.draftText.trim()) || Boolean(chatState.pendingImage));
+
+    root.innerHTML = `
+      <div class="ai-chat-shell">
+        <header class="ai-chat-header">
+          <div class="ai-chat-header-main">
+            <span class="ai-chat-avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/><path d="M5 2l.7 1.6L7.3 4.3 5.7 5 5 6.6 4.3 5 2.7 4.3l1.6-.7L5 2z"/></svg>
+            </span>
+            <div class="ai-chat-header-text">
+              <h1 class="ai-chat-title">Asisten My Cashflow</h1>
+              <p class="ai-chat-subtitle">Catat struk, transaksi aset &amp; analisis keuanganmu</p>
+            </div>
+          </div>
+          ${!isEmpty ? `
+            <button type="button" class="ai-chat-reset-btn" data-ai-action="reset-chat" title="Mulai percakapan baru">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+              <span>Baru</span>
+            </button>
+          ` : ''}
+        </header>
+
+        <div id="ai-chat-messages" class="ai-chat-messages" aria-live="polite">
+          ${renderMessagesHtml()}
+        </div>
+
+        <div class="ai-composer-dock">
+          <div class="ai-composer-inner">
+            ${isEmpty ? `
+              <div class="ai-quick-prompts" role="list" aria-label="Saran cepat">
+                ${QUICK_PROMPTS.map((q) => `
+                  <button type="button" class="ai-quick-chip" data-ai-quick-prompt="${esc(q)}">${esc(q)}</button>
+                `).join('')}
+              </div>
+            ` : ''}
+
+            ${chatState.pendingImage ? `
+              <div class="ai-attach-preview">
+                <img class="ai-attach-thumb" src="${esc(chatState.pendingImage.dataUrl)}" alt="Preview lampiran" />
+                <div class="ai-attach-meta">
+                  <span class="ai-attach-name">${esc(chatState.pendingImage.fileName)}</span>
+                  <span class="ai-attach-hint">Siap dikirim (${esc(chatState.pendingImage.sizeLabel)})</span>
+                </div>
+                <button type="button" class="ai-attach-remove" data-ai-action="remove-image" aria-label="Hapus gambar">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+            ` : ''}
+
+            <div class="ai-input-bar">
+              <input id="ai-image-input" type="file" accept="image/*" hidden />
+              <button type="button" class="ai-attach-btn" data-ai-action="pick-image" aria-label="Lampirkan foto struk atau screenshot" title="Lampirkan foto struk / screenshot">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              </button>
+              <textarea
+                id="ai-text-input"
+                class="ai-text-input"
+                rows="1"
+                placeholder="Ketik pesan atau unggah struk/screenshot..."
+                ${chatState.isSending ? 'disabled' : ''}
+              >${esc(chatState.draftText)}</textarea>
+              <button type="button" id="ai-send-btn" class="ai-send-btn" data-ai-action="send-message" aria-label="Kirim pesan" ${canSend ? '' : 'disabled'}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bindEvents(root);
+    autoResizeTextarea();
+  }
+
+  function autoResizeTextarea() {
+    const ta = document.getElementById('ai-text-input');
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(110, Math.max(38, ta.scrollHeight)) + 'px';
+  }
+
+  function scrollToBottom() {
+    requestAnimationFrame(() => {
+      const shell = document.querySelector('.app-shell');
+      if (shell && shell.scrollHeight > shell.clientHeight) {
+        shell.scrollTop = shell.scrollHeight;
+      }
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // Actions & Backend Invocation (Supabase Edge Function `chat-assistant`)
+  // --------------------------------------------------------------------------
+
+  async function sendMessage(overrideText) {
+    if (chatState.isSending) return;
+    const text = typeof overrideText === 'string' ? overrideText.trim() : chatState.draftText.trim();
+    const image = chatState.pendingImage;
+    if (!text && !image) return;
+
+    const userMsg = {
+      id: uid(),
+      role: 'user',
+      text: text || (image ? 'Tolong baca dan ekstrak transaksi dari gambar ini.' : ''),
+      imageDataUrl: image ? image.dataUrl : null,
+      timestamp: formatTimeNow()
+    };
+
+    const historyForServer = chatState.messages
+      .slice(-MAX_HISTORY_TURNS)
+      .filter((m) => !m.isError)
+      .map((m) => ({
+        role: m.role,
+        content: m.text || ''
+      }));
+
+    chatState.messages.push(userMsg);
+    chatState.draftText = '';
+    chatState.pendingImage = null;
+    chatState.isSending = true;
+    render();
+    scrollToBottom();
+
+    try {
+      const supabase = hooks.getSupabase();
+      const user = hooks.getUser();
+      if (!supabase) {
+        throw new Error('Koneksi Supabase belum tersedia. Periksa koneksi internetmu.');
+      }
+      if (!user) {
+        throw new Error('Silakan masuk dengan akun Google di tab Akun terlebih dahulu agar Asisten AI dapat memproses datamu dengan aman.');
+      }
+
+      const context = hooks.getFinancialContext();
+      const payload = {
+        message: userMsg.text,
+        history: historyForServer,
+        imageBase64: image ? image.base64 : null,
+        imageMimeType: image ? image.mimeType : null,
+        context
+      };
+
+      const { data, error } = await supabase.functions.invoke(EDGE_FUNCTION_NAME, {
+        body: payload
+      });
+
+      if (error) {
+        let errDetail = error.message || 'Gagal menghubungi server Asisten AI.';
+        if (error.context && typeof error.context.json === 'function') {
+          try {
+            const errBody = await error.context.json();
+            if (errBody && errBody.error) errDetail = errBody.error;
+          } catch (_) {
+            // ignore JSON parse failure
+          }
+        }
+        throw new Error(errDetail);
+      }
+
+      const replyText = (data && typeof data.reply === 'string' && data.reply.trim())
+        ? data.reply.trim()
+        : 'Berikut hasil analisis dari pesanmu.';
+      const rawTx = data && data.transaction ? data.transaction : null;
+      const normalizedTx = rawTx ? normalizeTransaction(rawTx) : null;
+
+      chatState.messages.push({
+        id: uid(),
+        role: 'assistant',
+        text: replyText,
+        transaction: normalizedTx,
+        timestamp: formatTimeNow()
+      });
+    } catch (err) {
+      const message = (err && err.message)
+        ? err.message
+        : 'Terjadi kendala saat menghubungi Asisten AI. Coba lagi beberapa saat.';
+      chatState.messages.push({
+        id: uid(),
+        role: 'assistant',
+        text: message,
+        isError: true,
+        timestamp: formatTimeNow()
+      });
+    } finally {
+      chatState.isSending = false;
+      render();
+      scrollToBottom();
+    }
+  }
+
+  async function handleSaveTransaction(msgId) {
+    const msg = chatState.messages.find((m) => m.id === msgId);
+    if (!msg || !msg.transaction || msg.transaction.saved || msg.transaction.isSaving) return;
+
+    const tx = msg.transaction;
+    if (!tx.totalAmount || tx.totalAmount <= 0) {
+      tx.errorMessage = 'Total nominal harus lebih besar dari Rp 0. Klik Edit untuk melengkapi.';
+      render();
+      return;
+    }
+
+    tx.isSaving = true;
+    tx.errorMessage = '';
+    render();
+
+    try {
+      let res;
+      if (tx.type === 'asset_buy') {
+        res = await hooks.saveAssetTransaction(tx);
+      } else {
+        res = await hooks.saveExpenseTransaction(tx);
+      }
+
+      if (!res || !res.ok) {
+        throw new Error((res && res.error) || 'Gagal menyimpan transaksi ke jurnal.');
+      }
+
+      tx.saved = true;
+      tx.isEditing = false;
+      tx.savedMessage = res.message || (res.synced
+        ? 'Berhasil disimpan ke Jurnal & tersinkron ke Supabase'
+        : 'Berhasil disimpan ke Jurnal (tersimpan lokal)');
+    } catch (err) {
+      tx.errorMessage = (err && err.message) ? err.message : 'Gagal menyimpan transaksi.';
+    } finally {
+      tx.isSaving = false;
+      render();
+    }
+  }
+
+  function bindEvents(root) {
+    const fileInput = root.querySelector('#ai-image-input');
+    const textInput = root.querySelector('#ai-text-input');
+    const sendBtn = root.querySelector('#ai-send-btn');
+
+    if (fileInput) {
+      fileInput.addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          chatState.pendingImage = await compressImageFile(file);
+          render();
+        } catch (err) {
+          chatState.messages.push({
+            id: uid(),
+            role: 'assistant',
+            text: (err && err.message) || 'Gagal memproses gambar.',
+            isError: true,
+            timestamp: formatTimeNow()
+          });
+          render();
+          scrollToBottom();
+        } finally {
+          fileInput.value = '';
+        }
+      });
+    }
+
+    if (textInput) {
+      textInput.addEventListener('input', () => {
+        chatState.draftText = textInput.value;
+        autoResizeTextarea();
+        if (sendBtn) {
+          sendBtn.disabled = chatState.isSending || (!chatState.draftText.trim() && !chatState.pendingImage);
+        }
+      });
+
+      textInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          sendMessage();
+        }
+      });
+    }
+
+    root.querySelectorAll('[data-ai-quick-prompt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const prompt = btn.getAttribute('data-ai-quick-prompt') || '';
+        if (prompt) sendMessage(prompt);
+      });
+    });
+
+    root.querySelectorAll('[data-ai-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.getAttribute('data-ai-action');
+        const msgId = btn.getAttribute('data-msg-id');
+
+        if (action === 'pick-image' && fileInput) {
+          fileInput.click();
+        } else if (action === 'remove-image') {
+          chatState.pendingImage = null;
+          render();
+        } else if (action === 'send-message') {
+          sendMessage();
+        } else if (action === 'reset-chat') {
+          chatState.messages = [];
+          chatState.pendingImage = null;
+          chatState.draftText = '';
+          render();
+        } else if (action === 'go-account') {
+          hooks.onGoToAccount();
+        } else if (action === 'save-tx' && msgId) {
+          handleSaveTransaction(msgId);
+        } else if (action === 'edit-tx' && msgId) {
+          const msg = chatState.messages.find((m) => m.id === msgId);
+          if (msg && msg.transaction && !msg.transaction.saved) {
+            msg.transaction.isEditing = true;
+            msg.transaction.errorMessage = '';
+            render();
+          }
+        } else if (action === 'cancel-edit' && msgId) {
+          const msg = chatState.messages.find((m) => m.id === msgId);
+          if (msg && msg.transaction) {
+            msg.transaction.isEditing = false;
+            render();
+          }
+        }
+      });
+    });
+
+    root.querySelectorAll('[data-ai-tx-type-select]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const msgId = sel.getAttribute('data-ai-tx-type-select');
+        const msg = chatState.messages.find((m) => m.id === msgId);
+        if (!msg || !msg.transaction) return;
+        const nextType = sel.value === 'asset_buy' ? 'asset_buy' : 'expense';
+        msg.transaction.type = nextType;
+        if (nextType === 'asset_buy') {
+          msg.transaction.categoryOrInstrument = normalizeInstrument(msg.transaction.categoryOrInstrument);
+          msg.transaction.unit = defaultUnitForInstrument(msg.transaction.categoryOrInstrument);
+        } else {
+          if (ASSET_INSTRUMENTS.includes(msg.transaction.categoryOrInstrument)) {
+            msg.transaction.categoryOrInstrument = 'Lainnya';
+          }
+          msg.transaction.unit = 'item';
+        }
+        render();
+      });
+    });
+
+    root.querySelectorAll('[data-ai-tx-form]').forEach((form) => {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const msgId = form.getAttribute('data-ai-tx-form');
+        const msg = chatState.messages.find((m) => m.id === msgId);
+        if (!msg || !msg.transaction) return;
+
+        const fd = new FormData(form);
+        const nextType = fd.get('type') === 'asset_buy' ? 'asset_buy' : 'expense';
+        const nextDate = String(fd.get('date') || todayIso()).slice(0, 10);
+        const nextItem = String(fd.get('itemName') || '').trim();
+        const nextCat = String(fd.get('categoryOrInstrument') || '').trim();
+        const nextQty = Number(fd.get('quantity') || 1);
+        const nextUnit = String(fd.get('unit') || '').trim();
+        const nextTotal = Math.round(Number(fd.get('totalAmount') || 0));
+        const nextNote = String(fd.get('note') || '').trim();
+
+        msg.transaction.type = nextType;
+        msg.transaction.date = /^\d{4}-\d{2}-\d{2}$/.test(nextDate) ? nextDate : todayIso();
+        msg.transaction.itemName = nextItem || msg.transaction.itemName;
+        msg.transaction.categoryOrInstrument = nextType === 'asset_buy'
+          ? normalizeInstrument(nextCat)
+          : (nextCat || 'Lainnya');
+        msg.transaction.quantity = isFinite(nextQty) && nextQty > 0 ? nextQty : 1;
+        msg.transaction.unit = nextUnit || (nextType === 'asset_buy' ? defaultUnitForInstrument(msg.transaction.categoryOrInstrument) : 'item');
+        msg.transaction.totalAmount = isFinite(nextTotal) && nextTotal > 0 ? nextTotal : 0;
+        msg.transaction.note = nextNote;
+        msg.transaction.isEditing = false;
+        msg.transaction.errorMessage = '';
+        render();
+      });
+    });
+  }
+
+  function init(config) {
+    hooks = Object.assign({}, hooks, config || {});
+  }
+
+  global.ChatAIUI = {
+    init,
+    render
+  };
+})(window);

@@ -1080,6 +1080,7 @@
           state.auth.syncStatus = 'local';
           state.auth.ready = true;
           if (state.activeTab === 'data') renderDataTab();
+          if (state.activeTab === 'ai' && window.ChatAIUI) window.ChatAIUI.render();
         }
       });
 
@@ -1090,12 +1091,14 @@
         state.auth.ready = true;
         state.auth.syncStatus = 'local';
         if (state.activeTab === 'data') renderDataTab();
+        if (state.activeTab === 'ai' && window.ChatAIUI) window.ChatAIUI.render();
       }
     } catch (err) {
       console.warn('Supabase init error:', err);
       state.auth.ready = true;
       state.auth.syncStatus = 'local';
       if (state.activeTab === 'data') renderDataTab();
+      if (state.activeTab === 'ai' && window.ChatAIUI) window.ChatAIUI.render();
     }
   }
 
@@ -4075,6 +4078,7 @@
     if (state.activeTab === 'overview') renderOverview();
     if (state.activeTab === 'asset-detail' && window.AssetDetailUI) window.AssetDetailUI.render();
     if (state.activeTab === 'cashflow') renderCashflow(opts);
+    if (state.activeTab === 'ai' && window.ChatAIUI) window.ChatAIUI.render();
     if (state.activeTab === 'analytics') renderAnalytics();
     if (state.activeTab === 'data') renderDataTab();
   }
@@ -5531,10 +5535,212 @@
     }, 360);
   }
 
+  function buildAiFinancialContext() {
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const currentYear = now.getFullYear();
+    const currentMonthNum = now.getMonth() + 1;
+
+    const months = Array.isArray(state.months) ? state.months : [];
+    const sortedMonths = [...months].sort((a, b) => (a.year - b.year) || (a.month - b.month));
+    const currentMonthObj = sortedMonths.find((m) => m.year === currentYear && m.month === currentMonthNum)
+      || sortedMonths[sortedMonths.length - 1]
+      || null;
+
+    let currentMonthSummary = null;
+    if (currentMonthObj) {
+      const met = computeMonthMetrics(currentMonthObj);
+      const catTotals = new Map();
+      (Array.isArray(currentMonthObj.dailyExpenses) ? currentMonthObj.dailyExpenses : []).forEach((d) => {
+        const key = String(d.category || 'Lainnya').trim() || 'Lainnya';
+        catTotals.set(key, (catTotals.get(key) || 0) + (Number(d.amount) || 0));
+      });
+      (Array.isArray(currentMonthObj.allocations) ? currentMonthObj.allocations : []).forEach((a) => {
+        if (!isInvestmentType(a.type) && (Number(a.amount) || 0) > 0) {
+          const key = String(a.name || 'Pengeluaran Tetap').trim();
+          catTotals.set(key, (catTotals.get(key) || 0) + (Number(a.amount) || 0));
+        }
+      });
+      const topExpenseCategories = Array.from(catTotals.entries())
+        .map(([category, total]) => ({ category, total: Math.round(total) }))
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 8);
+
+      currentMonthSummary = {
+        label: currentMonthObj.label,
+        year: currentMonthObj.year,
+        month: currentMonthObj.month,
+        totalIncome: Math.round(met.totalIncome),
+        totalExpenses: Math.round(met.totalExpenses),
+        totalDailyExpenses: Math.round(met.totalDailyExpenses),
+        totalInvested: Math.round(met.totalInvested),
+        netCash: Math.round(met.netCash),
+        investRatePct: Math.round(met.investRate * 1000) / 10,
+        expenseRatePct: Math.round(met.expenseRate * 1000) / 10,
+        topExpenseCategories
+      };
+    }
+
+    const recentMonths = sortedMonths.slice(-6).map((m) => {
+      const met = computeMonthMetrics(m);
+      return {
+        label: m.label,
+        income: Math.round(met.totalIncome),
+        expenses: Math.round(met.totalExpenses),
+        invested: Math.round(met.totalInvested),
+        netCash: Math.round(met.netCash)
+      };
+    });
+
+    const summary = computePortfolioSummary();
+    const totalPort = Number(summary.totalPortfolio) || 0;
+    const instruments = (Array.isArray(summary.instruments) ? summary.instruments : []).map((inst) => {
+      const value = Math.round(Number(inst.amount) || 0);
+      const modal = inst.btcLiveMeta && typeof inst.btcLiveMeta.totalModalIdr === 'number'
+        ? Math.round(inst.btcLiveMeta.totalModalIdr)
+        : value;
+      const equity = inst.btcLiveMeta && typeof inst.btcLiveMeta.totalEquityIdr === 'number'
+        ? Math.round(inst.btcLiveMeta.totalEquityIdr)
+        : value;
+      const pnl = equity - modal;
+      return {
+        name: inst.name,
+        type: inst.type || 'other',
+        valueIdr: value,
+        modalIdr: modal,
+        equityIdr: equity,
+        pnlIdr: pnl,
+        pnlPct: modal > 0 ? Math.round((pnl / modal) * 1000) / 10 : 0,
+        sharePct: totalPort > 0 ? Math.round((value / totalPort) * 1000) / 10 : 0
+      };
+    });
+
+    return {
+      today: todayIso,
+      usdToIdrRate: Math.round(Number(state.fx && state.fx.rate) || 16000),
+      currentMonth: currentMonthSummary,
+      recentMonths,
+      portfolio: {
+        totalPortfolioIdr: Math.round(totalPort),
+        totalInvestModalIdr: Math.round(Number(summary.totalInvestModalIdr) || 0),
+        totalInvestEquityIdr: Math.round(Number(summary.totalInvestEquityIdr) || 0),
+        totalInvestPnlIdr: Math.round(Number(summary.totalInvestPnlIdr) || 0),
+        totalInvestPnlPct: Math.round((Number(summary.totalInvestPnlPct) || 0) * 1000) / 10,
+        totalCashIdr: Math.round(Number(summary.totalCashWithInitial) || 0),
+        avgInvestRatePct: Math.round((Number(summary.avgInvestRate) || 0) * 1000) / 10,
+        avgSaveRatePct: Math.round((Number(summary.avgSaveRate) || 0) * 1000) / 10,
+        instruments
+      }
+    };
+  }
+
+  async function saveAiExpenseTransaction(tx) {
+    const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(tx.date || '').slice(0, 10))
+      ? String(tx.date).slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+    const [yStr, mStr] = dateStr.split('-');
+    const year = parseInt(yStr, 10) || new Date().getFullYear();
+    const monthNum = parseInt(mStr, 10) || (new Date().getMonth() + 1);
+
+    let targetMonth = state.months.find((m) => Number(m.year) === year && Number(m.month) === monthNum);
+    if (!targetMonth) {
+      const label = `${MONTH_NAMES[Math.max(0, Math.min(11, monthNum - 1))]} ${year}`;
+      targetMonth = {
+        id: uid(),
+        label,
+        year,
+        month: monthNum,
+        income: [],
+        allocations: [],
+        dailyExpenses: []
+      };
+      state.months.push(targetMonth);
+      state.months.sort((a, b) => (a.year - b.year) || (a.month - b.month));
+    }
+    if (!Array.isArray(targetMonth.dailyExpenses)) targetMonth.dailyExpenses = [];
+
+    const category = String(tx.categoryOrInstrument || 'Lainnya').trim() || 'Lainnya';
+    const itemName = String(tx.itemName || '').trim();
+    const extraNote = String(tx.note || '').trim();
+    const noteParts = [];
+    if (itemName && itemName.toLowerCase() !== category.toLowerCase()) noteParts.push(itemName);
+    if (extraNote) noteParts.push(extraNote);
+
+    pushUndoSnapshot(`AI Catat ${category}`);
+    targetMonth.dailyExpenses.push({
+      id: uid(),
+      date: dateStr,
+      category,
+      amount: Math.round(Number(tx.totalAmount) || 0),
+      note: noteParts.join(' — ')
+    });
+
+    saveState();
+    let synced = false;
+    if (supabaseClient && state.auth.user) {
+      synced = await pushStateToCloud();
+    }
+    return {
+      ok: true,
+      synced,
+      message: synced
+        ? `Pengeluaran disimpan ke ${targetMonth.label} & Supabase`
+        : `Pengeluaran disimpan ke ${targetMonth.label} (Lokal)`
+    };
+  }
+
+  async function saveAiAssetTransaction(tx) {
+    if (!window.AssetJournalStore || typeof window.AssetJournalStore.createTransaction !== 'function') {
+      return { ok: false, error: 'Modul Jurnal Aset tidak tersedia.' };
+    }
+    const assetName = String(tx.categoryOrInstrument || 'Saham ID').trim();
+    const quantity = Math.max(0.00000001, Number(tx.quantity) || 1);
+    const totalIdr = Math.round(Number(tx.totalAmount) || 0);
+    const feeIdr = Math.max(0, Math.round(Number(tx.feeIdr) || 0));
+    const isUsdAsset = ['US Stock', 'US ETF', 'USD Cash'].includes(assetName);
+    const fxRate = Number(tx.fxRateIdr) > 0 ? Number(tx.fxRateIdr) : (state.fx.rate || 16000);
+
+    let pricePerUnit = Number(tx.pricePerUnit) || 0;
+    if (pricePerUnit <= 0 && totalIdr > 0 && quantity > 0) {
+      if (assetName === 'Saham ID') {
+        pricePerUnit = Math.round(totalIdr / (quantity * 100));
+      } else if (isUsdAsset) {
+        pricePerUnit = Math.round((totalIdr / (quantity * fxRate)) * 10000) / 10000;
+      } else {
+        pricePerUnit = Math.round((totalIdr / quantity) * 100) / 100;
+      }
+    }
+
+    const res = await window.AssetJournalStore.createTransaction({
+      asset_name: assetName,
+      action_type: 'buy',
+      ticker: String(tx.itemName || assetName).trim().toUpperCase(),
+      quantity,
+      price_per_unit: pricePerUnit,
+      fx_rate_idr: isUsdAsset ? fxRate : 1,
+      total_idr: totalIdr,
+      fee_idr: feeIdr,
+      currency: isUsdAsset ? 'USD' : 'IDR',
+      tx_date: tx.date,
+      note: String(tx.note || '').trim()
+    });
+
+    if (!res || !res.ok) {
+      return { ok: false, error: (res && res.error && res.error.message) || 'Gagal menyimpan ke Jurnal Aset.' };
+    }
+    return {
+      ok: true,
+      synced: Boolean(res.synced),
+      message: res.synced
+        ? `Transaksi ${assetName} disimpan ke Jurnal & Supabase`
+        : `Transaksi ${assetName} disimpan ke Jurnal (Lokal)`
+    };
+  }
+
   function init() {
     try {
       const savedTab = sessionStorage.getItem('my_cashflow_active_tab');
-      if (['overview', 'cashflow', 'analytics', 'data'].includes(savedTab)) {
+      if (['overview', 'cashflow', 'ai', 'analytics', 'data'].includes(savedTab)) {
         state.activeTab = savedTab;
       }
       state.hideBalance = localStorage.getItem(HIDE_BALANCE_STORAGE_KEY) === '1';
@@ -5582,6 +5788,23 @@
         getAuthUser: () => state.auth.user,
         onBackToHome: () => {
           state.activeTab = 'overview';
+          renderAll();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      });
+    }
+    if (window.ChatAIUI) {
+      window.ChatAIUI.init({
+        getSupabase: () => supabaseClient,
+        getUser: () => state.auth.user,
+        getFinancialContext: buildAiFinancialContext,
+        saveExpenseTransaction: saveAiExpenseTransaction,
+        saveAssetTransaction: saveAiAssetTransaction,
+        formatRp,
+        escapeHtml,
+        getUsdRate: () => state.fx.rate || 16000,
+        onGoToAccount: () => {
+          state.activeTab = 'data';
           renderAll();
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }
