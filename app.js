@@ -1240,6 +1240,8 @@
           hasActivePosition: btcData.holdings.length > 0,
           unrealizedPlPct: btcAllocPlPct,
           unrealizedPlIdr: btcData.unrealizedPlIdr,
+          totalModalIdr: btcData.totalModalIdr || 0,
+          totalEquityIdr: btcData.totalEquityIdr || 0,
           livePriceUsed: btcData.livePriceUsed
         };
         if (btcData.withdrawnToCashIdr > 0) {
@@ -1266,6 +1268,8 @@
           hasActivePosition: sahamData.holdings.length > 0,
           unrealizedPlPct: sahamAllocPlPct,
           unrealizedPlIdr: sahamData.unrealizedPlIdr,
+          totalModalIdr: sahamData.totalModalIdr || 0,
+          totalEquityIdr: sahamData.totalEquityIdr || 0,
           livePriceUsed: sahamData.livePriceUsed
         };
         if (sahamData.withdrawnToCashIdr > 0) {
@@ -1293,6 +1297,8 @@
           hasActivePosition: usData.holdings.length > 0,
           unrealizedPlPct: usAllocPlPct,
           unrealizedPlIdr: usData.unrealizedPlIdr,
+          totalModalIdr: usData.totalModalIdr || 0,
+          totalEquityIdr: usData.totalEquityIdr || 0,
           livePriceUsed: usData.livePriceUsed
         };
         if (usData.withdrawnToCashIdr > 0) {
@@ -1319,6 +1325,8 @@
           hasActivePosition: rdpuData.holdings.length > 0,
           unrealizedPlPct: rdpuAllocPlPct,
           unrealizedPlIdr: rdpuData.unrealizedPlIdr,
+          totalModalIdr: rdpuData.totalModalIdr || 0,
+          totalEquityIdr: rdpuData.totalEquityIdr || 0,
           livePriceUsed: false
         };
         if (rdpuData.withdrawnToCashIdr > 0) {
@@ -1345,6 +1353,8 @@
           hasActivePosition: bondsData.holdings.length > 0,
           unrealizedPlPct: bondsAllocPlPct,
           unrealizedPlIdr: bondsData.unrealizedPlIdr,
+          totalModalIdr: bondsData.totalModalIdr || 0,
+          totalEquityIdr: bondsData.totalEquityIdr || 0,
           livePriceUsed: false
         };
         if (bondsData.withdrawnToCashIdr > 0) {
@@ -1372,6 +1382,8 @@
           hasActivePosition: aData.holdings.length > 0,
           unrealizedPlPct: allocPlPct,
           unrealizedPlIdr: aData.unrealizedPlIdr,
+          totalModalIdr: aData.totalModalIdr || 0,
+          totalEquityIdr: aData.totalEquityIdr || 0,
           livePriceUsed: aData.livePriceUsed
         };
         if (aData.withdrawnToCashIdr > 0) {
@@ -1380,6 +1392,19 @@
         cumulative += (delta + aData.withdrawnToCashIdr);
       }
     });
+
+    // Total PnL khusus dari instrumen investasi saja (abaikan tabungan/kas & dana darurat)
+    let totalInvestModalIdr = 0;
+    let totalInvestEquityIdr = 0;
+    byInstrument.forEach((inst) => {
+      if (!isPortfolioInvestmentAsset(inst)) return;
+      if (inst.btcLiveMeta && typeof inst.btcLiveMeta.totalModalIdr === 'number' && typeof inst.btcLiveMeta.totalEquityIdr === 'number') {
+        totalInvestModalIdr += inst.btcLiveMeta.totalModalIdr;
+        totalInvestEquityIdr += inst.btcLiveMeta.totalEquityIdr;
+      }
+    });
+    const totalInvestPnlIdr = Math.round(totalInvestEquityIdr - totalInvestModalIdr);
+    const totalInvestPnlPct = totalInvestModalIdr > 0 ? (totalInvestPnlIdr / totalInvestModalIdr) : 0;
 
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition));
@@ -1412,6 +1437,10 @@
     const avgSaveRate = totalIncomeAll > 0 ? monthlyAccumulated / totalIncomeAll : 0;
     return {
       totalPortfolio: cumulative,
+      totalInvestModalIdr,
+      totalInvestEquityIdr,
+      totalInvestPnlIdr,
+      totalInvestPnlPct,
       initialTotalWealth,
       initialInvestedTotal,
       initialCash,
@@ -2573,6 +2602,20 @@
     const dailyText = maskOverviewMoney(formatRp(currentDaily.total));
     const heroAmountText = maskOverviewMoney(formatRp(summary.totalPortfolio));
 
+    const totalPnlIdr = Number(summary.totalInvestPnlIdr) || 0;
+    const totalPnlPctVal = (Number(summary.totalInvestPnlPct) || 0) * 100;
+    const isPnlProfit = totalPnlIdr >= 0;
+    const pnlArrow = isPnlProfit ? '▲' : '▼';
+    const pnlSign = isPnlProfit ? '+' : '-';
+    const pnlClass = isPnlProfit ? 'is-profit' : 'is-loss';
+    const pnlNominalDisplay = state.hideBalance
+      ? 'Rp •••••••'
+      : `${pnlSign}Rp ${Math.abs(totalPnlIdr).toLocaleString('id-ID')}`;
+    const pnlPctDisplay = `${pnlSign}${Math.abs(totalPnlPctVal).toLocaleString('id-ID', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    })}%`;
+
     const simParams = getEffectiveSimParams(summary);
     const simProj = computeCompoundingProjection(simParams);
     const activeSimYear = (state.sim.selectedYear != null && state.sim.selectedYear >= 0 && state.sim.selectedYear <= simParams.years)
@@ -2602,7 +2645,7 @@
               <span class="hero-icon-box" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
               </span>
-              <span class="hero-label">Total Dana Investasi &amp; Tabungan</span>
+              <span class="hero-label">Total Aset</span>
             </div>
             <button type="button" class="hero-fx-pill tabular" data-action="refresh-fx" title="Ketuk untuk perbarui kurs USD/IDR">
               <span>${escapeHtml(fxPillText)}</span>
@@ -2617,6 +2660,15 @@
               title="${state.hideBalance ? 'Tampilkan saldo' : 'Sembunyikan saldo'}">
               ${eyeIconSvg}
             </button>
+          </div>
+
+          <div class="hero-pnl-row">
+            <div class="hero-pnl-pill ${pnlClass} tabular" title="Akumulasi Total PnL dari instrumen investasi">
+              <span class="hero-pnl-arrow" aria-hidden="true">${pnlArrow}</span>
+              <span>${escapeHtml(pnlNominalDisplay)} (${escapeHtml(pnlPctDisplay)})</span>
+              <span class="hero-pnl-sep" aria-hidden="true">•</span>
+              <span class="hero-pnl-label">Total PnL</span>
+            </div>
           </div>
 
           <div class="hero-meta-row">
