@@ -111,14 +111,20 @@ Deno.serve(async (req: Request) => {
       parts: [{ text: JSON.stringify({ reply: 'Siap, data keuangan sudah saya terima.', transaction: null }) }],
     });
 
+    const pushTurn = (role: string, parts: Array<Record<string, unknown>>) => {
+      const last = contents[contents.length - 1];
+      if (last && last.role === role) {
+        last.parts.push(...parts);
+      } else {
+        contents.push({ role, parts });
+      }
+    };
+
     for (const turn of history) {
       const role = turn?.role === 'assistant' ? 'model' : 'user';
       const content = typeof turn?.content === 'string' ? turn.content.trim() : '';
       if (!content) continue;
-      contents.push({
-        role,
-        parts: [{ text: content }],
-      });
+      pushTurn(role, [{ text: content }]);
     }
 
     const currentParts: Array<Record<string, unknown>> = [];
@@ -133,31 +139,53 @@ Deno.serve(async (req: Request) => {
     currentParts.push({
       text: message || 'Tolong baca gambar ini dan ekstrak detail transaksinya.',
     });
-    contents.push({ role: 'user', parts: currentParts });
+    pushTurn('user', currentParts);
 
     const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const geminiRes = await fetch(geminiUrl, {
+    const reqBody = JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: SYSTEM_INSTRUCTION }],
+      },
+      contents,
+      generationConfig: {
+        temperature: 0.3,
+        responseMimeType: 'application/json',
+      },
+    });
+
+    let geminiRes = await fetch(geminiUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-goog-api-key': geminiApiKey,
       },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: SYSTEM_INSTRUCTION }],
-        },
-        contents,
-        generationConfig: {
-          temperature: 0.3,
-          responseMimeType: 'application/json',
-        },
-      }),
+      body: reqBody,
     });
+
+    if (geminiRes.status === 429 || geminiRes.status === 503) {
+      await new Promise((r) => setTimeout(r, 1200));
+      geminiRes = await fetch(geminiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiApiKey,
+        },
+        body: reqBody,
+      });
+    }
 
     if (!geminiRes.ok) {
       const errText = await geminiRes.text();
       console.error('[chat-assistant] Gemini API error:', geminiRes.status, errText);
-      return jsonResponse({ error: 'Layanan AI sedang sibuk. Coba beberapa saat lagi.' }, 502);
+      let friendly = `Layanan AI sedang sibuk (HTTP ${geminiRes.status}). Coba beberapa saat lagi.`;
+      if (geminiRes.status === 429) {
+        friendly = 'Batas permintaan sementara Gemini tercapai (HTTP 429). Tunggu 30–60 detik lalu coba lagi.';
+      } else if (geminiRes.status === 400) {
+        friendly = 'Permintaan atau gambar tidak dapat diproses oleh AI (HTTP 400). Coba ulangi atau unggah gambar yang lebih jelas.';
+      } else if (geminiRes.status === 401 || geminiRes.status === 403) {
+        friendly = `API Key Gemini ditolak (HTTP ${geminiRes.status}). Periksa GEMINI_API_KEY di Supabase Secrets.`;
+      }
+      return jsonResponse({ error: friendly }, 502);
     }
 
     const geminiData = await geminiRes.json();

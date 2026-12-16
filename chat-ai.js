@@ -586,13 +586,19 @@
       timestamp: formatTimeNow()
     };
 
-    const historyForServer = chatState.messages
-      .slice(-MAX_HISTORY_TURNS)
-      .filter((m) => !m.isError)
-      .map((m) => ({
-        role: m.role,
-        content: m.text || ''
-      }));
+    const historyForServer = [];
+    const recentMsgs = chatState.messages.slice(-MAX_HISTORY_TURNS);
+    for (let i = 0; i < recentMsgs.length; i++) {
+      const m = recentMsgs[i];
+      if (!m || m.isError || !m.text) continue;
+      if (m.role === 'user') {
+        const next = recentMsgs[i + 1];
+        if (!next || next.role !== 'assistant' || next.isError) continue;
+        historyForServer.push({ role: 'user', content: m.text });
+        historyForServer.push({ role: 'assistant', content: next.text || '' });
+        i++;
+      }
+    }
 
     chatState.messages.push(userMsg);
     chatState.draftText = '';

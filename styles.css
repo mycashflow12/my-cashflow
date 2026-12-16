@@ -5689,13 +5689,13 @@ button, input, select {
 
 .ai-msg-image {
   display: block;
-  max-width: 220px;
-  max-height: 220px;
+  max-width: 100%;
+  max-height: 240px;
   width: auto;
   height: auto;
   border-radius: 11px;
-  margin-bottom: 8px;
-  object-fit: cover;
+  margin: 0 auto 8px;
+  object-fit: contain;
   border: 1px solid rgba(255, 255, 255, 0.25);
 }
 
