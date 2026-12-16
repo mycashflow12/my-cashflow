@@ -3085,13 +3085,41 @@
     });
 
     const sortedDates = Array.from(grouped.keys()).sort((a, b) => b.localeCompare(a));
-    const DAILY_COLLAPSED_LIMIT = 3;
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const resolved = resolveMonthYear(month);
+    const isCurrentCalendarMonth = (resolved.year === now.getFullYear() && resolved.month === (now.getMonth() + 1));
+
     const isExpanded = Boolean(state.expandedDailyMonths[month.id]);
-    const hasMoreDates = sortedDates.length > DAILY_COLLAPSED_LIMIT;
-    const visibleDates = (hasMoreDates && !isExpanded)
-      ? sortedDates.slice(0, DAILY_COLLAPSED_LIMIT)
-      : sortedDates;
-    const hiddenCount = sortedDates.length - DAILY_COLLAPSED_LIMIT;
+    let visibleDates = [];
+    let showTodayEmpty = false;
+    let hiddenCount = 0;
+
+    if (sortedDates.length > 0) {
+      if (isCurrentCalendarMonth) {
+        const hasToday = grouped.has(todayStr);
+        if (isExpanded) {
+          visibleDates = sortedDates;
+          hiddenCount = hasToday ? (sortedDates.length - 1) : sortedDates.length;
+        } else if (hasToday) {
+          visibleDates = [todayStr];
+          hiddenCount = sortedDates.length - 1;
+        } else {
+          visibleDates = [];
+          showTodayEmpty = true;
+          hiddenCount = sortedDates.length;
+        }
+      } else {
+        const DAILY_COLLAPSED_LIMIT = 1;
+        hiddenCount = Math.max(0, sortedDates.length - DAILY_COLLAPSED_LIMIT);
+        visibleDates = (!isExpanded && hiddenCount > 0)
+          ? sortedDates.slice(0, DAILY_COLLAPSED_LIMIT)
+          : sortedDates;
+      }
+    }
+
+    const hasMoreDates = hiddenCount > 0;
+    const todayParts = showTodayEmpty ? formatDailyDateParts(todayStr) : null;
 
     return `
       <section class="daily-card" aria-label="Pengeluaran Harian ${escapeHtml(month.label)}">
@@ -3114,6 +3142,21 @@
 
         ${sortedDates.length ? `
           <div class="daily-groups">
+            ${showTodayEmpty && todayParts ? `
+              <div class="daily-group daily-group-today-empty">
+                <div class="daily-group-head">
+                  <div class="daily-date-left">
+                    <span class="daily-date-num tabular">${escapeHtml(todayParts.day)}</span>
+                    <div class="daily-date-meta">
+                      <span class="daily-date-my tabular">${escapeHtml(todayParts.monthYear)}</span>
+                      ${todayParts.weekday ? `<span class="daily-weekday-pill">${escapeHtml(todayParts.weekday)}</span>` : ''}
+                    </div>
+                  </div>
+                  <span class="daily-group-total is-zero tabular">Rp 0</span>
+                </div>
+                <div class="daily-today-empty-row">Belum ada pengeluaran hari ini</div>
+              </div>
+            ` : ''}
             ${visibleDates.map((dateStr) => {
               const items = grouped.get(dateStr).slice().reverse();
               const dayTotal = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
@@ -3155,7 +3198,7 @@
           ${hasMoreDates ? `
             <div class="daily-more-wrap">
               <button type="button" class="daily-more-btn" data-action="toggle-daily-expand" data-month-id="${escapeHtml(month.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
-                <span>${isExpanded ? 'Tampilkan Lebih Sedikit' : `Lainnya (${hiddenCount} tanggal sebelumnya)`}</span>
+                <span>${isExpanded ? (isCurrentCalendarMonth ? 'Tampilkan Hari Ini Saja' : 'Tampilkan Lebih Sedikit') : `Lainnya (${hiddenCount} hari sebelumnya)`}</span>
                 <svg class="daily-more-icon ${isExpanded ? 'is-up' : ''}" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
               </button>
             </div>
