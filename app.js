@@ -936,7 +936,10 @@
         || url.searchParams.has('error')
         || (url.hash && (url.hash.includes('access_token=') || url.hash.includes('refresh_token=')));
       if (hasOAuthParams) {
-        window.history.replaceState({}, document.title, url.pathname);
+        const preservedState = (window.history.state && window.history.state.appNav)
+          ? window.history.state
+          : buildHistoryState('home', { depth: 0 });
+        window.history.replaceState(preservedState, document.title, url.pathname);
       }
     } catch (err) {}
   }
@@ -1045,6 +1048,15 @@
     }
     if (state.activeTab === 'asset-detail') {
       state.activeTab = 'overview';
+      try {
+        const hState = window.history.state;
+        if (hState && hState.appNav && Number(hState.depth) > 0 && window.history.length > 1) {
+          ignorePopstateCount += 1;
+          window.history.back();
+        } else {
+          window.history.replaceState(buildHistoryState('home', { depth: 0 }), '');
+        }
+      } catch (err) {}
     }
     isApplyingRemote = false;
 
@@ -4154,25 +4166,278 @@
   }
 
   // ==========================================================================
+  // Browser History Navigation Manager (Android Back Button / Gesture Support)
+  // ==========================================================================
+
+  let ignorePopstateCount = 0;
+
+  function scrollAppToTop() {
+    const shell = document.querySelector('.app-shell');
+    if (shell && shell.scrollTop > 0) {
+      shell.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  function isModalOpen() {
+    const backdrop = document.getElementById('modal-backdrop');
+    return Boolean(backdrop && backdrop.classList.contains('open'));
+  }
+
+  function getCurrentHistoryViewName() {
+    return state.activeTab === 'overview' ? 'home' : state.activeTab;
+  }
+
+  function getCurrentHistoryDepth() {
+    const hState = window.history.state;
+    if (hState && hState.appNav && typeof hState.depth === 'number') {
+      return hState.depth;
+    }
+    return 0;
+  }
+
+  function buildHistoryState(view, extra = {}) {
+    const payload = {
+      view,
+      appNav: true,
+      depth: typeof extra.depth === 'number' ? extra.depth : 0
+    };
+    if (extra.asset) payload.asset = extra.asset;
+    if (extra.modal) payload.modal = true;
+    return payload;
+  }
+
+  function initHistoryNavigation() {
+    try {
+      window.history.replaceState(buildHistoryState('home', { depth: 0 }), '');
+      if (state.activeTab && state.activeTab !== 'overview') {
+        const currentView = getCurrentHistoryViewName();
+        const extra = { depth: 1 };
+        if (currentView === 'asset-detail' && window.AssetDetailUI) {
+          const asset = window.AssetDetailUI.getActiveAssetName();
+          if (asset) extra.asset = asset;
+        }
+        window.history.pushState(buildHistoryState(currentView, extra), '');
+      }
+    } catch (err) {
+      // ignore history API errors in restricted contexts
+    }
+    window.addEventListener('popstate', handlePopState);
+  }
+
+  function pushNavigationState(view, opts = {}) {
+    try {
+      const hState = window.history.state;
+      const curDepth = getCurrentHistoryDepth();
+      const targetView = view === 'overview' ? 'home' : view;
+      const asset = opts.asset || '';
+
+      // Hindari push berulang jika halaman/tab yang diklik sudah aktif
+      if (
+        hState &&
+        hState.appNav &&
+        !hState.modal &&
+        hState.view === targetView &&
+        (targetView !== 'asset-detail' || hState.asset === asset)
+      ) {
+        return;
+      }
+
+      if (targetView === 'home') {
+        window.history.replaceState(buildHistoryState('home', { depth: 0 }), '');
+        return;
+      }
+
+      const nextState = buildHistoryState(targetView, {
+        asset: targetView === 'asset-detail' ? asset : '',
+        depth: 1
+      });
+
+      // Jika sedang di Home (depth 0), pushState baru; jika sudah di sub-halaman/tab lain (depth >= 1),
+      // replaceState agar tombol Back selalu langsung kembali ke Home tanpa menumpuk state ganda.
+      if (curDepth === 0) {
+        window.history.pushState(nextState, '');
+      } else {
+        window.history.replaceState(nextState, '');
+      }
+    } catch (err) {
+      // ignore history API errors
+    }
+  }
+
+  function pushModalHistoryState() {
+    try {
+      const hState = window.history.state;
+      if (hState && hState.appNav && hState.modal) {
+        return;
+      }
+      const curDepth = getCurrentHistoryDepth();
+      const currentView = getCurrentHistoryViewName();
+      const asset = currentView === 'asset-detail' && window.AssetDetailUI
+        ? window.AssetDetailUI.getActiveAssetName()
+        : '';
+      window.history.pushState(
+        buildHistoryState(currentView, { asset, modal: true, depth: curDepth + 1 }),
+        ''
+      );
+    } catch (err) {
+      // ignore history API errors
+    }
+  }
+
+  function navigateToTab(nextTab, opts = {}) {
+    const targetTab = nextTab || 'overview';
+    if (targetTab === 'overview') {
+      if (state.activeTab === 'overview') {
+        scrollAppToTop();
+        return;
+      }
+      navigateBackToHome();
+      return;
+    }
+
+    const isSameTab = state.activeTab === targetTab;
+    state.activeTab = targetTab;
+    let renderOpts = {};
+    if (targetTab === 'cashflow') {
+      const targetId = opts.focusMonthId || getDefaultCashflowTargetId();
+      state.selectedMonthId = targetId;
+      renderOpts = { focusMonthId: targetId };
+    }
+    if (!isSameTab) {
+      pushNavigationState(targetTab);
+    }
+    renderAll(renderOpts);
+    scrollAppToTop();
+  }
+
+  function navigateToAssetDetail(assetName) {
+    if (!assetName || !window.AssetDetailUI) return;
+    const isSameAsset =
+      state.activeTab === 'asset-detail' &&
+      window.AssetDetailUI.getActiveAssetName() === assetName;
+    state.activeTab = 'asset-detail';
+    if (!isSameAsset) {
+      pushNavigationState('asset-detail', { asset: assetName });
+    }
+    window.AssetDetailUI.open(assetName);
+    renderAll();
+    scrollAppToTop();
+  }
+
+  function navigateBackToHome() {
+    const hState = window.history.state;
+    const hasInternalPrev = Boolean(
+      hState && hState.appNav && Number(hState.depth) > 0 && window.history.length > 1
+    );
+    if (hasInternalPrev) {
+      window.history.back();
+      return;
+    }
+    // Fallback langsung kembali ke Home jika riwayat internal kosong
+    if (isModalOpen()) {
+      closeModalDOM();
+    }
+    state.activeTab = 'overview';
+    try {
+      window.history.replaceState(buildHistoryState('home', { depth: 0 }), '');
+    } catch (err) {}
+    renderAll();
+    scrollAppToTop();
+  }
+
+  function handlePopState(e) {
+    if (ignorePopstateCount > 0) {
+      ignorePopstateCount -= 1;
+      return;
+    }
+
+    // 1. Jika ada modal/popup yang sedang terbuka -> tutup modal tersebut dan tetap di halaman saat ini
+    if (isModalOpen()) {
+      closeModalDOM();
+      return;
+    }
+
+    // 2. Jika sedang di halaman detail aset -> kembali ke halaman Home
+    if (state.activeTab === 'asset-detail') {
+      state.activeTab = 'overview';
+      renderAll();
+      scrollAppToTop();
+      return;
+    }
+
+    // 3. Jika sedang di tab selain Home (Cashflow, AI, Statistik, Akun) -> kembali ke tab Home
+    if (state.activeTab !== 'overview') {
+      state.activeTab = 'overview';
+      renderAll();
+      scrollAppToTop();
+      return;
+    }
+
+    // 4. Jika sudah di Home dan tidak ada modal terbuka -> biarkan perilaku default sistem (keluar aplikasi).
+    // Tangani navigasi Forward browser bila state tujuan adalah sub-halaman internal.
+    const nextState = e && e.state;
+    if (nextState && nextState.appNav && !nextState.modal) {
+      if (nextState.view === 'asset-detail' && nextState.asset && window.AssetDetailUI) {
+        state.activeTab = 'asset-detail';
+        window.AssetDetailUI.open(nextState.asset);
+        renderAll();
+        scrollAppToTop();
+      } else if (['cashflow', 'ai', 'analytics', 'data'].includes(nextState.view)) {
+        state.activeTab = nextState.view;
+        let renderOpts = {};
+        if (nextState.view === 'cashflow') {
+          const targetId = getDefaultCashflowTargetId();
+          state.selectedMonthId = targetId;
+          renderOpts = { focusMonthId: targetId };
+        }
+        renderAll(renderOpts);
+        scrollAppToTop();
+      }
+    }
+  }
+
+  // ==========================================================================
   // Bottom Sheet Modals
   // ==========================================================================
+
+  function closeModalDOM() {
+    const backdrop = document.getElementById('modal-backdrop');
+    const shell = document.querySelector('.app-shell');
+    if (backdrop) backdrop.classList.remove('open');
+    document.body.style.overflow = '';
+    if (shell) shell.style.overflow = '';
+  }
 
   function openModal(html) {
     const backdrop = document.getElementById('modal-backdrop');
     const content = document.getElementById('modal-content');
     const shell = document.querySelector('.app-shell');
+    const wasOpen = isModalOpen();
     content.innerHTML = html;
     backdrop.classList.add('open');
     document.body.style.overflow = 'hidden';
     if (shell) shell.style.overflow = 'hidden';
+    if (!wasOpen) {
+      pushModalHistoryState();
+    }
   }
 
-  function closeModal() {
-    const backdrop = document.getElementById('modal-backdrop');
-    const shell = document.querySelector('.app-shell');
-    backdrop.classList.remove('open');
-    document.body.style.overflow = '';
-    if (shell) shell.style.overflow = '';
+  function closeModal(opts = {}) {
+    const wasOpen = isModalOpen();
+    closeModalDOM();
+    if (!wasOpen || opts.skipHistoryBack) return;
+    try {
+      const hState = window.history.state;
+      if (hState && hState.appNav && hState.modal) {
+        ignorePopstateCount += 1;
+        window.history.back();
+      }
+    } catch (err) {
+      // ignore history API errors
+    }
   }
 
   const ALLOC_NAME_PRESETS = {
@@ -4860,9 +5125,15 @@
       state.months.push({ id: newId, label, year: yNum, month: mNum, income, allocations, dailyExpenses: [] });
       sortMonthsChronologically();
       state.selectedMonthId = newId;
+      const prevTab = state.activeTab;
       state.activeTab = 'cashflow';
       saveState();
-      closeModal();
+      if (prevTab !== 'cashflow') {
+        closeModal({ skipHistoryBack: true });
+        pushNavigationState('cashflow');
+      } else {
+        closeModal();
+      }
       renderAll();
       scrollCashflowToMonth(newId);
       showToast(`${label} ditambahkan`);
@@ -5211,28 +5482,9 @@
   function setupEvents() {
     document.addEventListener('click', (e) => {
       // Tab navigation
-      const scrollAppToTop = () => {
-        const shell = document.querySelector('.app-shell');
-        if (shell && shell.scrollTop > 0) {
-          shell.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-        if (window.scrollY > 0) {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-      };
-
       const tabBtn = e.target.closest('[data-tab]');
       if (tabBtn) {
-        const nextTab = tabBtn.dataset.tab;
-        state.activeTab = nextTab;
-        let renderOpts = {};
-        if (nextTab === 'cashflow') {
-          const targetId = getDefaultCashflowTargetId();
-          state.selectedMonthId = targetId;
-          renderOpts = { focusMonthId: targetId };
-        }
-        renderAll(renderOpts);
-        scrollAppToTop();
+        navigateToTab(tabBtn.dataset.tab);
         return;
       }
 
@@ -5279,11 +5531,7 @@
       } else if (action === 'open-add-month') {
         openAddMonthModal();
       } else if (action === 'go-cashflow') {
-        const targetId = getDefaultCashflowTargetId();
-        state.selectedMonthId = targetId;
-        state.activeTab = 'cashflow';
-        renderAll({ focusMonthId: targetId });
-        scrollAppToTop();
+        navigateToTab('cashflow', { focusMonthId: getDefaultCashflowTargetId() });
       } else if (action === 'skip-initial-assets') {
         pushUndoSnapshot('Lewati Aset Awal');
         if (!state.initialAssets) state.initialAssets = createDefaultInitialAssets();
@@ -5297,10 +5545,7 @@
         scrollAppToTop();
         showToast('Aset Awal dilewati (mulai dari Rp 0)');
       } else if (action === 'open-month') {
-        state.selectedMonthId = actionEl.dataset.monthId;
-        state.activeTab = 'cashflow';
-        renderAll({ focusMonthId: actionEl.dataset.monthId });
-        scrollAppToTop();
+        navigateToTab('cashflow', { focusMonthId: actionEl.dataset.monthId });
       } else if (action === 'select-month') {
         state.selectedMonthId = actionEl.dataset.monthId;
         if (state.cashflowViewMode === 'grid' && scrollCashflowToMonth(actionEl.dataset.monthId)) return;
@@ -5419,10 +5664,7 @@
       } else if (action === 'open-asset-detail') {
         const assetName = actionEl.dataset.assetName;
         if (assetName && window.AssetDetailUI) {
-          state.activeTab = 'asset-detail';
-          window.AssetDetailUI.open(assetName);
-          renderAll();
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          navigateToAssetDetail(assetName);
         }
       } else if (action === 'sync-cloud-now') {
         if (state.auth.user) {
@@ -5858,9 +6100,7 @@
         getAuthUser: () => state.auth.user,
         getAssetAllocationHistory,
         onBackToHome: () => {
-          state.activeTab = 'overview';
-          renderAll();
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          navigateBackToHome();
         }
       });
     }
@@ -5875,12 +6115,11 @@
         escapeHtml,
         getUsdRate: () => state.fx.rate || 16000,
         onGoToAccount: () => {
-          state.activeTab = 'data';
-          renderAll();
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          navigateToTab('data');
         }
       });
     }
+    initHistoryNavigation();
     setupEvents();
     renderAll();
     fetchUsdToIdr(false);
