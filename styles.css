@@ -4651,43 +4651,55 @@ button, input, select {
 .ad-sell-holding-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  background: var(--danger-bg);
-  color: var(--danger);
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  border: none;
+  background: var(--danger);
+  color: #FFFFFF;
   font-family: inherit;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
+  line-height: 1.35;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  box-shadow: 0 1px 2px rgba(239, 68, 68, 0.25);
+  transition: background 0.15s ease, transform 0.12s ease;
 }
 
 .ad-sell-holding-btn:hover {
-  background: #FEE2E2;
-  border-color: var(--danger);
+  background: #DC2626;
+}
+
+.ad-sell-holding-btn:active {
+  transform: scale(0.96);
 }
 
 .ad-div-holding-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  border: 1px solid rgba(16, 185, 129, 0.32);
-  background: var(--success-bg);
-  color: var(--success);
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  border: none;
+  background: var(--success);
+  color: #FFFFFF;
   font-family: inherit;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
+  line-height: 1.35;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  box-shadow: 0 1px 2px rgba(16, 185, 129, 0.25);
+  transition: background 0.15s ease, transform 0.12s ease;
 }
 
 .ad-div-holding-btn:hover {
-  background: #D1FAE5;
-  border-color: var(--success);
+  background: #059669;
+}
+
+.ad-div-holding-btn:active {
+  transform: scale(0.96);
 }
 
 .ad-holding-foot {
