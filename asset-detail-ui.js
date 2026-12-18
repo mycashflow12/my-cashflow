@@ -1208,7 +1208,7 @@
       `;
     }
 
-    let hintHtml = 'Ketuk <strong>Edit</strong> pada harga/nilai saat ini untuk memperbarui valuasi pasar.';
+    let hintHtml = '';
     if (isBtc) {
       const m = data.btcMarket || {};
       const timeStr = formatTimeHHMM(m.updatedAt);
