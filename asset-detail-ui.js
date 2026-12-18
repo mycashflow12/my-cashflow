@@ -972,16 +972,14 @@
             <div class="ad-holding-id">
               <div class="ad-holding-id-row">
                 <span class="ad-ticker-badge is-commodity">${ctx.escapeHtml(cfg.name)}</span>
-                ${isBtc ? `
-                  <button type="button" class="ad-edit-price-btn" data-ad-action="edit-btc-purchase" title="Ubah data pembelian BTC">
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                    <span>Edit Beli</span>
-                  </button>
-                  <button type="button" class="ad-sell-holding-btn" data-ad-action="sell-holding"
-                    data-ticker="BTC" title="Jual BTC">
-                    <span>Jual</span>
-                  </button>
-                ` : ''}
+                <button type="button" class="ad-edit-price-btn" data-ad-action="${isBtc ? 'edit-btc-purchase' : 'edit-gold-purchase'}" title="Ubah data pembelian ${ctx.escapeHtml(cfg.name)}">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                  <span>Edit Beli</span>
+                </button>
+                <button type="button" class="ad-sell-holding-btn" data-ad-action="sell-holding"
+                  data-ticker="${ctx.escapeHtml(cfg.defaultTicker || cfg.name)}" title="Jual ${ctx.escapeHtml(cfg.name)}">
+                  <span>Jual</span>
+                </button>
               </div>
               <span class="ad-holding-qty tabular">${ctx.escapeHtml(formatNumberId(h.qty, dec))} ${ctx.escapeHtml(cfg.unitLabel)}</span>
             </div>
@@ -2862,6 +2860,9 @@
         const pLive = (store.getUsLivePrice && store.getUsLivePrice(presetTicker))
           || (matchedHolding && matchedHolding.currentPrice > 0 ? matchedHolding.currentPrice : 0);
         if (pLive > 0) presetSellPrice = String(Number(pLive.toFixed(2)));
+      } else if (cfg.name === 'Gold') {
+        const pCur = matchedHolding && matchedHolding.currentPrice > 0 ? matchedHolding.currentPrice : 0;
+        if (pCur > 0) presetSellPrice = Math.round(pCur).toLocaleString('id-ID');
       }
     }
     const initPrice = editTx && editTx.price_per_unit > 0
@@ -5192,6 +5193,16 @@
           uiState.subTab = 'journal';
           render();
           ctx.showToast('Pilih transaksi beli BTC yang ingin diedit');
+        }
+      } else if (action === 'edit-gold-purchase') {
+        const store = global.AssetJournalStore;
+        const data = store.computeAssetPortfolio('Gold', ctx.getUsdRate());
+        if (data.buyTxCount === 1 && data.singleBuyTx) {
+          openTransactionModal(data.singleBuyTx, { lockAction: true });
+        } else {
+          uiState.subTab = 'journal';
+          render();
+          ctx.showToast('Pilih transaksi beli Gold yang ingin diedit');
         }
       } else if (action === 'refresh-idx-prices') {
         const store = global.AssetJournalStore;
