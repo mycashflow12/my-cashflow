@@ -339,6 +339,7 @@ button, input, select {
 .main-container {
   width: 100%;
   max-width: 1120px;
+  min-width: 0;
   margin: 0 auto;
   padding: 14px 14px 20px;
   flex: 1;
@@ -346,6 +347,8 @@ button, input, select {
 
 .view-section {
   display: none;
+  min-width: 0;
+  max-width: 100%;
   animation: fadeSlideIn 0.22s ease-out;
 }
 
@@ -1083,7 +1086,7 @@ button, input, select {
 
 .sim-controls-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-bottom: 12px;
 }
@@ -1257,7 +1260,7 @@ button, input, select {
 
 .sim-summary-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-bottom: 12px;
 }
@@ -1338,7 +1341,7 @@ button, input, select {
 /* Quick Month List in Overview */
 .month-preview-list {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -1540,7 +1543,7 @@ button, input, select {
 
 .cashflow-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -1611,6 +1614,7 @@ button, input, select {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
 }
 
 .month-card-head {
@@ -1856,6 +1860,8 @@ button, input, select {
   letter-spacing: -0.025em;
   line-height: 1.2;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .kpi-val.is-long {
@@ -1907,7 +1913,7 @@ button, input, select {
 
 @media (max-width: 340px) {
   .kpi-strip {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1915,6 +1921,7 @@ button, input, select {
 .ledger-block {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .ledger-head {
@@ -1956,6 +1963,7 @@ button, input, select {
 .ledger-rows {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .ledger-row {
@@ -1968,6 +1976,7 @@ button, input, select {
   cursor: pointer;
   border-radius: 8px;
   transition: background 0.14s ease;
+  min-width: 0;
 }
 
 .ledger-row:last-child {
@@ -2007,6 +2016,7 @@ button, input, select {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1;
 }
 
 .row-name {
@@ -2957,6 +2967,7 @@ button, input, select {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
 }
 
 .daily-card {
@@ -2965,6 +2976,7 @@ button, input, select {
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
+  min-width: 0;
 }
 
 .daily-card-head {
@@ -2980,6 +2992,7 @@ button, input, select {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .daily-head-title {
@@ -3206,6 +3219,7 @@ button, input, select {
   border-bottom: 1px solid #F1F5F9;
   cursor: pointer;
   transition: background 0.14s ease;
+  min-width: 0;
 }
 
 .daily-row:last-child {
@@ -3239,6 +3253,7 @@ button, input, select {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1;
 }
 
 .daily-row-cat {
@@ -6906,7 +6921,7 @@ button, input, select {
 
 .stacked-legend-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-top: 12px;
 }
