@@ -3539,9 +3539,11 @@
               </span>
               <div class="ledger-head-right">
                 <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
-                <button class="btn-add-pill is-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="allocations">+ Tambah</button>
+                <button class="btn-add-pill is-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="allocations"
+                  ${met.totalIncome <= 0 ? 'disabled aria-disabled="true" title="Isi Income bulan ini terlebih dahulu"' : ''}>+ Tambah</button>
               </div>
             </div>
+            ${met.totalIncome <= 0 ? `<div class="alloc-income-lock-hint">Isi <strong>Income</strong> bulan ini terlebih dahulu untuk mengisi Alokasi Dana.</div>` : ''}
             <div class="ledger-rows">
               ${month.allocations.map((item, idx) => {
                 const amt = Number(item.amount) || 0;
@@ -4482,7 +4484,28 @@
     }
     const targetList = isInitialAsset ? state.initialAssets.assets : month[section];
     const isAlloc = isInitialAsset || section === 'allocations';
+    const isMonthlyAlloc = !isInitialAsset && section === 'allocations';
     const existing = itemId ? targetList.find((i) => i.id === itemId) : null;
+
+    let monthTotalIncome = 0;
+    let otherAllocTotal = 0;
+    let maxAllocForItem = Infinity;
+    if (isMonthlyAlloc) {
+      monthTotalIncome = Math.round(
+        (Array.isArray(month.income) ? month.income : []).reduce((s, it) => s + Math.max(0, Number(it.amount) || 0), 0)
+      );
+      if (monthTotalIncome <= 0 && (!existing || (Number(existing.amount) || 0) <= 0)) {
+        showToast('Isi Income bulan ini terlebih dahulu sebelum mengisi Alokasi Dana');
+        return;
+      }
+      otherAllocTotal = Math.round(
+        (Array.isArray(month.allocations) ? month.allocations : []).reduce(
+          (s, it) => s + (existing && it.id === existing.id ? 0 : Math.max(0, Number(it.amount) || 0)),
+          0
+        )
+      );
+      maxAllocForItem = Math.max(0, monthTotalIncome - otherAllocTotal);
+    }
 
     const title = isInitialAsset
       ? (existing ? 'Edit Pos Aset Awal' : 'Tambah Pos Aset Awal')
@@ -4557,12 +4580,19 @@
             <span>Hasil tersimpan:</span>
             <strong id="f-amount-preview" class="tabular">${escapeHtml(formatRp(existing ? existing.amount : 0))}</strong>
           </div>
+          ${isMonthlyAlloc ? `
+            <div class="alloc-limit-hint tabular">
+              Maks. alokasi pos ini: <strong>${escapeHtml(formatRp(maxAllocForItem))}</strong>
+              <span>(Income ${escapeHtml(formatRp(monthTotalIncome))})</span>
+            </div>
+          ` : ''}
           <div class="quick-chips">
             <button type="button" class="quick-chip" data-quick-add="50000">+50rb</button>
             <button type="button" class="quick-chip" data-quick-add="100000">+100rb</button>
             <button type="button" class="quick-chip" data-quick-add="250000">+250rb</button>
             <button type="button" class="quick-chip" data-quick-add="500000">+500rb</button>
             <button type="button" class="quick-chip" data-quick-add="1000000">+1jt</button>
+            ${isMonthlyAlloc ? `<button type="button" class="quick-chip is-max" data-quick-set="${maxAllocForItem}">Maks</button>` : ''}
             <button type="button" class="quick-chip" data-quick-set="0">Rp 0</button>
           </div>
         </div>
@@ -4672,6 +4702,9 @@
       if (isNaN(val)) {
         previewEl.textContent = 'Format angka tidak valid';
         previewEl.style.color = 'var(--danger)';
+      } else if (isMonthlyAlloc && val > maxAllocForItem) {
+        previewEl.textContent = `${formatRp(val)} (Melebihi limit ${formatRp(maxAllocForItem)})`;
+        previewEl.style.color = 'var(--danger)';
       } else {
         previewEl.textContent = formatRp(val);
         previewEl.style.color = 'var(--blue-primary)';
@@ -4755,6 +4788,17 @@
       if (isNaN(amount)) {
         showToast('Periksa kembali format nominal');
         return;
+      }
+      if (isMonthlyAlloc) {
+        if (monthTotalIncome <= 0 && amount > 0) {
+          showToast('Isi Income bulan ini terlebih dahulu sebelum mengisi Alokasi Dana');
+          return;
+        }
+        if (amount > maxAllocForItem) {
+          showToast(`Nominal melebihi batas Income bulan ini (maks. ${formatRp(maxAllocForItem)})`);
+          amountInput.focus();
+          return;
+        }
       }
 
       pushUndoSnapshot(existing ? `Ubah ${existing.name || name}` : `Tambah ${name}`);
