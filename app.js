@@ -102,8 +102,8 @@
 
   const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
   const SIM_PREFS_STORAGE_KEY = 'my_cashflow_sim_prefs_v1';
-  const SIM_MAX_YEARS = 100;
-  const SIM_MAX_CAGR = 100;
+  const SIM_MAX_YEARS = 70;
+  const SIM_MAX_CAGR = 70;
   const EQUITY_SNAPSHOTS_STORAGE_KEY = 'my_cashflow_equity_snapshots_v1';
   const MASKED_NOMINAL = 'Rp ••••••••';
 
@@ -3281,7 +3281,7 @@
               </div>
               <input id="sim-years-range" class="sim-range is-blue" type="range" min="1" max="${SIM_MAX_YEARS}" step="1"
                 value="${simParams.years}" style="--pct:${yearsRangePct}%" aria-label="Geser Jangka Waktu Tahun" />
-              <div class="sim-range-scale tabular"><span>1 thn</span><span>50 thn</span><span>100 thn</span></div>
+              <div class="sim-range-scale tabular"><span>1 thn</span><span>35 thn</span><span>70 thn</span></div>
             </div>
 
             <div class="sim-control-box">
@@ -3295,7 +3295,7 @@
               </div>
               <input id="sim-cagr-range" class="sim-range is-emerald" type="range" min="1" max="${SIM_MAX_CAGR}" step="0.5"
                 value="${simParams.cagr}" style="--pct:${cagrRangePct}%" aria-label="Geser Estimasi Return CAGR" />
-              <div class="sim-range-scale tabular"><span>1%</span><span>50%</span><span>100%</span></div>
+              <div class="sim-range-scale tabular"><span>1%</span><span>35%</span><span>70%</span></div>
             </div>
           </div>
 
