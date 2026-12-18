@@ -748,10 +748,15 @@
     }
   }
 
+  let lastScrubHapticAt = 0;
+
   function triggerScrubHaptic() {
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(8);
+        const now = Date.now();
+        if (now - lastScrubHapticAt < 30) return;
+        lastScrubHapticAt = now;
+        navigator.vibrate(2);
       }
     } catch (_) {}
   }
