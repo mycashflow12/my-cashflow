@@ -102,6 +102,8 @@
 
   const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
   const SIM_PREFS_STORAGE_KEY = 'my_cashflow_sim_prefs_v1';
+  const SIM_MAX_YEARS = 100;
+  const SIM_MAX_CAGR = 100;
   const EQUITY_SNAPSHOTS_STORAGE_KEY = 'my_cashflow_equity_snapshots_v1';
   const MASKED_NOMINAL = 'Rp ••••••••';
 
@@ -154,11 +156,11 @@
       if (parsed && typeof parsed === 'object') {
         const yr = parseInt(parsed.years, 10);
         if (isFinite(yr)) {
-          state.sim.years = Math.min(30, Math.max(1, yr));
+          state.sim.years = Math.min(SIM_MAX_YEARS, Math.max(1, yr));
         }
         const cg = parseFloat(parsed.cagr);
         if (isFinite(cg)) {
-          state.sim.cagr = Math.min(30, Math.max(1, Math.round(cg * 10) / 10));
+          state.sim.cagr = Math.min(SIM_MAX_CAGR, Math.max(1, Math.round(cg * 10) / 10));
         }
       }
     } catch (err) {
@@ -682,9 +684,9 @@
         state.initialAssets = normalizeInitialAssets(remoteSettings.initial_assets);
         state.hideBalance = Boolean(remoteSettings.hide_balance);
         const yr = parseInt(remoteSettings.sim_years, 10);
-        if (isFinite(yr)) state.sim.years = Math.min(30, Math.max(1, yr));
+        if (isFinite(yr)) state.sim.years = Math.min(SIM_MAX_YEARS, Math.max(1, yr));
         const cg = parseFloat(remoteSettings.sim_cagr);
-        if (isFinite(cg)) state.sim.cagr = Math.min(30, Math.max(1, Math.round(cg * 10) / 10));
+        if (isFinite(cg)) state.sim.cagr = Math.min(SIM_MAX_CAGR, Math.max(1, Math.round(cg * 10) / 10));
         if (typeof remoteSettings.fx_custom_url === 'string' && remoteSettings.fx_custom_url.trim().startsWith('https://')) {
           state.fx.customUrl = remoteSettings.fx_custom_url.trim();
         }
@@ -758,8 +760,8 @@
         user_id: userId,
         initial_assets: normalizeInitialAssets(state.initialAssets),
         hide_balance: Boolean(state.hideBalance),
-        sim_years: Math.min(30, Math.max(1, Math.round(Number(state.sim.years) || 10))),
-        sim_cagr: Math.min(30, Math.max(1, Math.round((Number(state.sim.cagr) || 10) * 10) / 10)),
+        sim_years: Math.min(SIM_MAX_YEARS, Math.max(1, Math.round(Number(state.sim.years) || 10))),
+        sim_cagr: Math.min(SIM_MAX_CAGR, Math.max(1, Math.round((Number(state.sim.cagr) || 10) * 10) / 10)),
         fx_custom_url: state.fx.customUrl && state.fx.customUrl !== DEFAULT_FX_URL ? state.fx.customUrl : null
       };
 
@@ -1131,22 +1133,102 @@
   }
 
   function formatRpCompact(num) {
+    if (!isFinite(num)) return 'Rp ∞';
     const abs = Math.abs(num);
     const sign = num < 0 ? '-' : '';
-    if (abs >= 1000000000000) {
-      const v = abs / 1000000000000;
-      return sign + 'Rp ' + (Number.isInteger(v) ? v : v.toFixed(1).replace('.', ',')) + ' T';
+    if (abs >= 1e36) {
+      const exp = Math.floor(Math.log10(abs));
+      const mant = abs / Math.pow(10, exp);
+      return sign + 'Rp ' + mant.toFixed(1).replace('.', ',') + 'e' + exp;
     }
-    if (abs >= 1000000000) {
-      const v = abs / 1000000000;
-      return sign + 'Rp ' + (Number.isInteger(v) ? v : v.toFixed(1).replace('.', ',')) + ' M';
-    }
-    if (abs >= 1000000) {
-      const v = abs / 1000000;
-      return sign + 'Rp ' + (Number.isInteger(v) ? v : v.toFixed(1).replace('.', ',')) + ' jt';
+    const largeUnits = [
+      [1e33, 'Ds'],
+      [1e30, 'No'],
+      [1e27, 'Ok'],
+      [1e24, 'Sp'],
+      [1e21, 'St'],
+      [1e18, 'Kt'],
+      [1e15, 'Kd'],
+      [1e12, 'T'],
+      [1e9, 'M'],
+      [1e6, 'jt']
+    ];
+    for (let i = 0; i < largeUnits.length; i++) {
+      const [unitVal, unitLabel] = largeUnits[i];
+      if (abs >= unitVal) {
+        const v = abs / unitVal;
+        return sign + 'Rp ' + (Number.isInteger(v) ? v : v.toFixed(1).replace('.', ',')) + ' ' + unitLabel;
+      }
     }
     if (abs >= 1000) return sign + 'Rp ' + Math.round(abs / 1000) + ' rb';
     return sign + 'Rp ' + Math.round(abs);
+  }
+
+  function formatSimRp(num) {
+    if (!isFinite(num)) return 'Rp ∞';
+    const abs = Math.abs(num);
+    if (abs < 1e15) return formatRp(num);
+    const sign = num < 0 ? '-' : '';
+    if (abs >= 1e36) {
+      const exp = Math.floor(Math.log10(abs));
+      const mant = abs / Math.pow(10, exp);
+      return sign + 'Rp ' + mant.toFixed(2).replace('.', ',') + ' × 10^' + exp;
+    }
+    const units = [
+      [1e33, 'Desiliun'],
+      [1e30, 'Noniliun'],
+      [1e27, 'Oktiliun'],
+      [1e24, 'Septiliun'],
+      [1e21, 'Sekstiliun'],
+      [1e18, 'Kuintiliun'],
+      [1e15, 'Kuadriliun']
+    ];
+    for (let i = 0; i < units.length; i++) {
+      const [unitVal, unitLabel] = units[i];
+      if (abs >= unitVal) {
+        const v = abs / unitVal;
+        const vStr = v.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+        return `${sign}Rp ${vStr} ${unitLabel}`;
+      }
+    }
+    return formatRp(num);
+  }
+
+  function formatSimCompactNumber(val, decimals = 1) {
+    if (!isFinite(val)) return '∞';
+    const abs = Math.abs(val);
+    const sign = val < 0 ? '-' : '';
+    if (abs >= 1e15) {
+      const exp = Math.floor(Math.log10(abs));
+      const mant = abs / Math.pow(10, exp);
+      return `${sign}${mant.toFixed(decimals).replace('.', ',')}×10^${exp}`;
+    }
+    const units = [
+      [1e12, ' T'],
+      [1e9, ' M'],
+      [1e6, ' jt']
+    ];
+    for (let i = 0; i < units.length; i++) {
+      const [unitVal, suffix] = units[i];
+      if (abs >= unitVal) {
+        const v = abs / unitVal;
+        return `${sign}${v.toFixed(decimals).replace('.', ',')}${suffix}`;
+      }
+    }
+    return `${sign}${abs.toFixed(decimals).replace('.', ',')}`;
+  }
+
+  function formatSimProfitPct(ratio) {
+    if (!isFinite(ratio)) return '0,0%';
+    const pct = ratio * 100;
+    if (Math.abs(pct) < 1e6) return formatPct(ratio);
+    return `${formatSimCompactNumber(pct, 1)}%`;
+  }
+
+  function formatSimMultiple(mult) {
+    if (!isFinite(mult) || mult < 1.05) return '';
+    if (mult < 1e6) return ` • ${mult.toFixed(1).replace('.', ',')}x modal`;
+    return ` • ${formatSimCompactNumber(mult, 1)}× modal`;
   }
 
   function formatPct(ratio) {
@@ -2111,9 +2193,9 @@
 
   function getEffectiveSimParams(summary) {
     const defaults = getDefaultSimParams(summary);
-    const years = Math.min(30, Math.max(1, Math.round(Number(state.sim.years) || 10)));
+    const years = Math.min(SIM_MAX_YEARS, Math.max(1, Math.round(Number(state.sim.years) || 10)));
     const cagrRaw = Number(state.sim.cagr);
-    const cagr = isFinite(cagrRaw) ? Math.min(30, Math.max(1, cagrRaw)) : 10;
+    const cagr = isFinite(cagrRaw) ? Math.min(SIM_MAX_CAGR, Math.max(1, cagrRaw)) : 10;
     const initial = state.sim.customInitial !== null
       ? Math.max(0, Math.round(state.sim.customInitial))
       : defaults.initial;
@@ -2206,8 +2288,8 @@
 
     const minLabelGap = isWide ? 68 : 50;
     const pxPerYear = years > 0 ? innerW / years : innerW;
-    const candidateSteps = [1, 2, 3, 5, 10];
-    const yearStep = candidateSteps.find((st) => st * pxPerYear >= minLabelGap) || 10;
+    const candidateSteps = [1, 2, 3, 5, 10, 20, 25];
+    const yearStep = candidateSteps.find((st) => st * pxPerYear >= minLabelGap) || 25;
     const isYearShown = (yr) => {
       if (yr === 0 || yr === years) return true;
       if (yr % yearStep !== 0) return false;
@@ -2288,12 +2370,14 @@
 
         <!-- Hit Columns for Hover / Tap Inspection -->
         ${coords.map((c) => {
-          const hx = Math.max(padL, c.x - hitW / 2);
-          const hw = Math.min(W - padR - hx, hitW);
+          const minHit = years > 30 ? 3 : 8;
+          const colW = Math.max(minHit, hitW);
+          const hx = Math.max(padL, c.x - colW / 2);
+          const hw = Math.min(W - padR - hx, colW);
           return `
             <rect class="chart-hit chart-hit-emerald" data-sim-year="${c.year}" x="${hx.toFixed(1)}" y="${padT}"
-              width="${Math.max(8, hw).toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
-              <title>Tahun ke-${c.year} — Nilai Aset ${escapeHtml(formatRp(c.asset))} | Modal ${escapeHtml(formatRp(c.principal))} | Profit ${escapeHtml('+' + formatRp(c.profit))}</title>
+              width="${Math.max(2, hw).toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
+              <title>Tahun ke-${c.year} — Nilai Aset ${escapeHtml(formatSimRp(c.asset))} | Modal ${escapeHtml(formatSimRp(c.principal))} | Profit ${escapeHtml('+' + formatSimRp(c.profit))}</title>
             </rect>
           `;
         }).join('')}
@@ -2703,11 +2787,11 @@
         <span class="chart-readout-month">Tahun ke-${pt.year}</span>
       </div>
       <div class="chart-readout-metrics tabular">
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-blue-slate">${escapeHtml(formatRp(pt.principal))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-blue-slate">${escapeHtml(formatSimRp(pt.principal))}</strong></span>
         <span class="chart-metric-sep" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Profit</span><strong class="is-emerald">${escapeHtml('+' + formatRp(pt.profit))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Profit</span><strong class="is-emerald">${escapeHtml('+' + formatSimRp(pt.profit))}</strong></span>
         <span class="chart-metric-sep" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Nilai Aset</span><strong class="is-emerald-deep">${escapeHtml(formatRp(pt.asset))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Nilai Aset</span><strong class="is-emerald-deep">${escapeHtml(formatSimRp(pt.asset))}</strong></span>
       </div>
     `;
   }
@@ -2731,7 +2815,7 @@
     const elReset = document.getElementById('sim-reset-btn');
 
     if (elPrincipal) {
-      const pFmt = formatRp(proj.totalPrincipal);
+      const pFmt = formatSimRp(proj.totalPrincipal);
       elPrincipal.textContent = pFmt;
       elPrincipal.classList.toggle('is-long', pFmt.length >= 16);
     }
@@ -2739,15 +2823,15 @@
       elPrincipalSub.textContent = `Modal awal + ${simParams.years * 12}x setoran`;
     }
     if (elProfit) {
-      const prFmt = '+' + formatRp(proj.totalProfit);
+      const prFmt = '+' + formatSimRp(proj.totalProfit);
       elProfit.textContent = prFmt;
       elProfit.classList.toggle('is-long', prFmt.length >= 16);
     }
     if (elProfitPct) {
-      elProfitPct.textContent = `+${formatPct(proj.profitRatio)} imbal hasil`;
+      elProfitPct.textContent = `+${formatSimProfitPct(proj.profitRatio)} imbal hasil`;
     }
     if (elFinal) {
-      const fFmt = formatRp(proj.totalAsset);
+      const fFmt = formatSimRp(proj.totalAsset);
       elFinal.textContent = fFmt;
       elFinal.classList.toggle('is-long', fFmt.length >= 16);
     }
@@ -2755,7 +2839,7 @@
       const cagrStr = Number.isInteger(simParams.cagr)
         ? String(simParams.cagr)
         : simParams.cagr.toFixed(1).replace('.', ',');
-      const multStr = proj.multiple >= 1.05 ? ` • ${proj.multiple.toFixed(1).replace('.', ',')}x modal` : '';
+      const multStr = formatSimMultiple(proj.multiple);
       elFinalSub.textContent = `Tahun ke-${simParams.years} (CAGR ${cagrStr}%/thn${multStr})`;
     }
     if (elReadout) {
@@ -2808,14 +2892,14 @@
     });
 
     yearsRange.addEventListener('input', () => {
-      const yr = Math.min(30, Math.max(1, parseInt(yearsRange.value, 10) || 10));
+      const yr = Math.min(SIM_MAX_YEARS, Math.max(1, parseInt(yearsRange.value, 10) || 10));
       state.sim.years = yr;
       saveSimPrefs();
       if (state.sim.selectedYear != null && state.sim.selectedYear > yr) {
         state.sim.selectedYear = null;
       }
       yearsInput.value = String(yr);
-      setRangePct(yearsRange, yr, 1, 30);
+      setRangePct(yearsRange, yr, 1, SIM_MAX_YEARS);
       updateSimOutputsDOM(summary);
     });
 
@@ -2823,36 +2907,36 @@
       const digits = yearsInput.value.replace(/[^\d]/g, '');
       if (!digits) return;
       let yr = parseInt(digits, 10);
-      if (yr > 30) {
-        yr = 30;
-        yearsInput.value = '30';
+      if (yr > SIM_MAX_YEARS) {
+        yr = SIM_MAX_YEARS;
+        yearsInput.value = String(SIM_MAX_YEARS);
       }
-      const clamped = Math.min(30, Math.max(1, yr));
+      const clamped = Math.min(SIM_MAX_YEARS, Math.max(1, yr));
       state.sim.years = clamped;
       saveSimPrefs();
       if (state.sim.selectedYear != null && state.sim.selectedYear > clamped) {
         state.sim.selectedYear = null;
       }
       yearsRange.value = String(clamped);
-      setRangePct(yearsRange, clamped, 1, 30);
+      setRangePct(yearsRange, clamped, 1, SIM_MAX_YEARS);
       updateSimOutputsDOM(summary);
     });
     yearsInput.addEventListener('blur', () => {
-      const yr = Math.min(30, Math.max(1, parseInt(yearsInput.value.replace(/[^\d]/g, ''), 10) || 10));
+      const yr = Math.min(SIM_MAX_YEARS, Math.max(1, parseInt(yearsInput.value.replace(/[^\d]/g, ''), 10) || 10));
       state.sim.years = yr;
       saveSimPrefs();
       yearsInput.value = String(yr);
       yearsRange.value = String(yr);
-      setRangePct(yearsRange, yr, 1, 30);
+      setRangePct(yearsRange, yr, 1, SIM_MAX_YEARS);
       updateSimOutputsDOM(summary);
     });
 
     cagrRange.addEventListener('input', () => {
-      const cg = Math.min(30, Math.max(1, parseFloat(cagrRange.value) || 10));
+      const cg = Math.min(SIM_MAX_CAGR, Math.max(1, parseFloat(cagrRange.value) || 10));
       state.sim.cagr = cg;
       saveSimPrefs();
       cagrInput.value = Number.isInteger(cg) ? String(cg) : cg.toFixed(1).replace('.', ',');
-      setRangePct(cagrRange, cg, 1, 30);
+      setRangePct(cagrRange, cg, 1, SIM_MAX_CAGR);
       updateSimOutputsDOM(summary);
     });
 
@@ -2861,26 +2945,26 @@
       if (!norm || norm === '.') return;
       let cg = parseFloat(norm);
       if (!isFinite(cg)) return;
-      if (cg > 30) {
-        cg = 30;
-        cagrInput.value = '30';
+      if (cg > SIM_MAX_CAGR) {
+        cg = SIM_MAX_CAGR;
+        cagrInput.value = String(SIM_MAX_CAGR);
       }
-      const clamped = Math.min(30, Math.max(1, Math.round(cg * 10) / 10));
+      const clamped = Math.min(SIM_MAX_CAGR, Math.max(1, Math.round(cg * 10) / 10));
       state.sim.cagr = clamped;
       saveSimPrefs();
       cagrRange.value = String(clamped);
-      setRangePct(cagrRange, clamped, 1, 30);
+      setRangePct(cagrRange, clamped, 1, SIM_MAX_CAGR);
       updateSimOutputsDOM(summary);
     });
     cagrInput.addEventListener('blur', () => {
       const norm = cagrInput.value.replace(',', '.').replace(/[^0-9.]/g, '');
       const parsed = parseFloat(norm);
-      const cg = isFinite(parsed) ? Math.min(30, Math.max(1, Math.round(parsed * 10) / 10)) : 10;
+      const cg = isFinite(parsed) ? Math.min(SIM_MAX_CAGR, Math.max(1, Math.round(parsed * 10) / 10)) : 10;
       state.sim.cagr = cg;
       saveSimPrefs();
       cagrInput.value = Number.isInteger(cg) ? String(cg) : cg.toFixed(1).replace('.', ',');
       cagrRange.value = String(cg);
-      setRangePct(cagrRange, cg, 1, 30);
+      setRangePct(cagrRange, cg, 1, SIM_MAX_CAGR);
       updateSimOutputsDOM(summary);
     });
 
@@ -2899,8 +2983,8 @@
         yearsRange.value = '10';
         cagrInput.value = '10';
         cagrRange.value = '10';
-        setRangePct(yearsRange, 10, 1, 30);
-        setRangePct(cagrRange, 10, 1, 30);
+        setRangePct(yearsRange, 10, 1, SIM_MAX_YEARS);
+        setRangePct(cagrRange, 10, 1, SIM_MAX_CAGR);
         updateSimOutputsDOM(summary);
       });
     }
@@ -2973,16 +3057,16 @@
       ? state.sim.selectedYear
       : simParams.years;
     const activeSimPt = simProj.points[activeSimYear] || simProj.points[simProj.points.length - 1];
-    const yearsRangePct = (((simParams.years - 1) / 29) * 100).toFixed(1);
-    const cagrRangePct = (((simParams.cagr - 1) / 29) * 100).toFixed(1);
+    const yearsRangePct = (((simParams.years - 1) / (SIM_MAX_YEARS - 1)) * 100).toFixed(1);
+    const cagrRangePct = (((simParams.cagr - 1) / (SIM_MAX_CAGR - 1)) * 100).toFixed(1);
     const cagrDisplay = Number.isInteger(simParams.cagr)
       ? String(simParams.cagr)
       : simParams.cagr.toFixed(1).replace('.', ',');
-    const multDisplay = simProj.multiple >= 1.05 ? ` • ${simProj.multiple.toFixed(1).replace('.', ',')}x modal` : '';
+    const multDisplay = formatSimMultiple(simProj.multiple);
 
-    const pFmt = formatRp(simProj.totalPrincipal);
-    const prFmt = '+' + formatRp(simProj.totalProfit);
-    const fFmt = formatRp(simProj.totalAsset);
+    const pFmt = formatSimRp(simProj.totalPrincipal);
+    const prFmt = '+' + formatSimRp(simProj.totalProfit);
+    const fFmt = formatSimRp(simProj.totalAsset);
     const eyeIconSvg = state.hideBalance
       ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
       : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -3195,9 +3279,9 @@
                   <span>Tahun</span>
                 </div>
               </div>
-              <input id="sim-years-range" class="sim-range is-blue" type="range" min="1" max="30" step="1"
+              <input id="sim-years-range" class="sim-range is-blue" type="range" min="1" max="${SIM_MAX_YEARS}" step="1"
                 value="${simParams.years}" style="--pct:${yearsRangePct}%" aria-label="Geser Jangka Waktu Tahun" />
-              <div class="sim-range-scale tabular"><span>1 thn</span><span>15 thn</span><span>30 thn</span></div>
+              <div class="sim-range-scale tabular"><span>1 thn</span><span>50 thn</span><span>100 thn</span></div>
             </div>
 
             <div class="sim-control-box">
@@ -3209,9 +3293,9 @@
                   <span>% / thn</span>
                 </div>
               </div>
-              <input id="sim-cagr-range" class="sim-range is-emerald" type="range" min="1" max="30" step="0.5"
+              <input id="sim-cagr-range" class="sim-range is-emerald" type="range" min="1" max="${SIM_MAX_CAGR}" step="0.5"
                 value="${simParams.cagr}" style="--pct:${cagrRangePct}%" aria-label="Geser Estimasi Return CAGR" />
-              <div class="sim-range-scale tabular"><span>1%</span><span>15%</span><span>30%</span></div>
+              <div class="sim-range-scale tabular"><span>1%</span><span>50%</span><span>100%</span></div>
             </div>
           </div>
 
@@ -3227,7 +3311,7 @@
                 <span class="sim-sum-label">Estimasi Profit (Compounding)</span>
               </div>
               <span id="sim-sum-profit" class="sim-sum-val is-emerald ${prFmt.length >= 16 ? 'is-long' : ''} tabular">${escapeHtml(prFmt)}</span>
-              <span id="sim-sum-profit-pct" class="sim-sum-badge tabular">+${escapeHtml(formatPct(simProj.profitRatio))} imbal hasil</span>
+              <span id="sim-sum-profit-pct" class="sim-sum-badge tabular">+${escapeHtml(formatSimProfitPct(simProj.profitRatio))} imbal hasil</span>
             </div>
             <div class="sim-sum-card is-final">
               <span class="sim-sum-label">Total Nilai Akhir</span>
