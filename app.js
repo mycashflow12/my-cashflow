@@ -241,6 +241,12 @@
     return state.hideBalance ? MASKED_ANALYTICS_NOMINAL : text;
   }
 
+  const MASKED_SIM_NOMINAL = 'Rp •••••••';
+
+  function maskSimMoney(text) {
+    return state.hideBalance ? MASKED_SIM_NOMINAL : text;
+  }
+
   const DEFAULT_FX_URL = 'https://script.google.com/macros/s/AKfycbxrjixEEivZrL2x6_1mztyeChoa28UJt-7kKEh-x6F7SkSC69-H195zg9jVhA8CKz7a/exec';
   const FX_STORAGE_KEY = 'my_cashflow_usd_idr_v1';
   const FX_URL_STORAGE_KEY = 'my_cashflow_fx_url_v1';
@@ -2054,8 +2060,15 @@
     return d;
   }
 
+  const chartGeomCache = {
+    growth: null,
+    sim: null,
+    analytics: null
+  };
+
   function renderGrowthChartSVG(series, selectedIdx) {
     if (!series.length) {
+      chartGeomCache.growth = null;
       return '<div class="empty-state">Belum ada data bulan.</div>';
     }
 
@@ -2113,11 +2126,21 @@
     const barW = Math.max(3.5, Math.min(isWide ? 16 : 13, slot * 0.34));
     const barR = Math.min(4, barW / 2.3);
     const plan = computeLabelPlan(n, slot, isWide, true);
-    const sel = points[selectedIdx] || null;
+    const safeIdx = (selectedIdx != null && selectedIdx >= 0 && selectedIdx < n) ? selectedIdx : n - 1;
+    const sel = points[safeIdx] || points[n - 1];
+    const colHalfW = Math.min(slot * 0.46, 22);
+    const scrubLeft = points[0].x;
+    const scrubWidth = n > 1 ? Math.max(1, points[n - 1].x - points[0].x) : plotW;
+
+    chartGeomCache.growth = {
+      points,
+      colHalfW,
+      activeIdx: safeIdx
+    };
 
     return `
       <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
-        data-scrub-vbw="${W}" data-scrub-left="${padL}" data-scrub-width="${plotW}" data-scrub-count="${n}" data-scrub-mode="slot"
+        data-scrub-vbw="${W}" data-scrub-left="${scrubLeft.toFixed(2)}" data-scrub-width="${scrubWidth.toFixed(2)}" data-scrub-count="${n}"
         role="img" aria-label="Grafik Perkembangan Total Aset">
         <defs>
           <linearGradient id="areaEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
@@ -2148,10 +2171,10 @@
 
         <!-- Active Column Guide -->
         ${sel ? `
-          <rect x="${(sel.x - Math.min(slot * 0.46, 22)).toFixed(1)}" y="${padT}"
-            width="${(Math.min(slot * 0.46, 22) * 2).toFixed(1)}" height="${plotH.toFixed(1)}"
+          <rect data-role="active-col" x="${(sel.x - colHalfW).toFixed(1)}" y="${padT}"
+            width="${(colHalfW * 2).toFixed(1)}" height="${plotH.toFixed(1)}"
             rx="6" fill="#ECFDF5" fill-opacity="0.72"/>
-          <line x1="${sel.x.toFixed(1)}" y1="${padT}" x2="${sel.x.toFixed(1)}" y2="${baseY.toFixed(1)}"
+          <line data-role="active-line" x1="${sel.x.toFixed(1)}" y1="${padT}" x2="${sel.x.toFixed(1)}" y2="${baseY.toFixed(1)}"
             stroke="#6EE7B7" stroke-width="1" stroke-dasharray="3 3"/>
         ` : ''}
 
@@ -2160,9 +2183,9 @@
 
         <!-- Mini Monthly Deposit Bars Aligned at Rp 0 Baseline -->
         ${points.map((p) => {
-          const isSel = p.i === selectedIdx;
+          const isSel = p.i === safeIdx;
           return `
-            <rect x="${(p.x - barW / 2).toFixed(1)}" y="${(baseY - p.barH).toFixed(1)}"
+            <rect data-bar-idx="${p.i}" x="${(p.x - barW / 2).toFixed(1)}" y="${(baseY - p.barH).toFixed(1)}"
               width="${barW.toFixed(1)}" height="${p.barH.toFixed(1)}" rx="${barR.toFixed(1)}"
               fill="${isSel ? 'url(#barEmeraldActive)' : 'url(#barEmeraldSoft)'}"/>
           `;
@@ -2178,31 +2201,40 @@
           ? `<path d="${equityPath}" fill="none" stroke="#10B981" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>`
           : ''}
 
-        <!-- Data Nodes (aligned to adaptive interval + selected point) -->
+        <!-- Data Nodes (aligned to adaptive interval) -->
         ${points.map((p) => {
-          const isSel = p.i === selectedIdx;
-          const showNode = isSel || plan.isShown(p.i);
-          if (!showNode) return '';
-          const showModalDot = Math.abs(p.yModal - p.yEquity) >= 1.5 || isSel;
+          if (!plan.isShown(p.i)) return '';
+          const showModalDot = Math.abs(p.yModal - p.yEquity) >= 1.5;
           return `
             ${showModalDot ? `
-              <circle cx="${p.x.toFixed(1)}" cy="${p.yModal.toFixed(1)}" r="${isSel ? 3.8 : 2.6}"
-                fill="${isSel ? '#64748B' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#94A3B8'}" stroke-width="1.8"/>
+              <circle cx="${p.x.toFixed(1)}" cy="${p.yModal.toFixed(1)}" r="2.6"
+                fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.8"/>
             ` : ''}
-            ${isSel ? `<circle cx="${p.x.toFixed(1)}" cy="${p.yEquity.toFixed(1)}" r="8.5" fill="#10B981" fill-opacity="0.18"/>` : ''}
-            <circle cx="${p.x.toFixed(1)}" cy="${p.yEquity.toFixed(1)}" r="${isSel ? 4.6 : 3.3}"
-              fill="${isSel ? '#10B981' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#10B981'}" stroke-width="2"/>
+            <circle cx="${p.x.toFixed(1)}" cy="${p.yEquity.toFixed(1)}" r="3.3"
+              fill="#FFFFFF" stroke="#10B981" stroke-width="2"/>
           `;
         }).join('')}
+
+        <!-- Active Point Indicator Nodes -->
+        ${sel ? `
+          <g data-role="active-nodes">
+            <circle data-role="active-modal-dot" cx="${sel.x.toFixed(1)}" cy="${sel.yModal.toFixed(1)}" r="3.8"
+              fill="#64748B" stroke="#FFFFFF" stroke-width="1.8"/>
+            <circle data-role="active-equity-halo" cx="${sel.x.toFixed(1)}" cy="${sel.yEquity.toFixed(1)}" r="8.5"
+              fill="#10B981" fill-opacity="0.18"/>
+            <circle data-role="active-equity-dot" cx="${sel.x.toFixed(1)}" cy="${sel.yEquity.toFixed(1)}" r="4.6"
+              fill="#10B981" stroke="#FFFFFF" stroke-width="2"/>
+          </g>
+        ` : ''}
 
         <!-- Adaptive X-Axis Ticks & Labels -->
         ${points.map((p) => {
           if (!plan.isShown(p.i)) return '';
-          const isSel = p.i === selectedIdx;
+          const isSel = p.i === safeIdx;
           return `
-            <line x1="${p.x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}"
+            <line data-tick-idx="${p.i}" x1="${p.x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}"
               stroke="${isSel ? '#10B981' : '#CBD5E1'}" stroke-width="1"/>
-            <text x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle"
+            <text data-label-idx="${p.i}" x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle"
               fill="${isSel ? '#047857' : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">${escapeHtml(plan.text(p))}</text>
           `;
         }).join('')}
@@ -2300,13 +2332,16 @@
 
   function renderCompoundingChartSVG(proj, selectedYear) {
     const pts = proj.points || [];
-    if (!pts.length) return '';
+    if (!pts.length) {
+      chartGeomCache.sim = null;
+      return '';
+    }
 
     const years = pts.length - 1;
     const W = getChartWidth('view-overview');
     const isWide = W >= 680;
     const H = isWide ? 222 : 204;
-    const padL = isWide ? 66 : 56;
+    const padL = isWide ? 68 : 60;
     const padR = 24;
     const padT = 16;
     const padB = 30;
@@ -2351,10 +2386,17 @@
     const activeIdx = (selectedYear != null && selectedYear >= 0 && selectedYear <= years) ? selectedYear : years;
     const sel = coords[activeIdx] || coords[coords.length - 1];
     const hitW = years > 0 ? innerW / years : plotW;
+    const scrubLeft = coords[0].x;
+    const scrubWidth = coords.length > 1 ? Math.max(1, coords[coords.length - 1].x - coords[0].x) : plotW;
+
+    chartGeomCache.sim = {
+      coords,
+      activeIdx
+    };
 
     return `
       <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
-        data-scrub-vbw="${W}" data-scrub-left="${(padL + sideInset).toFixed(2)}" data-scrub-width="${innerW.toFixed(2)}" data-scrub-count="${pts.length}" data-scrub-mode="edge"
+        data-scrub-vbw="${W}" data-scrub-left="${scrubLeft.toFixed(2)}" data-scrub-width="${scrubWidth.toFixed(2)}" data-scrub-count="${pts.length}"
         role="img" aria-label="Grafik Simulasi Pertumbuhan Aset Compounding">
         <defs>
           <linearGradient id="simEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
@@ -2367,17 +2409,18 @@
         <!-- Gridlines & Y Labels -->
         ${ticks.map((t) => {
           const y = getY(t);
+          const yLabelText = state.hideBalance ? MASKED_SIM_NOMINAL : formatRpCompact(t);
           return `
             <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
               stroke="${t === 0 ? '#E2E8F0' : '#F1F5F9'}" stroke-width="1"/>
-            <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
-              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(formatRpCompact(t))}</text>
+            <text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
+              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(yLabelText)}</text>
           `;
         }).join('')}
 
         <!-- Selected Year Guide -->
         ${sel ? `
-          <line x1="${sel.x.toFixed(1)}" y1="${padT}" x2="${sel.x.toFixed(1)}" y2="${baseY.toFixed(1)}"
+          <line data-role="active-line" x1="${sel.x.toFixed(1)}" y1="${padT}" x2="${sel.x.toFixed(1)}" y2="${baseY.toFixed(1)}"
             stroke="#A7F3D0" stroke-width="1.2" stroke-dasharray="3 3"/>
         ` : ''}
 
@@ -2397,25 +2440,35 @@
 
         <!-- Sampled Nodes on Both Curves -->
         ${coords.map((c) => {
-          const isSel = c.year === activeIdx;
-          if (!isSel && !isYearShown(c.year)) return '';
+          if (!isYearShown(c.year)) return '';
           return `
-            <circle cx="${c.x.toFixed(1)}" cy="${c.yPrincipal.toFixed(1)}" r="${isSel ? 3.8 : 2.6}"
-              fill="${isSel ? '#3B82F6' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#60A5FA'}" stroke-width="1.8"/>
-            ${isSel ? `<circle cx="${c.x.toFixed(1)}" cy="${c.yAsset.toFixed(1)}" r="8.5" fill="#10B981" fill-opacity="0.18"/>` : ''}
-            <circle cx="${c.x.toFixed(1)}" cy="${c.yAsset.toFixed(1)}" r="${isSel ? 4.6 : 3.2}"
-              fill="${isSel ? '#10B981' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#10B981'}" stroke-width="2"/>
+            <circle cx="${c.x.toFixed(1)}" cy="${c.yPrincipal.toFixed(1)}" r="2.6"
+              fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.8"/>
+            <circle cx="${c.x.toFixed(1)}" cy="${c.yAsset.toFixed(1)}" r="3.2"
+              fill="#FFFFFF" stroke="#10B981" stroke-width="2"/>
           `;
         }).join('')}
+
+        <!-- Active Year Indicator Nodes -->
+        ${sel ? `
+          <g data-role="active-nodes">
+            <circle data-role="active-principal-dot" cx="${sel.x.toFixed(1)}" cy="${sel.yPrincipal.toFixed(1)}" r="3.8"
+              fill="#3B82F6" stroke="#FFFFFF" stroke-width="1.8"/>
+            <circle data-role="active-asset-halo" cx="${sel.x.toFixed(1)}" cy="${sel.yAsset.toFixed(1)}" r="8.5"
+              fill="#10B981" fill-opacity="0.18"/>
+            <circle data-role="active-asset-dot" cx="${sel.x.toFixed(1)}" cy="${sel.yAsset.toFixed(1)}" r="4.6"
+              fill="#10B981" stroke="#FFFFFF" stroke-width="2"/>
+          </g>
+        ` : ''}
 
         <!-- X-Axis Year Labels -->
         ${coords.map((c) => {
           if (!isYearShown(c.year)) return '';
           const isSel = c.year === activeIdx;
           return `
-            <line x1="${c.x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${c.x.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}"
+            <line data-tick-idx="${c.year}" x1="${c.x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${c.x.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}"
               stroke="${isSel ? '#10B981' : '#CBD5E1'}" stroke-width="1"/>
-            <text x="${c.x.toFixed(1)}" y="${H - 8}" text-anchor="middle"
+            <text data-label-idx="${c.year}" x="${c.x.toFixed(1)}" y="${H - 8}" text-anchor="middle"
               fill="${isSel ? '#047857' : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">Thn ${c.year}</text>
           `;
         }).join('')}
@@ -2429,7 +2482,7 @@
           return `
             <rect class="chart-hit chart-hit-emerald" data-sim-year="${c.year}" x="${hx.toFixed(1)}" y="${padT}"
               width="${Math.max(2, hw).toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
-              <title>Tahun ke-${c.year} — Nilai Aset ${escapeHtml(formatSimRp(c.asset))} | Modal ${escapeHtml(formatSimRp(c.principal))} | Profit ${escapeHtml('+' + formatSimRp(c.profit))}</title>
+              <title>Tahun ke-${c.year} — Nilai Aset ${escapeHtml(maskSimMoney(formatSimRp(c.asset)))} | Modal ${escapeHtml(maskSimMoney(formatSimRp(c.principal)))} | Profit ${escapeHtml(maskSimMoney('+' + formatSimRp(c.profit)))}</title>
             </rect>
           `;
         }).join('')}
@@ -2590,7 +2643,10 @@
   }
 
   function renderMonthlyComparisonSVG(series, selectedIdx) {
-    if (!series.length) return '';
+    if (!series.length) {
+      chartGeomCache.analytics = null;
+      return '';
+    }
     const n = series.length;
     const W = getChartWidth('view-analytics');
     const isWide = W >= 680;
@@ -2613,11 +2669,21 @@
     const barR = Math.min(3.5, barW / 2.4);
     const plan = computeLabelPlan(n, groupW, isWide, false);
     const safeIdx = (selectedIdx != null && selectedIdx >= 0 && selectedIdx < n) ? selectedIdx : n - 1;
-    const selCx = padL + groupW * safeIdx + groupW / 2;
+    const colHalfW = Math.min(groupW * 0.46, 26);
+    const centers = series.map((_, i) => padL + groupW * i + groupW / 2);
+    const selCx = centers[safeIdx];
+    const scrubLeft = centers[0];
+    const scrubWidth = n > 1 ? Math.max(1, centers[n - 1] - centers[0]) : plotW;
+
+    chartGeomCache.analytics = {
+      centers,
+      colHalfW,
+      activeIdx: safeIdx
+    };
 
     return `
       <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
-        data-scrub-vbw="${W}" data-scrub-left="${padL}" data-scrub-width="${plotW}" data-scrub-count="${n}" data-scrub-mode="slot"
+        data-scrub-vbw="${W}" data-scrub-left="${scrubLeft.toFixed(2)}" data-scrub-width="${scrubWidth.toFixed(2)}" data-scrub-count="${n}"
         role="img" aria-label="Perbandingan Income, Pengeluaran dan Investasi per Bulan">
         ${ticks.map((t) => {
           const y = getY(t);
@@ -2629,15 +2695,15 @@
         }).join('')}
 
         <!-- Active Column Guide -->
-        <rect x="${(selCx - Math.min(groupW * 0.46, 26)).toFixed(1)}" y="${padT}"
-          width="${(Math.min(groupW * 0.46, 26) * 2).toFixed(1)}" height="${plotH.toFixed(1)}"
+        <rect data-role="active-col" x="${(selCx - colHalfW).toFixed(1)}" y="${padT}"
+          width="${(colHalfW * 2).toFixed(1)}" height="${plotH.toFixed(1)}"
           rx="6" fill="#EFF6FF" fill-opacity="0.88"/>
-        <line x1="${selCx.toFixed(1)}" y1="${padT}" x2="${selCx.toFixed(1)}" y2="${baseY.toFixed(1)}"
+        <line data-role="active-line" x1="${selCx.toFixed(1)}" y1="${padT}" x2="${selCx.toFixed(1)}" y2="${baseY.toFixed(1)}"
           stroke="#93C5FD" stroke-width="1" stroke-dasharray="3 3"/>
 
         ${series.map((s, i) => {
           const isSel = i === safeIdx;
-          const cx = padL + groupW * i + groupW / 2;
+          const cx = centers[i];
           const totalGroupW = barW * 3 + barGap * 2;
           const x0 = cx - totalGroupW / 2;
           const bars = [
@@ -2646,24 +2712,24 @@
             { val: s.investedOnly, color: isSel ? '#1D4ED8' : '#2563EB' }
           ];
           return `
-            <g>
+            <g data-bar-group="${i}">
               ${bars.map((b, bi) => {
                 const bx = x0 + bi * (barW + barGap);
                 const by = getY(b.val);
                 const bh = Math.max(2, baseY - by);
-                return `<rect x="${bx.toFixed(1)}" y="${(baseY - bh).toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="${barR.toFixed(1)}" fill="${b.color}"/>`;
+                return `<rect data-bar-role="${bi}" x="${bx.toFixed(1)}" y="${(baseY - bh).toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="${barR.toFixed(1)}" fill="${b.color}"/>`;
               }).join('')}
             </g>
             ${plan.isShown(i) ? `
-              <line x1="${cx.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}" stroke="${isSel ? '#2563EB' : '#CBD5E1'}" stroke-width="1"/>
-              <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="${isSel ? '#1D4ED8' : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">${escapeHtml(plan.text(s))}</text>
+              <line data-tick-idx="${i}" x1="${cx.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}" stroke="${isSel ? '#2563EB' : '#CBD5E1'}" stroke-width="1"/>
+              <text data-label-idx="${i}" x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="${isSel ? '#1D4ED8' : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">${escapeHtml(plan.text(s))}</text>
             ` : ''}
           `;
         }).join('')}
 
         <!-- Interactive Full-Height Hit Columns -->
         ${series.map((s, i) => {
-          const cx = padL + groupW * i + groupW / 2;
+          const cx = centers[i];
           return `
             <rect class="chart-hit" data-analytics-chart-idx="${i}" x="${(cx - groupW / 2).toFixed(1)}" y="${padT}"
               width="${groupW.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
@@ -2729,18 +2795,44 @@
     return `
       <div class="chart-readout-left">
         <span class="chart-readout-dot is-emerald"></span>
-        <span class="chart-readout-month">${escapeHtml(chartAxisLabel(pt, true))}</span>
+        <span class="chart-readout-month" data-ro="month">${escapeHtml(chartAxisLabel(pt, true))}</span>
       </div>
       <div class="chart-readout-metrics is-asset-metrics tabular">
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Equity</span><strong class="is-emerald">${escapeHtml(maskOverviewMoney(formatRp(pnlInfo.totalEquity)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Equity</span><strong class="is-emerald" data-ro="equity">${escapeHtml(maskOverviewMoney(formatRp(pnlInfo.totalEquity)))}</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-muted">${escapeHtml(maskOverviewMoney(formatRp(pnlInfo.totalModal)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-muted" data-ro="modal">${escapeHtml(maskOverviewMoney(formatRp(pnlInfo.totalModal)))}</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">PnL</span><strong class="${pnlClass}">${escapeHtml(pnlNominalText)} (${escapeHtml(pnlPctText)})</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">PnL</span><strong class="${pnlClass}" data-ro="pnl">${escapeHtml(pnlNominalText)} (${escapeHtml(pnlPctText)})</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep">${escapeHtml(maskOverviewMoney(formatRp(pt.deposit)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep" data-ro="deposit">${escapeHtml(maskOverviewMoney(formatRp(pt.deposit)))}</strong></span>
       </div>
     `;
+  }
+
+  function updateGrowthReadoutInPlace(elReadout, pt) {
+    if (!elReadout || !pt) return;
+    const elMonth = elReadout.querySelector('[data-ro="month"]');
+    if (!elMonth) {
+      elReadout.innerHTML = renderGrowthReadoutHtml(pt);
+      return;
+    }
+    const pnlInfo = computeTotalAssetPnl(
+      pt.equity != null ? pt.equity : pt.cumulative,
+      pt.modal != null ? pt.modal : pt.cumulative
+    );
+    const pnlNominalText = state.hideBalance ? 'Rp •••••••' : pnlInfo.nominalText;
+    elMonth.textContent = chartAxisLabel(pt, true);
+    const elEq = elReadout.querySelector('[data-ro="equity"]');
+    const elMod = elReadout.querySelector('[data-ro="modal"]');
+    const elPnl = elReadout.querySelector('[data-ro="pnl"]');
+    const elDep = elReadout.querySelector('[data-ro="deposit"]');
+    if (elEq) elEq.textContent = maskOverviewMoney(formatRp(pnlInfo.totalEquity));
+    if (elMod) elMod.textContent = maskOverviewMoney(formatRp(pnlInfo.totalModal));
+    if (elPnl) {
+      elPnl.textContent = `${pnlNominalText} (${pnlInfo.pctText})`;
+      elPnl.className = pnlInfo.isProfit ? 'is-emerald' : 'is-loss';
+    }
+    if (elDep) elDep.textContent = maskOverviewMoney(formatRp(pt.deposit));
   }
 
   function updateGrowthChartDOM(summary) {
@@ -2750,8 +2842,67 @@
     state.selectedChartIdx = idx;
     const elReadout = document.getElementById('growth-chart-readout');
     const elWrap = document.getElementById('growth-chart-wrap');
-    if (elReadout) elReadout.innerHTML = renderGrowthReadoutHtml(series[idx]);
-    if (elWrap) elWrap.innerHTML = renderGrowthChartSVG(series, idx);
+    updateGrowthReadoutInPlace(elReadout, series[idx]);
+
+    if (!elWrap) return;
+    const svg = elWrap.querySelector('svg.chart-svg');
+    const cache = chartGeomCache.growth;
+    if (!svg || !cache || !cache.points || cache.points.length !== series.length) {
+      elWrap.innerHTML = renderGrowthChartSVG(series, idx);
+      return;
+    }
+
+    const prevIdx = cache.activeIdx;
+    const sel = cache.points[idx];
+    if (!sel) return;
+    const selX = sel.x.toFixed(1);
+
+    const activeCol = svg.querySelector('[data-role="active-col"]');
+    if (activeCol) activeCol.setAttribute('x', (sel.x - cache.colHalfW).toFixed(1));
+    const activeLine = svg.querySelector('[data-role="active-line"]');
+    if (activeLine) {
+      activeLine.setAttribute('x1', selX);
+      activeLine.setAttribute('x2', selX);
+    }
+
+    if (prevIdx !== idx) {
+      const prevBar = svg.querySelector(`[data-bar-idx="${prevIdx}"]`);
+      if (prevBar) prevBar.setAttribute('fill', 'url(#barEmeraldSoft)');
+      const prevTick = svg.querySelector(`[data-tick-idx="${prevIdx}"]`);
+      if (prevTick) prevTick.setAttribute('stroke', '#CBD5E1');
+      const prevLbl = svg.querySelector(`[data-label-idx="${prevIdx}"]`);
+      if (prevLbl) {
+        prevLbl.setAttribute('fill', '#64748B');
+        prevLbl.setAttribute('font-weight', '500');
+      }
+    }
+    const nextBar = svg.querySelector(`[data-bar-idx="${idx}"]`);
+    if (nextBar) nextBar.setAttribute('fill', 'url(#barEmeraldActive)');
+    const nextTick = svg.querySelector(`[data-tick-idx="${idx}"]`);
+    if (nextTick) nextTick.setAttribute('stroke', '#10B981');
+    const nextLbl = svg.querySelector(`[data-label-idx="${idx}"]`);
+    if (nextLbl) {
+      nextLbl.setAttribute('fill', '#047857');
+      nextLbl.setAttribute('font-weight', '700');
+    }
+
+    const modalDot = svg.querySelector('[data-role="active-modal-dot"]');
+    if (modalDot) {
+      modalDot.setAttribute('cx', selX);
+      modalDot.setAttribute('cy', sel.yModal.toFixed(1));
+    }
+    const eqHalo = svg.querySelector('[data-role="active-equity-halo"]');
+    if (eqHalo) {
+      eqHalo.setAttribute('cx', selX);
+      eqHalo.setAttribute('cy', sel.yEquity.toFixed(1));
+    }
+    const eqDot = svg.querySelector('[data-role="active-equity-dot"]');
+    if (eqDot) {
+      eqDot.setAttribute('cx', selX);
+      eqDot.setAttribute('cy', sel.yEquity.toFixed(1));
+    }
+
+    cache.activeIdx = idx;
   }
 
   function getFilteredAnalyticsSeries(summary) {
@@ -2768,16 +2919,32 @@
     return `
       <div class="chart-readout-left">
         <span class="chart-readout-dot"></span>
-        <span class="chart-readout-month">${escapeHtml(chartAxisLabel(pt, true))}</span>
+        <span class="chart-readout-month" data-ro="month">${escapeHtml(chartAxisLabel(pt, true))}</span>
       </div>
       <div class="chart-readout-metrics tabular">
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Income</span><strong class="is-blue-slate">${escapeHtml(maskAnalyticsMoney(formatRp(pt.income)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Income</span><strong class="is-blue-slate" data-ro="income">${escapeHtml(maskAnalyticsMoney(formatRp(pt.income)))}</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Pengeluaran</span><strong class="is-muted">${escapeHtml(maskAnalyticsMoney(formatRp(pt.expenses)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Pengeluaran</span><strong class="is-muted" data-ro="expenses">${escapeHtml(maskAnalyticsMoney(formatRp(pt.expenses)))}</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Investasi</span><strong>${escapeHtml(maskAnalyticsMoney(formatRp(pt.investedOnly)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Investasi</span><strong data-ro="invest">${escapeHtml(maskAnalyticsMoney(formatRp(pt.investedOnly)))}</strong></span>
       </div>
     `;
+  }
+
+  function updateAnalyticsReadoutInPlace(elReadout, pt) {
+    if (!elReadout || !pt) return;
+    const elMonth = elReadout.querySelector('[data-ro="month"]');
+    if (!elMonth) {
+      elReadout.innerHTML = renderAnalyticsReadoutHtml(pt);
+      return;
+    }
+    elMonth.textContent = chartAxisLabel(pt, true);
+    const elInc = elReadout.querySelector('[data-ro="income"]');
+    const elExp = elReadout.querySelector('[data-ro="expenses"]');
+    const elInv = elReadout.querySelector('[data-ro="invest"]');
+    if (elInc) elInc.textContent = maskAnalyticsMoney(formatRp(pt.income));
+    if (elExp) elExp.textContent = maskAnalyticsMoney(formatRp(pt.expenses));
+    if (elInv) elInv.textContent = maskAnalyticsMoney(formatRp(pt.investedOnly));
   }
 
   function updateAnalyticsChartDOM(summary) {
@@ -2787,8 +2954,90 @@
     state.selectedAnalyticsChartIdx = idx;
     const elReadout = document.getElementById('analytics-chart-readout');
     const elWrap = document.getElementById('analytics-chart-wrap');
-    if (elReadout) elReadout.innerHTML = renderAnalyticsReadoutHtml(series[idx]);
-    if (elWrap) elWrap.innerHTML = renderMonthlyComparisonSVG(series, idx);
+    updateAnalyticsReadoutInPlace(elReadout, series[idx]);
+
+    if (!elWrap) return;
+    const svg = elWrap.querySelector('svg.chart-svg');
+    const cache = chartGeomCache.analytics;
+    if (!svg || !cache || !cache.centers || cache.centers.length !== series.length) {
+      elWrap.innerHTML = renderMonthlyComparisonSVG(series, idx);
+      return;
+    }
+
+    const prevIdx = cache.activeIdx;
+    const selCx = cache.centers[idx];
+    const selCxStr = selCx.toFixed(1);
+
+    const activeCol = svg.querySelector('[data-role="active-col"]');
+    if (activeCol) activeCol.setAttribute('x', (selCx - cache.colHalfW).toFixed(1));
+    const activeLine = svg.querySelector('[data-role="active-line"]');
+    if (activeLine) {
+      activeLine.setAttribute('x1', selCxStr);
+      activeLine.setAttribute('x2', selCxStr);
+    }
+
+    const setGroupBarFills = (gIdx, colors) => {
+      const grp = svg.querySelector(`[data-bar-group="${gIdx}"]`);
+      if (!grp) return;
+      const rects = grp.querySelectorAll('rect');
+      for (let bi = 0; bi < rects.length && bi < colors.length; bi++) {
+        rects[bi].setAttribute('fill', colors[bi]);
+      }
+    };
+
+    if (prevIdx !== idx) {
+      setGroupBarFills(prevIdx, ['#CBD5E1', '#64748B', '#2563EB']);
+      const prevTick = svg.querySelector(`[data-tick-idx="${prevIdx}"]`);
+      if (prevTick) prevTick.setAttribute('stroke', '#CBD5E1');
+      const prevLbl = svg.querySelector(`[data-label-idx="${prevIdx}"]`);
+      if (prevLbl) {
+        prevLbl.setAttribute('fill', '#64748B');
+        prevLbl.setAttribute('font-weight', '500');
+      }
+    }
+    setGroupBarFills(idx, ['#94A3B8', '#475569', '#1D4ED8']);
+    const nextTick = svg.querySelector(`[data-tick-idx="${idx}"]`);
+    if (nextTick) nextTick.setAttribute('stroke', '#2563EB');
+    const nextLbl = svg.querySelector(`[data-label-idx="${idx}"]`);
+    if (nextLbl) {
+      nextLbl.setAttribute('fill', '#1D4ED8');
+      nextLbl.setAttribute('font-weight', '700');
+    }
+
+    cache.activeIdx = idx;
+  }
+
+  function renderSimReadoutHtml(pt) {
+    if (!pt) return '';
+    return `
+      <div class="chart-readout-left">
+        <span class="chart-readout-dot is-emerald"></span>
+        <span class="chart-readout-month" data-ro="year">Tahun ke-${pt.year}</span>
+      </div>
+      <div class="chart-readout-metrics tabular">
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-blue-slate" data-ro="principal">${escapeHtml(maskSimMoney(formatSimRp(pt.principal)))}</strong></span>
+        <span class="chart-metric-sep" aria-hidden="true"></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Profit</span><strong class="is-emerald" data-ro="profit">${escapeHtml(maskSimMoney('+' + formatSimRp(pt.profit)))}</strong></span>
+        <span class="chart-metric-sep" aria-hidden="true"></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Nilai Aset</span><strong class="is-emerald-deep" data-ro="asset">${escapeHtml(maskSimMoney(formatSimRp(pt.asset)))}</strong></span>
+      </div>
+    `;
+  }
+
+  function updateSimReadoutInPlace(elReadout, pt) {
+    if (!elReadout || !pt) return;
+    const elYear = elReadout.querySelector('[data-ro="year"]');
+    if (!elYear) {
+      elReadout.innerHTML = renderSimReadoutHtml(pt);
+      return;
+    }
+    elYear.textContent = `Tahun ke-${pt.year}`;
+    const elPrincipal = elReadout.querySelector('[data-ro="principal"]');
+    const elProfit = elReadout.querySelector('[data-ro="profit"]');
+    const elAsset = elReadout.querySelector('[data-ro="asset"]');
+    if (elPrincipal) elPrincipal.textContent = maskSimMoney(formatSimRp(pt.principal));
+    if (elProfit) elProfit.textContent = maskSimMoney('+' + formatSimRp(pt.profit));
+    if (elAsset) elAsset.textContent = maskSimMoney(formatSimRp(pt.asset));
   }
 
   function updateSimChartOnlyDOM(summary) {
@@ -2800,8 +3049,61 @@
     const activePt = proj.points[activeYr] || proj.points[proj.points.length - 1];
     const elReadout = document.getElementById('sim-chart-readout');
     const elWrap = document.getElementById('sim-chart-wrap');
-    if (elReadout) elReadout.innerHTML = renderSimReadoutHtml(activePt);
-    if (elWrap) elWrap.innerHTML = renderCompoundingChartSVG(proj, activeYr);
+    updateSimReadoutInPlace(elReadout, activePt);
+
+    if (!elWrap) return;
+    const svg = elWrap.querySelector('svg.chart-svg');
+    const cache = chartGeomCache.sim;
+    if (!svg || !cache || !cache.coords || cache.coords.length !== proj.points.length) {
+      elWrap.innerHTML = renderCompoundingChartSVG(proj, activeYr);
+      return;
+    }
+
+    const prevIdx = cache.activeIdx;
+    const sel = cache.coords[activeYr];
+    if (!sel) return;
+    const selX = sel.x.toFixed(1);
+
+    const activeLine = svg.querySelector('[data-role="active-line"]');
+    if (activeLine) {
+      activeLine.setAttribute('x1', selX);
+      activeLine.setAttribute('x2', selX);
+    }
+
+    if (prevIdx !== activeYr) {
+      const prevTick = svg.querySelector(`[data-tick-idx="${prevIdx}"]`);
+      if (prevTick) prevTick.setAttribute('stroke', '#CBD5E1');
+      const prevLbl = svg.querySelector(`[data-label-idx="${prevIdx}"]`);
+      if (prevLbl) {
+        prevLbl.setAttribute('fill', '#64748B');
+        prevLbl.setAttribute('font-weight', '500');
+      }
+    }
+    const nextTick = svg.querySelector(`[data-tick-idx="${activeYr}"]`);
+    if (nextTick) nextTick.setAttribute('stroke', '#10B981');
+    const nextLbl = svg.querySelector(`[data-label-idx="${activeYr}"]`);
+    if (nextLbl) {
+      nextLbl.setAttribute('fill', '#047857');
+      nextLbl.setAttribute('font-weight', '700');
+    }
+
+    const pDot = svg.querySelector('[data-role="active-principal-dot"]');
+    if (pDot) {
+      pDot.setAttribute('cx', selX);
+      pDot.setAttribute('cy', sel.yPrincipal.toFixed(1));
+    }
+    const aHalo = svg.querySelector('[data-role="active-asset-halo"]');
+    if (aHalo) {
+      aHalo.setAttribute('cx', selX);
+      aHalo.setAttribute('cy', sel.yAsset.toFixed(1));
+    }
+    const aDot = svg.querySelector('[data-role="active-asset-dot"]');
+    if (aDot) {
+      aDot.setAttribute('cx', selX);
+      aDot.setAttribute('cy', sel.yAsset.toFixed(1));
+    }
+
+    cache.activeIdx = activeYr;
   }
 
   function triggerScrubHaptic() {
@@ -2812,45 +3114,136 @@
     } catch (_) {}
   }
 
-  // Smooth horizontal touch/mouse scrubbing across SVG charts (like a volume/stock slider)
+  // Smooth horizontal touch/pointer scrubbing bound on static outer wrapper (never on inner SVG)
   function bindChartScrub(wrapEl, onSelectIdx) {
     if (!wrapEl) return;
+    wrapEl._onScrubSelect = onSelectIdx;
+    if (wrapEl.dataset.scrubBound === '1') return;
+    wrapEl.dataset.scrubBound = '1';
 
     const pickIdx = (clientX) => {
       const svg = wrapEl.querySelector('svg.chart-svg');
       if (!svg) return null;
+      const totalPoints = Number(svg.dataset.scrubCount) || 0;
+      if (totalPoints <= 0) return null;
+      if (totalPoints === 1) return 0;
+
       const rect = svg.getBoundingClientRect();
       if (!rect.width) return null;
       const vbW = Number(svg.dataset.scrubVbw) || rect.width;
-      const left = Number(svg.dataset.scrubLeft) || 0;
-      const width = Number(svg.dataset.scrubWidth) || vbW;
-      const count = Number(svg.dataset.scrubCount) || 0;
-      const mode = svg.dataset.scrubMode || 'slot';
-      if (count <= 0) return null;
-      if (count === 1) return 0;
-
-      const svgX = ((clientX - rect.left) / rect.width) * vbW;
-      const ratio = Math.max(0, Math.min(1, (svgX - left) / Math.max(1, width)));
-      if (mode === 'edge') {
-        return Math.max(0, Math.min(count - 1, Math.round(ratio * (count - 1))));
-      }
-      return Math.max(0, Math.min(count - 1, Math.floor(ratio * count)));
+      const svgLeft = Number(svg.dataset.scrubLeft) || 0;
+      const svgWidth = Number(svg.dataset.scrubWidth) || vbW;
+      const scale = rect.width / vbW;
+      const plotLeft = rect.left + svgLeft * scale;
+      const plotWidth = Math.max(1, svgWidth * scale);
+      const rawIdx = Math.round(((clientX - plotLeft) / plotWidth) * (totalPoints - 1));
+      return Math.max(0, Math.min(totalPoints - 1, rawIdx));
     };
 
     const emitIdx = (idx, isTouch) => {
       if (idx === null || idx === undefined) return;
-      const changed = onSelectIdx(idx);
+      const fn = wrapEl._onScrubSelect;
+      if (typeof fn !== 'function') return;
+      const changed = fn(idx);
       if (isTouch && changed) {
         triggerScrubHaptic();
       }
     };
 
-    // Mobile touch scrub (horizontal drag scrubs chart; vertical drag scrolls page normally)
+    let activePointerId = null;
+    let isPointerDown = false;
+    let startX = 0;
+    let startY = 0;
+    let gestureLock = null; // 'x' | 'y' | null
+    let pointerMoved = false;
+    let lastTouchTime = 0;
+
+    wrapEl.addEventListener('pointerdown', (e) => {
+      if (e.isPrimary === false) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      activePointerId = e.pointerId;
+      isPointerDown = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      gestureLock = e.pointerType === 'mouse' ? 'x' : null;
+      pointerMoved = false;
+
+      if (e.pointerType !== 'mouse') {
+        lastTouchTime = Date.now();
+      }
+
+      if (typeof wrapEl.setPointerCapture === 'function') {
+        try {
+          wrapEl.setPointerCapture(e.pointerId);
+        } catch (_) {}
+      }
+
+      if (e.pointerType === 'mouse') {
+        emitIdx(pickIdx(e.clientX), false);
+      }
+    });
+
+    wrapEl.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse' && !isPointerDown) {
+        if (Date.now() - lastTouchTime < 500) return;
+        emitIdx(pickIdx(e.clientX), false);
+        return;
+      }
+
+      if (!isPointerDown || (activePointerId !== null && e.pointerId !== activePointerId)) return;
+
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      if (!gestureLock && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+        if (Math.abs(dx) > Math.abs(dy)) {
+          gestureLock = 'x';
+        } else {
+          gestureLock = 'y';
+          if (typeof wrapEl.releasePointerCapture === 'function') {
+            try {
+              wrapEl.releasePointerCapture(e.pointerId);
+            } catch (_) {}
+          }
+        }
+      }
+
+      if (gestureLock === 'x') {
+        if (e.cancelable) e.preventDefault();
+        pointerMoved = true;
+        if (e.pointerType !== 'mouse') lastTouchTime = Date.now();
+        emitIdx(pickIdx(e.clientX), e.pointerType !== 'mouse');
+      }
+    });
+
+    const finishPointer = (e, isTapCandidate) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      if (isPointerDown && isTapCandidate && !pointerMoved && gestureLock !== 'y' && e.pointerType !== 'mouse') {
+        emitIdx(pickIdx(e.clientX), true);
+      }
+      if (typeof wrapEl.releasePointerCapture === 'function') {
+        try {
+          if (!wrapEl.hasPointerCapture || wrapEl.hasPointerCapture(e.pointerId)) {
+            wrapEl.releasePointerCapture(e.pointerId);
+          }
+        } catch (_) {}
+      }
+      if (e.pointerType !== 'mouse') lastTouchTime = Date.now();
+      isPointerDown = false;
+      activePointerId = null;
+      gestureLock = null;
+      pointerMoved = false;
+    };
+
+    wrapEl.addEventListener('pointerup', (e) => finishPointer(e, true));
+    wrapEl.addEventListener('pointercancel', (e) => finishPointer(e, false));
+
+    // Touch fallback + non-passive horizontal scroll lock so mobile browsers never interrupt scrubbing
     let touchStartX = 0;
     let touchStartY = 0;
     let touchLock = null; // 'x' | 'y' | null
     let touchMoved = false;
-    let lastTouchTime = 0;
 
     wrapEl.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
@@ -2860,25 +3253,26 @@
       touchLock = null;
       touchMoved = false;
       lastTouchTime = Date.now();
-    }, { passive: true });
+    }, { passive: false });
 
     wrapEl.addEventListener('touchmove', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
       const t = e.touches[0];
-      const dx = Math.abs(t.clientX - touchStartX);
-      const dy = Math.abs(t.clientY - touchStartY);
-      if (!touchLock && (dx > 4 || dy > 4)) {
-        touchLock = dx > dy ? 'x' : 'y';
+      const dx = t.clientX - touchStartX;
+      const dy = t.clientY - touchStartY;
+      if (!touchLock && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+        touchLock = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
       }
       if (touchLock === 'x') {
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
         touchMoved = true;
+        lastTouchTime = Date.now();
         emitIdx(pickIdx(t.clientX), true);
       }
     }, { passive: false });
 
     wrapEl.addEventListener('touchend', (e) => {
-      if (!touchMoved && !touchLock && e.changedTouches && e.changedTouches.length === 1) {
+      if (!touchMoved && touchLock !== 'y' && typeof window.PointerEvent === 'undefined' && e.changedTouches && e.changedTouches.length === 1) {
         emitIdx(pickIdx(e.changedTouches[0].clientX), true);
       }
       touchLock = null;
@@ -2891,54 +3285,32 @@
       touchMoved = false;
       lastTouchTime = Date.now();
     }, { passive: true });
-
-    // Desktop mouse hover scrub (skip synthetic mouse events right after touch)
-    wrapEl.addEventListener('mousemove', (e) => {
-      if (Date.now() - lastTouchTime < 500) return;
-      emitIdx(pickIdx(e.clientX), false);
-    });
-
-    // Desktop mouse drag scrub
-    wrapEl.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || Date.now() - lastTouchTime < 500) return;
-      emitIdx(pickIdx(e.clientX), false);
-      const onMove = (ev) => {
-        emitIdx(pickIdx(ev.clientX), false);
-      };
-      const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
-    });
   }
 
-  function renderSimReadoutHtml(pt) {
-    if (!pt) return '';
-    return `
-      <div class="chart-readout-left">
-        <span class="chart-readout-dot is-emerald"></span>
-        <span class="chart-readout-month">Tahun ke-${pt.year}</span>
-      </div>
-      <div class="chart-readout-metrics tabular">
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-blue-slate">${escapeHtml(formatSimRp(pt.principal))}</strong></span>
-        <span class="chart-metric-sep" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Profit</span><strong class="is-emerald">${escapeHtml('+' + formatSimRp(pt.profit))}</strong></span>
-        <span class="chart-metric-sep" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Nilai Aset</span><strong class="is-emerald-deep">${escapeHtml(formatSimRp(pt.asset))}</strong></span>
-      </div>
-    `;
+  function syncSimMoneyInputDisplay(inputEl, numericVal) {
+    if (!inputEl) return;
+    const prefixEl = inputEl.parentElement ? inputEl.parentElement.querySelector('.sim-money-prefix') : null;
+    const isEditing = document.activeElement === inputEl;
+    if (state.hideBalance && !isEditing) {
+      if (prefixEl) prefixEl.hidden = true;
+      inputEl.value = MASKED_SIM_NOMINAL;
+    } else {
+      if (prefixEl) prefixEl.hidden = false;
+      inputEl.value = Math.max(0, Math.round(Number(numericVal) || 0)).toLocaleString('id-ID');
+    }
   }
 
   function updateSimOutputsDOM(summary) {
-    const simParams = getEffectiveSimParams(summary);
+    const curSummary = summary || computePortfolioSummary();
+    const simParams = getEffectiveSimParams(curSummary);
     const proj = computeCompoundingProjection(simParams);
     const activeYr = (state.sim.selectedYear != null && state.sim.selectedYear >= 0 && state.sim.selectedYear <= simParams.years)
       ? state.sim.selectedYear
       : simParams.years;
     const activePt = proj.points[activeYr] || proj.points[proj.points.length - 1];
 
+    const elInitialInput = document.getElementById('sim-initial-input');
+    const elMonthlyInput = document.getElementById('sim-monthly-input');
     const elPrincipal = document.getElementById('sim-sum-principal');
     const elPrincipalSub = document.getElementById('sim-sum-principal-sub');
     const elProfit = document.getElementById('sim-sum-profit');
@@ -2949,8 +3321,15 @@
     const elWrap = document.getElementById('sim-chart-wrap');
     const elReset = document.getElementById('sim-reset-btn');
 
+    if (elInitialInput && document.activeElement !== elInitialInput) {
+      syncSimMoneyInputDisplay(elInitialInput, simParams.initial);
+    }
+    if (elMonthlyInput && document.activeElement !== elMonthlyInput) {
+      syncSimMoneyInputDisplay(elMonthlyInput, simParams.monthly);
+    }
+
     if (elPrincipal) {
-      const pFmt = formatSimRp(proj.totalPrincipal);
+      const pFmt = maskSimMoney(formatSimRp(proj.totalPrincipal));
       elPrincipal.textContent = pFmt;
       elPrincipal.classList.toggle('is-long', pFmt.length >= 16);
     }
@@ -2958,7 +3337,7 @@
       elPrincipalSub.textContent = `Modal awal + ${simParams.years * 12}x setoran`;
     }
     if (elProfit) {
-      const prFmt = '+' + formatSimRp(proj.totalProfit);
+      const prFmt = maskSimMoney('+' + formatSimRp(proj.totalProfit));
       elProfit.textContent = prFmt;
       elProfit.classList.toggle('is-long', prFmt.length >= 16);
     }
@@ -2966,7 +3345,7 @@
       elProfitPct.textContent = `+${formatSimProfitPct(proj.profitRatio)} imbal hasil`;
     }
     if (elFinal) {
-      const fFmt = formatSimRp(proj.totalAsset);
+      const fFmt = maskSimMoney(formatSimRp(proj.totalAsset));
       elFinal.textContent = fFmt;
       elFinal.classList.toggle('is-long', fFmt.length >= 16);
     }
@@ -2978,7 +3357,7 @@
       elFinalSub.textContent = `Tahun ke-${simParams.years} (CAGR ${cagrStr}%/thn${multStr})`;
     }
     if (elReadout) {
-      elReadout.innerHTML = renderSimReadoutHtml(activePt);
+      updateSimReadoutInPlace(elReadout, activePt);
     }
     if (elWrap) {
       elWrap.innerHTML = renderCompoundingChartSVG(proj, activeYr);
@@ -2999,31 +3378,55 @@
 
     if (!initialInput || !monthlyInput || !yearsInput || !yearsRange || !cagrInput || !cagrRange) return;
 
+    const getSummary = () => computePortfolioSummary() || summary;
+
     const setRangePct = (rangeEl, val, min, max) => {
       const pct = Math.min(100, Math.max(0, ((val - min) / (max - min)) * 100));
       rangeEl.style.setProperty('--pct', pct.toFixed(1) + '%');
     };
 
+    initialInput.addEventListener('focus', () => {
+      const curParams = getEffectiveSimParams(getSummary());
+      const prefixEl = initialInput.parentElement ? initialInput.parentElement.querySelector('.sim-money-prefix') : null;
+      if (prefixEl) prefixEl.hidden = false;
+      initialInput.value = curParams.initial.toLocaleString('id-ID');
+    });
     initialInput.addEventListener('input', () => {
+      const prefixEl = initialInput.parentElement ? initialInput.parentElement.querySelector('.sim-money-prefix') : null;
+      if (prefixEl) prefixEl.hidden = false;
       const num = formatMoneyInputLive(initialInput);
       state.sim.customInitial = num;
-      updateSimOutputsDOM(summary);
+      updateSimOutputsDOM(getSummary());
     });
     initialInput.addEventListener('blur', () => {
-      if (!initialInput.value.trim()) {
-        initialInput.value = '0';
+      const curSummary = getSummary();
+      if (initialInput.value !== MASKED_SIM_NOMINAL && !initialInput.value.replace(/[^\d]/g, '')) {
+        state.sim.customInitial = 0;
+        updateSimOutputsDOM(curSummary);
       }
+      syncSimMoneyInputDisplay(initialInput, getEffectiveSimParams(curSummary).initial);
     });
 
+    monthlyInput.addEventListener('focus', () => {
+      const curParams = getEffectiveSimParams(getSummary());
+      const prefixEl = monthlyInput.parentElement ? monthlyInput.parentElement.querySelector('.sim-money-prefix') : null;
+      if (prefixEl) prefixEl.hidden = false;
+      monthlyInput.value = curParams.monthly.toLocaleString('id-ID');
+    });
     monthlyInput.addEventListener('input', () => {
+      const prefixEl = monthlyInput.parentElement ? monthlyInput.parentElement.querySelector('.sim-money-prefix') : null;
+      if (prefixEl) prefixEl.hidden = false;
       const num = formatMoneyInputLive(monthlyInput);
       state.sim.customMonthly = num;
-      updateSimOutputsDOM(summary);
+      updateSimOutputsDOM(getSummary());
     });
     monthlyInput.addEventListener('blur', () => {
-      if (!monthlyInput.value.trim()) {
-        monthlyInput.value = '0';
+      const curSummary = getSummary();
+      if (monthlyInput.value !== MASKED_SIM_NOMINAL && !monthlyInput.value.replace(/[^\d]/g, '')) {
+        state.sim.customMonthly = 0;
+        updateSimOutputsDOM(curSummary);
       }
+      syncSimMoneyInputDisplay(monthlyInput, getEffectiveSimParams(curSummary).monthly);
     });
 
     yearsRange.addEventListener('input', () => {
@@ -3035,7 +3438,7 @@
       }
       yearsInput.value = String(yr);
       setRangePct(yearsRange, yr, 1, SIM_MAX_YEARS);
-      updateSimOutputsDOM(summary);
+      updateSimOutputsDOM(getSummary());
     });
 
     yearsInput.addEventListener('input', () => {
@@ -3054,7 +3457,7 @@
       }
       yearsRange.value = String(clamped);
       setRangePct(yearsRange, clamped, 1, SIM_MAX_YEARS);
-      updateSimOutputsDOM(summary);
+      updateSimOutputsDOM(getSummary());
     });
     yearsInput.addEventListener('blur', () => {
       const yr = Math.min(SIM_MAX_YEARS, Math.max(1, parseInt(yearsInput.value.replace(/[^\d]/g, ''), 10) || 10));
@@ -3063,7 +3466,7 @@
       yearsInput.value = String(yr);
       yearsRange.value = String(yr);
       setRangePct(yearsRange, yr, 1, SIM_MAX_YEARS);
-      updateSimOutputsDOM(summary);
+      updateSimOutputsDOM(getSummary());
     });
 
     cagrRange.addEventListener('input', () => {
@@ -3072,7 +3475,7 @@
       saveSimPrefs();
       cagrInput.value = Number.isInteger(cg) ? String(cg) : cg.toFixed(1).replace('.', ',');
       setRangePct(cagrRange, cg, 1, SIM_MAX_CAGR);
-      updateSimOutputsDOM(summary);
+      updateSimOutputsDOM(getSummary());
     });
 
     cagrInput.addEventListener('input', () => {
@@ -3089,7 +3492,7 @@
       saveSimPrefs();
       cagrRange.value = String(clamped);
       setRangePct(cagrRange, clamped, 1, SIM_MAX_CAGR);
-      updateSimOutputsDOM(summary);
+      updateSimOutputsDOM(getSummary());
     });
     cagrInput.addEventListener('blur', () => {
       const norm = cagrInput.value.replace(',', '.').replace(/[^0-9.]/g, '');
@@ -3100,27 +3503,28 @@
       cagrInput.value = Number.isInteger(cg) ? String(cg) : cg.toFixed(1).replace('.', ',');
       cagrRange.value = String(cg);
       setRangePct(cagrRange, cg, 1, SIM_MAX_CAGR);
-      updateSimOutputsDOM(summary);
+      updateSimOutputsDOM(getSummary());
     });
 
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
+        const curSummary = getSummary();
         state.sim.years = 10;
         state.sim.cagr = 10;
         saveSimPrefs();
         state.sim.customInitial = null;
         state.sim.customMonthly = null;
         state.sim.selectedYear = null;
-        const defs = getDefaultSimParams(summary);
-        initialInput.value = defs.initial.toLocaleString('id-ID');
-        monthlyInput.value = defs.monthly.toLocaleString('id-ID');
+        const defs = getDefaultSimParams(curSummary);
+        syncSimMoneyInputDisplay(initialInput, defs.initial);
+        syncSimMoneyInputDisplay(monthlyInput, defs.monthly);
         yearsInput.value = '10';
         yearsRange.value = '10';
         cagrInput.value = '10';
         cagrRange.value = '10';
         setRangePct(yearsRange, 10, 1, SIM_MAX_YEARS);
         setRangePct(cagrRange, 10, 1, SIM_MAX_CAGR);
-        updateSimOutputsDOM(summary);
+        updateSimOutputsDOM(curSummary);
       });
     }
   }
@@ -3191,9 +3595,12 @@
       : simParams.cagr.toFixed(1).replace('.', ',');
     const multDisplay = formatSimMultiple(simProj.multiple);
 
-    const pFmt = formatSimRp(simProj.totalPrincipal);
-    const prFmt = '+' + formatSimRp(simProj.totalProfit);
-    const fFmt = formatSimRp(simProj.totalAsset);
+    const pFmt = maskSimMoney(formatSimRp(simProj.totalPrincipal));
+    const prFmt = maskSimMoney('+' + formatSimRp(simProj.totalProfit));
+    const fFmt = maskSimMoney(formatSimRp(simProj.totalAsset));
+    const simInitialDisplay = state.hideBalance ? MASKED_SIM_NOMINAL : simParams.initial.toLocaleString('id-ID');
+    const simMonthlyDisplay = state.hideBalance ? MASKED_SIM_NOMINAL : simParams.monthly.toLocaleString('id-ID');
+    const simPrefixHiddenAttr = state.hideBalance ? ' hidden' : '';
     const eyeIconSvg = state.hideBalance
       ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
       : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -3380,9 +3787,9 @@
             <div class="sim-control-box">
               <label class="sim-control-label" for="sim-initial-input">Modal Awal</label>
               <div class="sim-money-field">
-                <span class="sim-money-prefix">Rp</span>
+                <span class="sim-money-prefix"${simPrefixHiddenAttr}>Rp</span>
                 <input id="sim-initial-input" class="sim-money-input tabular" type="text" inputmode="numeric"
-                  value="${escapeHtml(simParams.initial.toLocaleString('id-ID'))}" aria-label="Modal Awal Rupiah" />
+                  value="${escapeHtml(simInitialDisplay)}" aria-label="Modal Awal Rupiah" />
               </div>
               <span class="sim-control-hint">Otomatis dari total dana saat ini</span>
             </div>
@@ -3390,9 +3797,9 @@
             <div class="sim-control-box">
               <label class="sim-control-label" for="sim-monthly-input">Setoran Bulanan</label>
               <div class="sim-money-field">
-                <span class="sim-money-prefix">Rp</span>
+                <span class="sim-money-prefix"${simPrefixHiddenAttr}>Rp</span>
                 <input id="sim-monthly-input" class="sim-money-input tabular" type="text" inputmode="numeric"
-                  value="${escapeHtml(simParams.monthly.toLocaleString('id-ID'))}" aria-label="Setoran Bulanan Rupiah" />
+                  value="${escapeHtml(simMonthlyDisplay)}" aria-label="Setoran Bulanan Rupiah" />
               </div>
               <span class="sim-control-hint">Dari setoran rutin bulanan</span>
             </div>
@@ -6528,7 +6935,7 @@
       if (simHit) {
         const yr = Number(simHit.dataset.simYear);
         state.sim.selectedYear = (yr === state.sim.years) ? null : yr;
-        updateSimOutputsDOM(computePortfolioSummary());
+        updateSimChartOnlyDOM(computePortfolioSummary());
         return;
       }
 

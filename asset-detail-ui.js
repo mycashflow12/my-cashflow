@@ -458,29 +458,67 @@
     if (!pt) return '';
     const alignClass = xPct < 26 ? 'is-left' : (xPct > 74 ? 'is-right' : 'is-center');
     const plClass = pt.pl > 0 ? 'is-pos' : (pt.pl < 0 ? 'is-neg' : 'is-flat');
+    const dotTone = plClass === 'is-neg' ? 'is-loss' : (plClass === 'is-pos' ? 'is-profit' : 'is-blue');
     const plText = `${maskMoney(formatSignedRp(pt.pl))} (${formatSignedPct(pt.plPct)})`;
 
     return `
       <div class="ad-chart-tooltip ${alignClass}" style="left:${xPct.toFixed(2)}%" role="status" aria-live="polite">
-        <div class="ad-tt-date">${ctx.escapeHtml(pt.fullDate)}</div>
+        <div class="ad-tt-date" data-tt="date">${ctx.escapeHtml(pt.fullDate)}</div>
         <div class="ad-tt-row">
           <span class="ad-tt-lbl"><span class="ad-tt-dot is-modal"></span>Total Modal</span>
-          <strong class="ad-tt-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(pt.modal)))}</strong>
+          <strong class="ad-tt-val tabular" data-tt="modal">${ctx.escapeHtml(maskMoney(ctx.formatRp(pt.modal)))}</strong>
         </div>
         <div class="ad-tt-row">
-          <span class="ad-tt-lbl"><span class="ad-tt-dot ${plClass === 'is-neg' ? 'is-loss' : (plClass === 'is-pos' ? 'is-profit' : 'is-blue')}"></span>Total Equity</span>
-          <strong class="ad-tt-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(pt.equity)))}</strong>
+          <span class="ad-tt-lbl"><span class="ad-tt-dot ${dotTone}" data-tt="equity-dot"></span>Total Equity</span>
+          <strong class="ad-tt-val tabular" data-tt="equity">${ctx.escapeHtml(maskMoney(ctx.formatRp(pt.equity)))}</strong>
         </div>
         <div class="ad-tt-row is-pl">
           <span class="ad-tt-lbl">Selisih P/L</span>
-          <strong class="ad-tt-val ${plClass} tabular">${ctx.escapeHtml(plText)}</strong>
+          <strong class="ad-tt-val ${plClass} tabular" data-tt="pl">${ctx.escapeHtml(plText)}</strong>
         </div>
       </div>
     `;
   }
 
+  function updateComparisonTooltipInPlace(ttHost, pt, xPct, isOpen) {
+    if (!ttHost) return;
+    let tipEl = ttHost.querySelector('.ad-chart-tooltip');
+    if (!isOpen || !pt) {
+      if (tipEl) tipEl.hidden = true;
+      return;
+    }
+    if (!tipEl || !tipEl.querySelector('[data-tt="date"]')) {
+      ttHost.innerHTML = renderComparisonTooltipHtml(pt, xPct);
+      return;
+    }
+    const alignClass = xPct < 26 ? 'is-left' : (xPct > 74 ? 'is-right' : 'is-center');
+    const plClass = pt.pl > 0 ? 'is-pos' : (pt.pl < 0 ? 'is-neg' : 'is-flat');
+    const dotTone = plClass === 'is-neg' ? 'is-loss' : (plClass === 'is-pos' ? 'is-profit' : 'is-blue');
+    const plText = `${maskMoney(formatSignedRp(pt.pl))} (${formatSignedPct(pt.plPct)})`;
+
+    tipEl.hidden = false;
+    tipEl.className = `ad-chart-tooltip ${alignClass}`;
+    tipEl.style.left = `${xPct.toFixed(2)}%`;
+
+    const elDate = tipEl.querySelector('[data-tt="date"]');
+    const elModal = tipEl.querySelector('[data-tt="modal"]');
+    const elEqDot = tipEl.querySelector('[data-tt="equity-dot"]');
+    const elEq = tipEl.querySelector('[data-tt="equity"]');
+    const elPl = tipEl.querySelector('[data-tt="pl"]');
+    if (elDate) elDate.textContent = pt.fullDate;
+    if (elModal) elModal.textContent = maskMoney(ctx.formatRp(pt.modal));
+    if (elEqDot) elEqDot.className = `ad-tt-dot ${dotTone}`;
+    if (elEq) elEq.textContent = maskMoney(ctx.formatRp(pt.equity));
+    if (elPl) {
+      elPl.className = `ad-tt-val ${plClass} tabular`;
+      elPl.textContent = plText;
+    }
+  }
+
   function renderComparisonSVG(data, points, activeIdx) {
-    if (!points || !points.length) return { svg: '', coords: [], W: 320 };
+    if (!points || !points.length) {
+      return { svg: '', coords: [], W: 320, equityStroke: '#2563EB', equityActiveText: '#1D4ED8', activeIdx: 0 };
+    }
 
     const W = getDetailChartWidth();
     const isWide = W >= 620;
@@ -537,10 +575,12 @@
     const sel = coords[safeIdx] || coords[coords.length - 1];
     const hitW = count > 1 ? innerW / (count - 1) : plotW;
     const hideBal = ctx.getHideBalance();
+    const scrubLeft = coords[0].x;
+    const scrubWidth = count > 1 ? Math.max(1, coords[count - 1].x - coords[0].x) : plotW;
 
     const svg = `
       <svg class="chart-svg ad-comp-line-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
-        data-scrub-vbw="${W}" data-scrub-left="${(padL + sideInset).toFixed(2)}" data-scrub-width="${innerW.toFixed(2)}" data-scrub-count="${count}" data-scrub-mode="edge"
+        data-scrub-vbw="${W}" data-scrub-left="${scrubLeft.toFixed(2)}" data-scrub-width="${scrubWidth.toFixed(2)}" data-scrub-count="${count}"
         role="img" aria-label="Grafik Perbandingan Modal vs Equity ${ctx.escapeHtml(data.assetName)}">
         <defs>
           <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
@@ -564,7 +604,7 @@
 
         <!-- Active Vertical Guide -->
         ${sel ? `
-          <line x1="${sel.x.toFixed(1)}" y1="${padT}" x2="${sel.x.toFixed(1)}" y2="${baseY.toFixed(1)}"
+          <line data-role="active-line" x1="${sel.x.toFixed(1)}" y1="${padT}" x2="${sel.x.toFixed(1)}" y2="${baseY.toFixed(1)}"
             stroke="${guideStroke}" stroke-width="1.2" stroke-dasharray="3 3"/>
         ` : ''}
 
@@ -583,25 +623,35 @@
 
         <!-- Data Nodes -->
         ${coords.map((c) => {
-          const isSel = c.idx === safeIdx;
-          if (!isSel && count > 14 && !isLabelShown(c.idx)) return '';
+          if (count > 14 && !isLabelShown(c.idx)) return '';
           return `
-            <circle cx="${c.x.toFixed(1)}" cy="${c.yModal.toFixed(1)}" r="${isSel ? 3.8 : 2.8}"
-              fill="${isSel ? '#3B82F6' : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : '#60A5FA'}" stroke-width="1.8"/>
-            ${isSel ? `<circle cx="${c.x.toFixed(1)}" cy="${c.yEquity.toFixed(1)}" r="8.5" fill="${equityStroke}" fill-opacity="0.18"/>` : ''}
-            <circle cx="${c.x.toFixed(1)}" cy="${c.yEquity.toFixed(1)}" r="${isSel ? 4.6 : 3.2}"
-              fill="${isSel ? equityStroke : '#FFFFFF'}" stroke="${isSel ? '#FFFFFF' : equityStroke}" stroke-width="2"/>
+            <circle cx="${c.x.toFixed(1)}" cy="${c.yModal.toFixed(1)}" r="2.8"
+              fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.8"/>
+            <circle cx="${c.x.toFixed(1)}" cy="${c.yEquity.toFixed(1)}" r="3.2"
+              fill="#FFFFFF" stroke="${equityStroke}" stroke-width="2"/>
           `;
         }).join('')}
+
+        <!-- Active Point Indicator Nodes -->
+        ${sel ? `
+          <g data-role="active-nodes">
+            <circle data-role="active-modal-dot" cx="${sel.x.toFixed(1)}" cy="${sel.yModal.toFixed(1)}" r="3.8"
+              fill="#3B82F6" stroke="#FFFFFF" stroke-width="1.8"/>
+            <circle data-role="active-equity-halo" cx="${sel.x.toFixed(1)}" cy="${sel.yEquity.toFixed(1)}" r="8.5"
+              fill="${equityStroke}" fill-opacity="0.18"/>
+            <circle data-role="active-equity-dot" cx="${sel.x.toFixed(1)}" cy="${sel.yEquity.toFixed(1)}" r="4.6"
+              fill="${equityStroke}" stroke="#FFFFFF" stroke-width="2"/>
+          </g>
+        ` : ''}
 
         <!-- X-Axis Date Labels -->
         ${coords.map((c) => {
           if (!isLabelShown(c.idx)) return '';
           const isSel = c.idx === safeIdx;
           return `
-            <line x1="${c.x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${c.x.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}"
+            <line data-tick-idx="${c.idx}" x1="${c.x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${c.x.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}"
               stroke="${isSel ? equityStroke : '#CBD5E1'}" stroke-width="1"/>
-            <text x="${c.x.toFixed(1)}" y="${H - 8}" text-anchor="middle"
+            <text data-label-idx="${c.idx}" x="${c.x.toFixed(1)}" y="${H - 8}" text-anchor="middle"
               fill="${isSel ? equityActiveText : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">${ctx.escapeHtml(c.shortLabel)}</text>
           `;
         }).join('')}
@@ -620,7 +670,7 @@
       </svg>
     `;
 
-    return { svg, coords, W };
+    return { svg, coords, W, equityStroke, equityActiveText, activeIdx: safeIdx };
   }
 
   function updateComparisonChartDOM() {
@@ -635,17 +685,66 @@
       ? uiState.chartSelectedIdx
       : count - 1;
 
-    const rendered = renderComparisonSVG(cache.data, cache.points, activeIdx);
-    wrapEl.innerHTML = rendered.svg;
+    const svg = wrapEl.querySelector('svg.chart-svg');
+    if (!svg || !cache.coords || cache.coords.length !== count) {
+      const rendered = renderComparisonSVG(cache.data, cache.points, activeIdx);
+      cache.coords = rendered.coords;
+      cache.W = rendered.W;
+      cache.equityStroke = rendered.equityStroke;
+      cache.equityActiveText = rendered.equityActiveText;
+      cache.activeIdx = rendered.activeIdx;
+      wrapEl.innerHTML = rendered.svg;
+    } else {
+      const prevIdx = cache.activeIdx;
+      const sel = cache.coords[activeIdx];
+      if (sel) {
+        const selX = sel.x.toFixed(1);
+        const activeLine = svg.querySelector('[data-role="active-line"]');
+        if (activeLine) {
+          activeLine.setAttribute('x1', selX);
+          activeLine.setAttribute('x2', selX);
+        }
 
-    if (ttHost) {
-      if (uiState.chartTooltipOpen && rendered.coords[activeIdx]) {
-        const pt = rendered.coords[activeIdx];
-        const xPct = Math.max(4, Math.min(96, (pt.x / Math.max(1, rendered.W)) * 100));
-        ttHost.innerHTML = renderComparisonTooltipHtml(pt, xPct);
-      } else {
-        ttHost.innerHTML = '';
+        if (prevIdx !== activeIdx) {
+          const prevTick = svg.querySelector(`[data-tick-idx="${prevIdx}"]`);
+          if (prevTick) prevTick.setAttribute('stroke', '#CBD5E1');
+          const prevLbl = svg.querySelector(`[data-label-idx="${prevIdx}"]`);
+          if (prevLbl) {
+            prevLbl.setAttribute('fill', '#64748B');
+            prevLbl.setAttribute('font-weight', '500');
+          }
+        }
+        const nextTick = svg.querySelector(`[data-tick-idx="${activeIdx}"]`);
+        if (nextTick) nextTick.setAttribute('stroke', cache.equityStroke || '#2563EB');
+        const nextLbl = svg.querySelector(`[data-label-idx="${activeIdx}"]`);
+        if (nextLbl) {
+          nextLbl.setAttribute('fill', cache.equityActiveText || '#1D4ED8');
+          nextLbl.setAttribute('font-weight', '700');
+        }
+
+        const mDot = svg.querySelector('[data-role="active-modal-dot"]');
+        if (mDot) {
+          mDot.setAttribute('cx', selX);
+          mDot.setAttribute('cy', sel.yModal.toFixed(1));
+        }
+        const eHalo = svg.querySelector('[data-role="active-equity-halo"]');
+        if (eHalo) {
+          eHalo.setAttribute('cx', selX);
+          eHalo.setAttribute('cy', sel.yEquity.toFixed(1));
+        }
+        const eDot = svg.querySelector('[data-role="active-equity-dot"]');
+        if (eDot) {
+          eDot.setAttribute('cx', selX);
+          eDot.setAttribute('cy', sel.yEquity.toFixed(1));
+        }
+        cache.activeIdx = activeIdx;
       }
+    }
+
+    if (ttHost && cache.coords && cache.coords[activeIdx]) {
+      const pt = cache.coords[activeIdx];
+      const xPct = Math.max(4, Math.min(96, (pt.x / Math.max(1, cache.W || 320)) * 100));
+      updateComparisonTooltipInPlace(ttHost, pt, xPct, Boolean(uiState.chartTooltipOpen));
     }
   }
 
@@ -660,22 +759,26 @@
   function bindComparisonChartEvents() {
     const wrapEl = document.getElementById('ad-comp-chart-wrap');
     if (!wrapEl || !uiState.chartCache || !uiState.chartCache.points.length) return;
+    if (wrapEl.dataset.scrubBound === '1') return;
+    wrapEl.dataset.scrubBound = '1';
 
     const pickIdx = (clientX) => {
       const svg = wrapEl.querySelector('svg.chart-svg');
       if (!svg) return null;
+      const totalPoints = Number(svg.dataset.scrubCount) || 0;
+      if (totalPoints <= 0) return null;
+      if (totalPoints === 1) return 0;
+
       const rect = svg.getBoundingClientRect();
       if (!rect.width) return null;
       const vbW = Number(svg.dataset.scrubVbw) || rect.width;
-      const left = Number(svg.dataset.scrubLeft) || 0;
-      const width = Number(svg.dataset.scrubWidth) || vbW;
-      const count = Number(svg.dataset.scrubCount) || 0;
-      if (count <= 0) return null;
-      if (count === 1) return 0;
-
-      const svgX = ((clientX - rect.left) / rect.width) * vbW;
-      const ratio = Math.max(0, Math.min(1, (svgX - left) / Math.max(1, width)));
-      return Math.max(0, Math.min(count - 1, Math.round(ratio * (count - 1))));
+      const svgLeft = Number(svg.dataset.scrubLeft) || 0;
+      const svgWidth = Number(svg.dataset.scrubWidth) || vbW;
+      const scale = rect.width / vbW;
+      const plotLeft = rect.left + svgLeft * scale;
+      const plotWidth = Math.max(1, svgWidth * scale);
+      const rawIdx = Math.round(((clientX - plotLeft) / plotWidth) * (totalPoints - 1));
+      return Math.max(0, Math.min(totalPoints - 1, rawIdx));
     };
 
     const selectPoint = (idx, showTip, isTouchScrub) => {
@@ -691,52 +794,123 @@
       return true;
     };
 
-    let touchStartX = 0;
-    let touchStartY = 0;
-    let touchLock = null;
-    let touchMoved = false;
+    let activePointerId = null;
+    let isPointerDown = false;
+    let startX = 0;
+    let startY = 0;
+    let gestureLock = null; // 'x' | 'y' | null
+    let pointerMoved = false;
     let lastTouchTime = 0;
 
-    // Desktop hover (ignore synthetic mouse events right after touch)
-    wrapEl.addEventListener('mousemove', (e) => {
-      if (Date.now() - lastTouchTime < 500) return;
-      const idx = pickIdx(e.clientX);
-      if (idx !== null) selectPoint(idx, true, false);
+    wrapEl.addEventListener('pointerdown', (e) => {
+      if (e.isPrimary === false) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      activePointerId = e.pointerId;
+      isPointerDown = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      gestureLock = e.pointerType === 'mouse' ? 'x' : null;
+      pointerMoved = false;
+
+      if (e.pointerType !== 'mouse') {
+        lastTouchTime = Date.now();
+      }
+
+      if (typeof wrapEl.setPointerCapture === 'function') {
+        try {
+          wrapEl.setPointerCapture(e.pointerId);
+        } catch (_) {}
+      }
+
+      if (e.pointerType === 'mouse') {
+        const idx = pickIdx(e.clientX);
+        if (idx !== null) selectPoint(idx, true, false);
+      }
     });
 
+    wrapEl.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse' && !isPointerDown) {
+        if (Date.now() - lastTouchTime < 500) return;
+        const idx = pickIdx(e.clientX);
+        if (idx !== null) selectPoint(idx, true, false);
+        return;
+      }
+
+      if (!isPointerDown || (activePointerId !== null && e.pointerId !== activePointerId)) return;
+
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      if (!gestureLock && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+        if (Math.abs(dx) > Math.abs(dy)) {
+          gestureLock = 'x';
+        } else {
+          gestureLock = 'y';
+          if (typeof wrapEl.releasePointerCapture === 'function') {
+            try {
+              wrapEl.releasePointerCapture(e.pointerId);
+            } catch (_) {}
+          }
+        }
+      }
+
+      if (gestureLock === 'x') {
+        if (e.cancelable) e.preventDefault();
+        pointerMoved = true;
+        const isTouch = e.pointerType !== 'mouse';
+        if (isTouch) lastTouchTime = Date.now();
+        const idx = pickIdx(e.clientX);
+        if (idx !== null) selectPoint(idx, true, isTouch);
+      }
+    });
+
+    const finishPointer = (e, isTapCandidate) => {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      if (isPointerDown && isTapCandidate && !pointerMoved && gestureLock !== 'y' && e.pointerType !== 'mouse') {
+        const idx = pickIdx(e.clientX);
+        if (idx !== null) selectPoint(idx, true, true);
+      }
+      if (pointerMoved && gestureLock === 'x') {
+        uiState.lastChartScrubEndAt = Date.now();
+      }
+      if (typeof wrapEl.releasePointerCapture === 'function') {
+        try {
+          if (!wrapEl.hasPointerCapture || wrapEl.hasPointerCapture(e.pointerId)) {
+            wrapEl.releasePointerCapture(e.pointerId);
+          }
+        } catch (_) {}
+      }
+      if (e.pointerType !== 'mouse') lastTouchTime = Date.now();
+      isPointerDown = false;
+      activePointerId = null;
+      gestureLock = null;
+      pointerMoved = false;
+    };
+
+    wrapEl.addEventListener('pointerup', (e) => finishPointer(e, true));
+    wrapEl.addEventListener('pointercancel', (e) => finishPointer(e, false));
+
     wrapEl.addEventListener('mouseleave', () => {
-      if (Date.now() - lastTouchTime < 500) return;
+      if (isPointerDown || Date.now() - lastTouchTime < 500) return;
       if (!uiState.chartTooltipOpen && uiState.chartSelectedIdx === null) return;
       uiState.chartSelectedIdx = null;
       uiState.chartTooltipOpen = false;
       updateComparisonChartDOM();
     });
 
-    // Desktop mouse drag scrub
-    wrapEl.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || Date.now() - lastTouchTime < 500) return;
-      const idx = pickIdx(e.clientX);
-      if (idx !== null) selectPoint(idx, true, false);
-      const onMove = (ev) => {
-        const nextIdx = pickIdx(ev.clientX);
-        if (nextIdx !== null) selectPoint(nextIdx, true, false);
-      };
-      const onUp = () => {
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
-    });
-
-    // Click / tap
     wrapEl.addEventListener('click', (e) => {
       if (Date.now() - lastTouchTime < 500) return;
       const idx = pickIdx(e.clientX);
       if (idx !== null) selectPoint(idx, true, false);
     });
 
-    // Mobile touch tap & horizontal scrub (vertical drag still scrolls page)
+    // Mobile touch fallback + non-passive horizontal scroll lock
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchLock = null;
+    let touchMoved = false;
+
     wrapEl.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
       const t = e.touches[0];
@@ -745,26 +919,29 @@
       touchLock = null;
       touchMoved = false;
       lastTouchTime = Date.now();
-    }, { passive: true });
+    }, { passive: false });
 
     wrapEl.addEventListener('touchmove', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
       const t = e.touches[0];
-      const dx = Math.abs(t.clientX - touchStartX);
-      const dy = Math.abs(t.clientY - touchStartY);
-      if (!touchLock && (dx > 4 || dy > 4)) {
-        touchLock = dx > dy ? 'x' : 'y';
+      const dx = t.clientX - touchStartX;
+      const dy = t.clientY - touchStartY;
+      if (!touchLock && (Math.abs(dx) > 3 || Math.abs(dy) > 3)) {
+        touchLock = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
       }
       if (touchLock === 'x') {
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
         touchMoved = true;
+        lastTouchTime = Date.now();
         const idx = pickIdx(t.clientX);
         if (idx !== null) selectPoint(idx, true, true);
       }
     }, { passive: false });
 
     wrapEl.addEventListener('touchend', (e) => {
-      if (!touchMoved && !touchLock && e.changedTouches && e.changedTouches.length === 1) {
+      if (touchMoved && touchLock === 'x') {
+        uiState.lastChartScrubEndAt = Date.now();
+      } else if (!touchMoved && touchLock !== 'y' && typeof window.PointerEvent === 'undefined' && e.changedTouches && e.changedTouches.length === 1) {
         const idx = pickIdx(e.changedTouches[0].clientX);
         if (idx !== null) selectPoint(idx, true, true);
       }
@@ -807,6 +984,15 @@
         ? uiState.chartSelectedIdx
         : count - 1;
       const rendered = renderComparisonSVG(data, points, activeIdx);
+      uiState.chartCache = {
+        data,
+        points,
+        coords: rendered.coords,
+        W: rendered.W,
+        equityStroke: rendered.equityStroke,
+        equityActiveText: rendered.equityActiveText,
+        activeIdx: rendered.activeIdx
+      };
       let tooltipHtml = '';
       if (uiState.chartTooltipOpen && rendered.coords[activeIdx]) {
         const pt = rendered.coords[activeIdx];
@@ -5175,7 +5361,11 @@
     eventsBound = true;
 
     document.addEventListener('click', (e) => {
-      if (uiState.chartTooltipOpen && !e.target.closest('.ad-chart-stage')) {
+      if (
+        uiState.chartTooltipOpen &&
+        Date.now() - (uiState.lastChartScrubEndAt || 0) >= 350 &&
+        !e.target.closest('.ad-chart-stage')
+      ) {
         uiState.chartTooltipOpen = false;
         uiState.chartSelectedIdx = null;
         updateComparisonChartDOM();
