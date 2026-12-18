@@ -977,6 +977,10 @@
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                     <span>Edit Beli</span>
                   </button>
+                  <button type="button" class="ad-sell-holding-btn" data-ad-action="sell-holding"
+                    data-ticker="BTC" title="Jual BTC">
+                    <span>Jual</span>
+                  </button>
                 ` : ''}
               </div>
               <span class="ad-holding-qty tabular">${ctx.escapeHtml(formatNumberId(h.qty, dec))} ${ctx.escapeHtml(cfg.unitLabel)}</span>
