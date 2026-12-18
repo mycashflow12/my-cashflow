@@ -2887,24 +2887,42 @@
       : '';
 
     const hideDividendTab = isBtc || isRdpu;
+    const lockAction = Boolean(preset && preset.lockAction);
+    const tickerTitleSuffix = (cfg.hasTicker && initTicker) ? ` ${initTicker}` : '';
+    let modalTitle = `${isEdit ? 'Edit Transaksi' : 'Catat Transaksi'} — ${cfg.name}`;
+    let submitLabel = isEdit ? 'Simpan Perubahan' : 'Simpan Transaksi';
+    if (lockAction) {
+      if (isEdit && currentAction === 'buy') {
+        modalTitle = `Edit Beli${tickerTitleSuffix} — ${cfg.name}`;
+        submitLabel = 'Simpan Perubahan';
+      } else if (!isEdit && currentAction === 'sell') {
+        modalTitle = `Jual${tickerTitleSuffix} — ${cfg.name}`;
+        submitLabel = 'Simpan Penjualan';
+      } else if (!isEdit && currentAction === 'dividend') {
+        modalTitle = `Catat ${cfg.dividendLabel}${tickerTitleSuffix} — ${cfg.name}`;
+        submitLabel = `Simpan ${cfg.dividendLabel}`;
+      }
+    }
 
     ctx.openModal(`
       <div class="sheet-handle"></div>
       <div class="sheet-head">
-        <h3 class="sheet-title">${isEdit ? 'Edit Transaksi' : 'Catat Transaksi'} — ${ctx.escapeHtml(cfg.name)}</h3>
+        <h3 class="sheet-title">${ctx.escapeHtml(modalTitle)}</h3>
         <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
       </div>
 
       <form id="ad-tx-form" class="ad-form">
-        <!-- Transaction Type Segmented Control -->
-        <div class="form-group">
-          <label class="form-label">Tipe Transaksi</label>
-          <div class="ad-type-switch ${hideDividendTab ? 'is-two-col' : ''}" id="ad-type-switch">
-            <button type="button" class="ad-type-btn ${currentAction === 'buy' ? 'active is-buy' : ''}" data-tx-type="buy">Beli</button>
-            <button type="button" class="ad-type-btn ${currentAction === 'sell' ? 'active is-sell' : ''}" data-tx-type="sell">Jual</button>
-            ${hideDividendTab ? '' : `<button type="button" class="ad-type-btn ${currentAction === 'dividend' ? 'active is-div' : ''}" data-tx-type="dividend">${ctx.escapeHtml(cfg.dividendLabel)}</button>`}
+        ${lockAction ? '' : `
+          <!-- Transaction Type Segmented Control -->
+          <div class="form-group">
+            <label class="form-label">Tipe Transaksi</label>
+            <div class="ad-type-switch ${hideDividendTab ? 'is-two-col' : ''}" id="ad-type-switch">
+              <button type="button" class="ad-type-btn ${currentAction === 'buy' ? 'active is-buy' : ''}" data-tx-type="buy">Beli</button>
+              <button type="button" class="ad-type-btn ${currentAction === 'sell' ? 'active is-sell' : ''}" data-tx-type="sell">Jual</button>
+              ${hideDividendTab ? '' : `<button type="button" class="ad-type-btn ${currentAction === 'dividend' ? 'active is-div' : ''}" data-tx-type="dividend">${ctx.escapeHtml(cfg.dividendLabel)}</button>`}
+            </div>
           </div>
-        </div>
+        `}
 
         <!-- Adaptive Fields Container -->
         <div id="ad-adaptive-fields" class="ad-adaptive-fields"></div>
@@ -2934,7 +2952,7 @@
         <div class="sheet-footer">
           <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
           <button type="submit" class="btn-primary" id="ad-tx-submit" style="flex:1">
-            ${isEdit ? 'Simpan Perubahan' : 'Simpan Transaksi'}
+            ${ctx.escapeHtml(submitLabel)}
           </button>
         </div>
       </form>
@@ -5130,10 +5148,10 @@
         openTransactionModal(null);
       } else if (action === 'sell-holding') {
         const ticker = String(target.dataset.ticker || '').trim();
-        openTransactionModal(null, { action: 'sell', ticker });
+        openTransactionModal(null, { action: 'sell', ticker, lockAction: true });
       } else if (action === 'dividend-holding') {
         const ticker = String(target.dataset.ticker || '').trim();
-        openTransactionModal(null, { action: 'dividend', ticker });
+        openTransactionModal(null, { action: 'dividend', ticker, lockAction: true });
       } else if (action === 'open-withdraw') {
         if (target.disabled) return;
         openWithdrawModal(null);
@@ -5165,7 +5183,7 @@
         const store = global.AssetJournalStore;
         const data = store.computeAssetPortfolio('BTC', ctx.getUsdRate());
         if (data.buyTxCount === 1 && data.singleBuyTx) {
-          openTransactionModal(data.singleBuyTx);
+          openTransactionModal(data.singleBuyTx, { lockAction: true });
         } else {
           uiState.subTab = 'journal';
           render();
@@ -5190,7 +5208,7 @@
         const txs = store.getTransactionsForAsset('Saham ID')
           .filter((t) => t.action_type === 'buy' && String(t.ticker || '').toUpperCase() === ticker);
         if (txs.length === 1) {
-          openTransactionModal(txs[0]);
+          openTransactionModal(txs[0], { lockAction: true });
         } else {
           uiState.subTab = 'journal';
           render();
@@ -5215,7 +5233,7 @@
         const txs = store.getTransactionsForAsset(uiState.assetName)
           .filter((t) => t.action_type === 'buy' && String(t.ticker || '').toUpperCase() === ticker);
         if (txs.length === 1) {
-          openTransactionModal(txs[0]);
+          openTransactionModal(txs[0], { lockAction: true });
         } else {
           uiState.subTab = 'journal';
           render();
@@ -5227,7 +5245,7 @@
         const txs = store.getTransactionsForAsset('RDPU')
           .filter((t) => t.action_type === 'buy' && String(t.ticker || '').trim().toUpperCase() === ticker);
         if (txs.length === 1) {
-          openTransactionModal(txs[0]);
+          openTransactionModal(txs[0], { lockAction: true });
         } else {
           uiState.subTab = 'journal';
           render();
@@ -5258,7 +5276,7 @@
         const txs = store.getTransactionsForAsset('Bonds')
           .filter((t) => t.action_type === 'buy' && String(t.ticker || '').trim().toUpperCase() === ticker);
         if (txs.length === 1) {
-          openTransactionModal(txs[0]);
+          openTransactionModal(txs[0], { lockAction: true });
         } else {
           uiState.subTab = 'journal';
           render();
@@ -5274,7 +5292,7 @@
         const store = global.AssetJournalStore;
         const data = store.computeAssetPortfolio('USD Cash', ctx.getUsdRate());
         if (data.buyTxCount === 1 && data.singleBuyTx) {
-          openTransactionModal(data.singleBuyTx);
+          openTransactionModal(data.singleBuyTx, { lockAction: true });
         } else {
           uiState.subTab = 'journal';
           render();
