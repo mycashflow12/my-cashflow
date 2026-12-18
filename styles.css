@@ -4669,6 +4669,27 @@ button, input, select {
   border-color: var(--danger);
 }
 
+.ad-div-holding-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(16, 185, 129, 0.32);
+  background: var(--success-bg);
+  color: var(--success);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ad-div-holding-btn:hover {
+  background: #D1FAE5;
+  border-color: var(--success);
+}
+
 .ad-holding-foot {
   display: flex;
   align-items: center;
@@ -5186,7 +5207,8 @@ button, input, select {
 .ad-holding-id-row {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .ad-section-bar-actions {

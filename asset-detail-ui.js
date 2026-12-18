@@ -858,6 +858,10 @@
                   data-ticker="${ctx.escapeHtml(h.ticker)}" title="Jual ${ctx.escapeHtml(h.ticker)}">
                   <span>Jual</span>
                 </button>
+                <button type="button" class="ad-div-holding-btn" data-ad-action="dividend-holding"
+                  data-ticker="${ctx.escapeHtml(h.ticker)}" title="Catat dividen ${ctx.escapeHtml(h.ticker)}">
+                  <span>Dividen</span>
+                </button>
               </div>
               ${companyName ? `<span class="ad-holding-company">${ctx.escapeHtml(companyName)}</span>` : ''}
               <span class="ad-holding-qty tabular">${ctx.escapeHtml(formatNumberId(h.qty, 2))} Lot <small>(${ctx.escapeHtml(shares.toLocaleString('id-ID'))} lbr)</small></span>
@@ -913,6 +917,10 @@
                 <button type="button" class="ad-sell-holding-btn" data-ad-action="sell-holding"
                   data-ticker="${ctx.escapeHtml(h.ticker)}" title="Jual ${ctx.escapeHtml(h.ticker)}">
                   <span>Jual</span>
+                </button>
+                <button type="button" class="ad-div-holding-btn" data-ad-action="dividend-holding"
+                  data-ticker="${ctx.escapeHtml(h.ticker)}" title="Catat dividen ${ctx.escapeHtml(h.ticker)}">
+                  <span>Dividen</span>
                 </button>
               </div>
               ${tickerName ? `<span class="ad-holding-company">${ctx.escapeHtml(tickerName)}</span>` : ''}
@@ -5123,6 +5131,9 @@
       } else if (action === 'sell-holding') {
         const ticker = String(target.dataset.ticker || '').trim();
         openTransactionModal(null, { action: 'sell', ticker });
+      } else if (action === 'dividend-holding') {
+        const ticker = String(target.dataset.ticker || '').trim();
+        openTransactionModal(null, { action: 'dividend', ticker });
       } else if (action === 'open-withdraw') {
         if (target.disabled) return;
         openWithdrawModal(null);
