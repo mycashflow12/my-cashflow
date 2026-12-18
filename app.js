@@ -1474,6 +1474,43 @@
     return history;
   }
 
+  /**
+   * Single Source of Truth untuk perhitungan Total PnL (nominal & persentase) di halaman Home:
+   * - Total Equity = Total Aset saat ini (portofolio investasi + RDN + Dana Darurat + Sisa Kas)
+   * - Akumulasi Modal = Total Modal seluruh aset (modal investasi + RDN + Dana Darurat + Sisa Kas)
+   * - Total PnL (Rp) = Total Equity - Akumulasi Modal
+   * - Persentase Total PnL (%) = (Total PnL / Akumulasi Modal) * 100 (0,00% jika Akumulasi Modal = 0)
+   */
+  function computeTotalAssetPnl(equityVal, modalVal) {
+    const totalEquity = Math.round(Number(equityVal) || 0);
+    const totalModal = Math.max(0, Math.round(Number(modalVal) || 0));
+    const pnlIdr = totalEquity - totalModal;
+    const pnlRatio = totalModal > 0 ? (pnlIdr / totalModal) : 0;
+    const pnlPct = totalModal > 0 ? (pnlIdr / totalModal) * 100 : 0;
+    const isProfit = pnlIdr >= 0;
+    const sign = isProfit ? '+' : '-';
+    const arrow = isProfit ? '▲' : '▼';
+    const nominalText = `${sign}Rp ${Math.abs(pnlIdr).toLocaleString('id-ID')}`;
+    const pctText = totalModal > 0
+      ? `${sign}${Math.abs(pnlPct).toLocaleString('id-ID', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      })}%`
+      : '0,00%';
+    return {
+      totalEquity,
+      totalModal,
+      pnlIdr,
+      pnlRatio,
+      pnlPct,
+      isProfit,
+      sign,
+      arrow,
+      nominalText,
+      pctText
+    };
+  }
+
   function computePortfolioSummary() {
     const byInstrument = new Map();
     const monthlySeries = [];
@@ -1616,6 +1653,7 @@
         isUsdCash: false
       });
     }
+    let totalEmergencyUsed = 0;
     const emergencyEntry = byInstrument.get('Dana Darurat');
     if (emergencyEntry && window.AssetJournalStore) {
       const emData = window.AssetJournalStore.computeAssetPortfolio('Dana Darurat', state.fx.rate, {
@@ -1632,13 +1670,19 @@
         emergencyEntry.amount = nextBal;
         cumulative += delta;
         if (usedIdr > 0) {
+          totalEmergencyUsed = usedIdr;
           pureModalTotal -= usedIdr;
         }
       }
     }
 
+    // Single Source of Truth untuk Total Equity, Akumulasi Modal, Total PnL (Rp & %)
+    const totalEquityCurrent = Math.round(cumulative);
+    const totalModalCurrent = Math.max(0, Math.round(pureModalTotal));
+    const totalAssetPnl = computeTotalAssetPnl(totalEquityCurrent, totalModalCurrent);
+
     // Enrich monthlySeries with Total Equity (live for current month, frozen snapshot or Modal fallback for past months)
-    const totalLiveDelta = cumulative - pureModalTotal;
+    const totalLiveDelta = totalAssetPnl.pnlIdr;
     const externalWithdrawEntries = (window.AssetJournalStore && window.AssetJournalStore.getWithdrawExternalEntries)
       ? window.AssetJournalStore.getWithdrawExternalEntries()
       : [];
@@ -1667,10 +1711,15 @@
           }, 0);
         }
       }
-      const modal = Math.max(0, Math.round((Number(s.cumulative) || 0) - extWithdrawDeduction));
+      let modal = Math.max(0, Math.round((Number(s.cumulative) || 0) - extWithdrawDeduction - (idx === liveIdx ? totalEmergencyUsed : 0)));
       let equity = modal;
       if (idx === liveIdx) {
-        equity = Math.round(modal + totalLiveDelta);
+        if (idx === monthlySeries.length - 1) {
+          modal = totalAssetPnl.totalModal;
+          equity = totalAssetPnl.totalEquity;
+        } else {
+          equity = Math.round(modal + totalLiveDelta);
+        }
         recordEquitySnapshot(monthKey, equity);
       } else if (itemYM < curYM || (liveIdx >= 0 && idx < liveIdx)) {
         const snap = state.equitySnapshots && state.equitySnapshots[monthKey];
@@ -1678,13 +1727,13 @@
           equity = Math.round(snap);
         }
       }
-      const pnl = equity - modal;
-      const pnlPct = modal > 0 ? pnl / modal : 0;
+      const ptPnl = computeTotalAssetPnl(equity, modal);
       s.monthKey = monthKey;
-      s.modal = modal;
-      s.equity = equity;
-      s.pnl = pnl;
-      s.pnlPct = pnlPct;
+      s.modal = ptPnl.totalModal;
+      s.equity = ptPnl.totalEquity;
+      s.pnl = ptPnl.pnlIdr;
+      s.pnlPct = ptPnl.pnlRatio;
+      s.pnlPctVal = ptPnl.pnlPct;
       s.isCurrentMonth = (idx === liveIdx);
     });
 
@@ -1731,7 +1780,9 @@
     const avgInvestRate = totalIncomeAll > 0 ? totalInvestedAll / totalIncomeAll : 0;
     const avgSaveRate = totalIncomeAll > 0 ? monthlyAccumulated / totalIncomeAll : 0;
     return {
-      totalPortfolio: cumulative,
+      totalPortfolio: totalEquityCurrent,
+      totalModalAll: totalModalCurrent,
+      totalAssetPnl,
       totalInvestModalIdr,
       totalInvestEquityIdr,
       totalInvestPnlIdr,
@@ -1938,20 +1989,21 @@
     const baseY = padT + plotH;
 
     const points = series.map((d, i) => {
-      const modalVal = Math.round(Number(d.modal != null ? d.modal : d.cumulative) || 0);
-      const equityVal = Math.round(Number(d.equity != null ? d.equity : d.cumulative) || 0);
-      const pnlVal = equityVal - modalVal;
-      const pnlPctVal = modalVal > 0 ? (pnlVal / modalVal) * 100 : 0;
+      const pnlInfo = computeTotalAssetPnl(
+        d.equity != null ? d.equity : d.cumulative,
+        d.modal != null ? d.modal : d.cumulative
+      );
       return {
         ...d,
         i,
-        modal: modalVal,
-        equity: equityVal,
-        pnl: pnlVal,
-        pnlPctVal,
+        modal: pnlInfo.totalModal,
+        equity: pnlInfo.totalEquity,
+        pnl: pnlInfo.pnlIdr,
+        pnlPctVal: pnlInfo.pnlPct,
+        pnlInfo,
         x: getX(i),
-        yEquity: getY(equityVal),
-        yModal: getY(modalVal),
+        yEquity: getY(pnlInfo.totalEquity),
+        yModal: getY(pnlInfo.totalModal),
         yDep: getY(d.deposit),
         barH: d.deposit > 0 ? Math.max(4.5, baseY - getY(d.deposit)) : 2.5
       };
@@ -2062,12 +2114,8 @@
 
         <!-- Interactive Full-Height Hit Columns -->
         ${points.map((p) => {
-          const isProfit = p.equity >= p.modal;
-          const sign = isProfit ? '+' : '-';
-          const pnlNom = state.hideBalance
-            ? 'Rp •••••••'
-            : `${sign}Rp ${Math.abs(p.pnl).toLocaleString('id-ID')}`;
-          const pnlPct = `${sign}${Math.abs(p.pnlPctVal).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+          const pnlNom = state.hideBalance ? 'Rp •••••••' : p.pnlInfo.nominalText;
+          const pnlPct = p.pnlInfo.pctText;
           return `
             <rect class="chart-hit chart-hit-emerald" data-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
               width="${slot.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
@@ -2554,29 +2602,22 @@
 
   function renderGrowthReadoutHtml(pt) {
     if (!pt) return '';
-    const equity = Math.round(Number(pt.equity != null ? pt.equity : pt.cumulative) || 0);
-    const modal = Math.round(Number(pt.modal != null ? pt.modal : pt.cumulative) || 0);
-    const pnl = equity - modal;
-    const pnlPctVal = modal > 0 ? (pnl / modal) * 100 : 0;
-    const isProfit = equity >= modal;
-    const pnlSign = isProfit ? '+' : '-';
-    const pnlClass = isProfit ? 'is-emerald' : 'is-loss';
-    const pnlNominalText = state.hideBalance
-      ? 'Rp •••••••'
-      : `${pnlSign}Rp ${Math.abs(pnl).toLocaleString('id-ID')}`;
-    const pnlPctText = `${pnlSign}${Math.abs(pnlPctVal).toLocaleString('id-ID', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    })}%`;
+    const pnlInfo = computeTotalAssetPnl(
+      pt.equity != null ? pt.equity : pt.cumulative,
+      pt.modal != null ? pt.modal : pt.cumulative
+    );
+    const pnlClass = pnlInfo.isProfit ? 'is-emerald' : 'is-loss';
+    const pnlNominalText = state.hideBalance ? 'Rp •••••••' : pnlInfo.nominalText;
+    const pnlPctText = pnlInfo.pctText;
     return `
       <div class="chart-readout-left">
         <span class="chart-readout-dot is-emerald"></span>
         <span class="chart-readout-month">${escapeHtml(chartAxisLabel(pt, true))}</span>
       </div>
       <div class="chart-readout-metrics is-asset-metrics tabular">
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Equity</span><strong class="is-emerald">${escapeHtml(maskOverviewMoney(formatRp(equity)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Equity</span><strong class="is-emerald">${escapeHtml(maskOverviewMoney(formatRp(pnlInfo.totalEquity)))}</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-muted">${escapeHtml(maskOverviewMoney(formatRp(modal)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Modal</span><strong class="is-muted">${escapeHtml(maskOverviewMoney(formatRp(pnlInfo.totalModal)))}</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
         <span class="chart-metric-item"><span class="chart-metric-lbl">PnL</span><strong class="${pnlClass}">${escapeHtml(pnlNominalText)} (${escapeHtml(pnlPctText)})</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
@@ -2946,19 +2987,11 @@
     const dailyText = maskOverviewMoney(formatRp(currentDaily.total));
     const heroAmountText = maskOverviewMoney(formatRp(summary.totalPortfolio));
 
-    const totalPnlIdr = Number(summary.totalInvestPnlIdr) || 0;
-    const totalPnlPctVal = (Number(summary.totalInvestPnlPct) || 0) * 100;
-    const isPnlProfit = totalPnlIdr >= 0;
-    const pnlArrow = isPnlProfit ? '▲' : '▼';
-    const pnlSign = isPnlProfit ? '+' : '-';
-    const pnlClass = isPnlProfit ? 'is-profit' : 'is-loss';
-    const pnlNominalDisplay = state.hideBalance
-      ? 'Rp •••••••'
-      : `${pnlSign}Rp ${Math.abs(totalPnlIdr).toLocaleString('id-ID')}`;
-    const pnlPctDisplay = `${pnlSign}${Math.abs(totalPnlPctVal).toLocaleString('id-ID', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    })}%`;
+    const totalPnl = summary.totalAssetPnl || computeTotalAssetPnl(summary.totalPortfolio, summary.totalModalAll);
+    const pnlArrow = totalPnl.arrow;
+    const pnlClass = totalPnl.isProfit ? 'is-profit' : 'is-loss';
+    const pnlNominalDisplay = state.hideBalance ? 'Rp •••••••' : totalPnl.nominalText;
+    const pnlPctDisplay = totalPnl.pctText;
 
     const simParams = getEffectiveSimParams(summary);
     const simProj = computeCompoundingProjection(simParams);
@@ -3007,7 +3040,7 @@
           </div>
 
           <div class="hero-pnl-row">
-            <div class="hero-pnl-pill ${pnlClass} tabular" title="Akumulasi Total PnL dari instrumen investasi">
+            <div class="hero-pnl-pill ${pnlClass} tabular" title="Total PnL terhadap Akumulasi Modal seluruh aset">
               <span class="hero-pnl-arrow" aria-hidden="true">${pnlArrow}</span>
               <span>${escapeHtml(pnlNominalDisplay)} (${escapeHtml(pnlPctDisplay)})</span>
               <span class="hero-pnl-sep" aria-hidden="true">•</span>
