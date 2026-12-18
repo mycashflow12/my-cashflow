@@ -595,14 +595,66 @@
     return m ? String(m[1]).trim() : '';
   }
 
+  const WITHDRAW_TAG_RE = /\[WITHDRAW:(cash|emergency|external)\]/i;
+
+  function isWithdrawTx(tx) {
+    return Boolean(tx && WITHDRAW_TAG_RE.test(String(tx.note || '')));
+  }
+
+  function getWithdrawDestination(tx) {
+    const m = WITHDRAW_TAG_RE.exec(String((tx && tx.note) || ''));
+    return m ? String(m[1]).toLowerCase() : null;
+  }
+
   function stripInternalTags(note) {
     return String(note || '')
       .replace(/\[SISA_KAS\]\s*/g, '')
       .replace(/\[SELL_ALL\]\s*/g, '')
+      .replace(/\[WITHDRAW:(?:cash|emergency|external)\]\s*/gi, '')
       .replace(/\[CAGR:[0-9]+(?:\.[0-9]+)?\]\s*/gi, '')
       .replace(/\[COUPON:[0-9]+(?:\.[0-9]+)?\]\s*/gi, '')
       .replace(/\[MAT:[^\]]+\]\s*/gi, '')
       .trim();
+  }
+
+  function buildWithdrawNote(rawNote, destination) {
+    const clean = stripInternalTags(rawNote);
+    const dest = ['cash', 'emergency', 'external'].includes(destination) ? destination : 'cash';
+    const tag = `[WITHDRAW:${dest}]`;
+    return clean ? `${tag} ${clean}` : tag;
+  }
+
+  function getWithdrawTransfersToEmergency() {
+    return entries
+      .filter((e) => e && e.ticker !== RDPU_SIP_TICKER && isWithdrawTx(e) && getWithdrawDestination(e) === 'emergency')
+      .map((e) => ({
+        id: e.id,
+        assetName: e.asset_name,
+        amountIdr: Math.max(0, Math.round(toNum(e.total_idr, 0))),
+        txDate: e.tx_date || '0000-00-00',
+        note: stripInternalTags(e.note),
+        createdAt: e.created_at || ''
+      }))
+      .filter((item) => item.amountIdr > 0)
+      .sort((a, b) => {
+        const d = String(b.txDate).localeCompare(String(a.txDate));
+        if (d !== 0) return d;
+        return String(b.createdAt).localeCompare(String(a.createdAt));
+      });
+  }
+
+  function getWithdrawExternalEntries() {
+    return entries
+      .filter((e) => e && e.ticker !== RDPU_SIP_TICKER && isWithdrawTx(e) && getWithdrawDestination(e) === 'external')
+      .map((e) => ({
+        id: e.id,
+        assetName: e.asset_name,
+        amountIdr: Math.max(0, Math.round(toNum(e.total_idr, 0))),
+        txDate: e.tx_date || '0000-00-00',
+        note: stripInternalTags(e.note),
+        createdAt: e.created_at || ''
+      }))
+      .filter((item) => item.amountIdr > 0);
   }
 
   function buildBondNote(rawNote, opts = {}) {
@@ -1183,6 +1235,7 @@
     if (!txs.length) return [];
     const qtyMap = new Map();
     [...txs].reverse().forEach((tx) => {
+      if (isWithdrawTx(tx)) return;
       const code = normalizeTicker('Saham ID', tx.ticker).toUpperCase();
       if (!code) return;
       const cur = qtyMap.get(code) || 0;
@@ -1443,6 +1496,7 @@
       if (!txs.length) return;
       const qtyMap = new Map();
       [...txs].reverse().forEach((tx) => {
+        if (isWithdrawTx(tx)) return;
         const code = cleanUsTickerCode(normalizeTicker(aName, tx.ticker));
         if (!code) return;
         const cur = qtyMap.get(code) || 0;
@@ -2080,10 +2134,15 @@
     const txNewestFirst = getTransactionsForAsset(cfg.name);
 
     if (isEmergencyFund) {
-      const allocatedIdr = typeof opts.allocatedIdr === 'number' && isFinite(opts.allocatedIdr)
+      const baseAllocatedIdr = typeof opts.allocatedIdr === 'number' && isFinite(opts.allocatedIdr)
         ? Math.round(opts.allocatedIdr)
         : Math.round(toNum(hooks.getAssetAllocation(cfg.name), 0));
-      const usageTransactions = txNewestFirst.filter((t) => t.action_type === 'sell');
+      const incomingWithdrawTransfers = getWithdrawTransfersToEmergency();
+      const incomingWithdrawTotalIdr = Math.round(
+        incomingWithdrawTransfers.reduce((sum, item) => sum + Math.max(0, toNum(item.amountIdr, 0)), 0)
+      );
+      const allocatedIdr = Math.round(baseAllocatedIdr + incomingWithdrawTotalIdr);
+      const usageTransactions = txNewestFirst.filter((t) => t.action_type === 'sell' && !isWithdrawTx(t));
       const totalUsedIdr = Math.round(
         usageTransactions.reduce((sum, t) => sum + Math.max(0, toNum(t.total_idr, 0)), 0)
       );
@@ -2096,11 +2155,18 @@
         config: cfg,
         isEmergencyFund: true,
         allocatedIdr,
+        baseAllocatedIdr,
+        incomingWithdrawTotalIdr,
+        incomingWithdrawTransfers,
         totalUsedIdr,
         currentBalanceIdr,
         availableBalanceIdr: Math.max(0, currentBalanceIdr),
         rawAvailableBalanceIdr: currentBalanceIdr,
         withdrawnToCashIdr: 0,
+        totalWithdrawIdr: 0,
+        withdrawToCashIdr: 0,
+        withdrawToEmergencyIdr: 0,
+        withdrawToExternalIdr: 0,
         totalCombinedValueIdr: currentBalanceIdr,
         totalModalIdr: 0,
         totalEquityIdr: 0,
@@ -2132,11 +2198,25 @@
     let totalRealizedPlIdr = 0;
     let totalDividendIdr = 0;
     let withdrawnToCashIdr = 0;
+    let totalWithdrawIdr = 0;
+    let withdrawToCashIdr = 0;
+    let withdrawToEmergencyIdr = 0;
+    let withdrawToExternalIdr = 0;
     let lastKnownFxRate = (liveUsdRate && isFinite(liveUsdRate) && liveUsdRate > 1000)
       ? Number(liveUsdRate)
       : 0;
 
     txChrono.forEach((tx) => {
+      if (isWithdrawTx(tx)) {
+        const wAmt = Math.max(0, Math.round(toNum(tx.total_idr, 0)));
+        const dest = getWithdrawDestination(tx) || 'cash';
+        totalWithdrawIdr += wAmt;
+        if (dest === 'cash') withdrawToCashIdr += wAmt;
+        else if (dest === 'emergency') withdrawToEmergencyIdr += wAmt;
+        else if (dest === 'external') withdrawToExternalIdr += wAmt;
+        return;
+      }
+
       if (tx.currency === 'USD' && tx.fx_rate_idr > 1000 && !lastKnownFxRate) {
         lastKnownFxRate = tx.fx_rate_idr;
       }
@@ -2480,23 +2560,29 @@
     const unrealizedPlPct = totalModalIdr > 0 ? (totalEquityIdr - totalModalIdr) / totalModalIdr : 0;
     const totalRealizedAndDivIdr = Math.round(totalRealizedPlIdr + totalDividendIdr);
 
-    const allocatedIdr = typeof opts.allocatedIdr === 'number' && isFinite(opts.allocatedIdr)
+    const rawAllocatedIdr = typeof opts.allocatedIdr === 'number' && isFinite(opts.allocatedIdr)
       ? Math.round(opts.allocatedIdr)
       : Math.round(toNum(hooks.getAssetAllocation(cfg.name), 0));
+    const allocatedIdr = Math.max(0, Math.round(rawAllocatedIdr - totalWithdrawIdr));
     const rdnDividendBonus = (isSahamId || isUsEquity || isBonds || isUsdCash) ? totalDividendIdr : 0;
-    const rawAvailableBalanceIdr = Math.round(allocatedIdr - totalModalIdr + totalRealizedPlIdr + rdnDividendBonus - withdrawnToCashIdr);
+    const rawAvailableBalanceIdr = Math.round(rawAllocatedIdr - totalWithdrawIdr - totalModalIdr + totalRealizedPlIdr + rdnDividendBonus - withdrawnToCashIdr);
     const availableBalanceIdr = Math.max(0, rawAvailableBalanceIdr);
     const totalCombinedValueIdr = Math.round(availableBalanceIdr + totalEquityIdr);
 
-    const buyTransactions = txNewestFirst.filter((t) => t.action_type === 'buy');
+    const buyTransactions = txNewestFirst.filter((t) => t.action_type === 'buy' && !isWithdrawTx(t));
 
     return {
       assetName: cfg.name,
       config: cfg,
+      rawAllocatedIdr,
       allocatedIdr,
       availableBalanceIdr,
       rawAvailableBalanceIdr,
       withdrawnToCashIdr: Math.round(withdrawnToCashIdr),
+      totalWithdrawIdr: Math.round(totalWithdrawIdr),
+      withdrawToCashIdr: Math.round(withdrawToCashIdr),
+      withdrawToEmergencyIdr: Math.round(withdrawToEmergencyIdr),
+      withdrawToExternalIdr: Math.round(withdrawToExternalIdr),
       totalCombinedValueIdr,
       totalModalIdr: Math.round(totalModalIdr),
       totalEquityIdr: Math.round(totalEquityIdr),
@@ -2557,6 +2643,11 @@
     isSellToCash,
     isToCash,
     isSellAllTag,
+    isWithdrawTx,
+    getWithdrawDestination,
+    buildWithdrawNote,
+    getWithdrawTransfersToEmergency,
+    getWithdrawExternalEntries,
     getRdpuCagr,
     buildRdpuNote,
     daysBetweenIso,

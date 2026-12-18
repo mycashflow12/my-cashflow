@@ -258,7 +258,7 @@
     const effectiveUsdRate = data.effectiveUsdRate || ctx.getUsdRate() || 16000;
     const txChrono = [...(data.transactions || [])]
       .reverse()
-      .filter((tx) => tx && (tx.action_type === 'buy' || tx.action_type === 'sell'));
+      .filter((tx) => tx && (tx.action_type === 'buy' || tx.action_type === 'sell') && !(store && store.isWithdrawTx && store.isWithdrawTx(tx)));
 
     const holdingsMap = new Map();
     const byDate = new Map();
@@ -1270,6 +1270,12 @@
 
   function formatTxDetailLine(tx, cfg) {
     const store = global.AssetJournalStore;
+    if (store && store.isWithdrawTx && store.isWithdrawTx(tx)) {
+      const dest = store.getWithdrawDestination ? store.getWithdrawDestination(tx) : 'cash';
+      if (dest === 'emergency') return 'Penarikan saldo ke Dana Darurat';
+      if (dest === 'external') return 'Penarikan dana keluar (Eksternal)';
+      return 'Penarikan saldo ke Sisa Kas';
+    }
     if (tx.action_type === 'dividend') {
       if (cfg.group === 'us_equity' && tx.price_per_unit > 0) {
         return `${cfg.dividendLabel}: ${formatUsdVal(tx.price_per_unit, 2)} (Kurs ${ctx.formatRp(tx.fx_rate_idr)})`;
@@ -1348,21 +1354,36 @@
     }
 
     const rowsHtml = data.transactions.map((tx) => {
-      const badgeClass = tx.action_type === 'buy'
-        ? 'is-buy'
-        : (tx.action_type === 'sell' ? 'is-sell' : 'is-div');
-      const badgeLabel = tx.action_type === 'buy'
-        ? 'BELI'
-        : (tx.action_type === 'sell' ? 'JUAL' : cfg.dividendLabel.toUpperCase());
+      const isWithdraw = Boolean(store && store.isWithdrawTx && store.isWithdrawTx(tx));
+      const withdrawDest = isWithdraw && store.getWithdrawDestination ? store.getWithdrawDestination(tx) : null;
+      const badgeClass = isWithdraw
+        ? 'is-withdraw'
+        : (tx.action_type === 'buy'
+          ? 'is-buy'
+          : (tx.action_type === 'sell' ? 'is-sell' : 'is-div'));
+      const badgeLabel = isWithdraw
+        ? 'WITHDRAW'
+        : (tx.action_type === 'buy'
+          ? 'BELI'
+          : (tx.action_type === 'sell' ? 'JUAL' : cfg.dividendLabel.toUpperCase()));
+      const tickerDisplay = isWithdraw ? 'Penarikan Saldo' : tx.ticker;
       const detailLine = formatTxDetailLine(tx, cfg);
       const totalRpText = maskMoney(ctx.formatRp(tx.total_idr));
-      const usdSub = (cfg.group === 'us_equity' && tx.action_type !== 'dividend')
-        ? formatUsdVal(tx.quantity * tx.price_per_unit, 2)
-        : (cfg.subGroup === 'usd_cash' && tx.action_type !== 'dividend' ? formatUsdVal(tx.quantity, 2) : null);
-      const isCashDest = store && (store.isToCash ? store.isToCash(tx) : store.isSellToCash(tx));
-      const toCashBadge = ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds) && isCashDest)
-        ? '<span class="ad-dest-pill">→ Sisa Kas</span>'
-        : '';
+      const usdSub = isWithdraw
+        ? null
+        : ((cfg.group === 'us_equity' && tx.action_type !== 'dividend')
+          ? formatUsdVal(tx.quantity * tx.price_per_unit, 2)
+          : (cfg.subGroup === 'usd_cash' && tx.action_type !== 'dividend' ? formatUsdVal(tx.quantity, 2) : null));
+      const isCashDest = !isWithdraw && store && (store.isToCash ? store.isToCash(tx) : store.isSellToCash(tx));
+      let toCashBadge = '';
+      if (isWithdraw) {
+        const destLabel = withdrawDest === 'emergency'
+          ? '→ Dana Darurat'
+          : (withdrawDest === 'external' ? '→ Eksternal' : '→ Sisa Kas');
+        toCashBadge = `<span class="ad-dest-pill is-withdraw-dest">${ctx.escapeHtml(destLabel)}</span>`;
+      } else if ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds) && isCashDest) {
+        toCashBadge = '<span class="ad-dest-pill">→ Sisa Kas</span>';
+      }
       const cleanNote = (store && store.stripInternalTags) ? store.stripInternalTags(tx.note) : tx.note;
 
       return `
@@ -1371,7 +1392,7 @@
             <div class="ad-tx-top">
               <div class="ad-tx-badges">
                 <span class="ad-action-pill ${badgeClass}">${ctx.escapeHtml(badgeLabel)}</span>
-                <span class="ad-tx-ticker">${ctx.escapeHtml(tx.ticker)}</span>
+                <span class="ad-tx-ticker">${ctx.escapeHtml(tickerDisplay)}</span>
                 ${toCashBadge}
               </div>
               <span class="ad-tx-date tabular">${ctx.escapeHtml(formatDateId(tx.tx_date))}</span>
@@ -1436,6 +1457,19 @@
         dateText: item.dateText || '-',
         amount: Math.round(Number(item.amount) || 0),
         createdAt: ''
+      });
+    });
+
+    (data.incomingWithdrawTransfers || []).forEach((w) => {
+      mutations.push({
+        kind: 'in',
+        id: `wd_em_${w.id}`,
+        label: `Transfer dari Withdraw ${w.assetName}`,
+        subLabel: w.note ? `Withdraw ${w.assetName} · ${w.note}` : `Otomatis dari Withdraw ${w.assetName}`,
+        dateIso: w.txDate || '0000-00-00',
+        dateText: formatDateId(w.txDate),
+        amount: Math.round(Number(w.amountIdr) || 0),
+        createdAt: w.createdAt || ''
       });
     });
 
@@ -1734,7 +1768,10 @@
           <div class="ad-summary-grid ${hasRdnFlow ? 'is-btc-grid' : ''}">
             ${hasRdnFlow ? `
               <div class="ad-stat-box is-rdn">
-                <span class="ad-stat-label">${(isRdpu || isBonds || isUsdCash || isGold) ? `Saldo Tersedia (${ctx.escapeHtml(cfg.name)})` : `Saldo Tersedia (RDN ${ctx.escapeHtml(cfg.name)})`}</span>
+                <div class="ad-rdn-head">
+                  <span class="ad-stat-label">${(isRdpu || isBonds || isUsdCash || isGold) ? `Saldo Tersedia (${ctx.escapeHtml(cfg.name)})` : `Saldo Tersedia (RDN ${ctx.escapeHtml(cfg.name)})`}</span>
+                  <button type="button" class="ad-withdraw-btn" data-ad-action="open-withdraw" ${data.availableBalanceIdr <= 0 ? 'disabled aria-disabled="true"' : ''} title="${data.availableBalanceIdr <= 0 ? 'Saldo tersedia kosong' : 'Tarik saldo tersedia'}">Withdraw</button>
+                </div>
                 <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</span>
                 <span class="ad-stat-sub tabular">Alokasi: ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.allocatedIdr)))}</span>
               </div>
@@ -2477,6 +2514,202 @@
 
         ctx.closeModal();
         render();
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Modal: Withdraw Saldo Tersedia (RDN / Cash Balance)
+  // --------------------------------------------------------------------------
+
+  function openWithdrawModal(editTx = null) {
+    const store = global.AssetJournalStore;
+    if (!store || !uiState.assetName) return;
+    const cfg = store.getAssetConfig(uiState.assetName);
+    const isEdit = Boolean(editTx);
+    const liveFx = Math.round(ctx.getUsdRate() || 16000);
+    const currentData = store.computeAssetPortfolio(cfg.name, liveFx);
+    const prevWithdrawIdr = (isEdit && store.isWithdrawTx && store.isWithdrawTx(editTx))
+      ? Math.round(Number(editTx.total_idr) || 0)
+      : 0;
+    const maxWithdrawIdr = Math.max(0, (currentData.availableBalanceIdr || 0) + prevWithdrawIdr);
+
+    if (!isEdit && maxWithdrawIdr <= 0) {
+      ctx.showToast(`Saldo Tersedia ${cfg.name} saat ini Rp 0`);
+      return;
+    }
+
+    const dateVal = isEdit && editTx.tx_date ? editTx.tx_date : store.getTodayIso();
+    const amountVal = isEdit && editTx.total_idr
+      ? Math.round(Number(editTx.total_idr) || 0).toLocaleString('id-ID')
+      : '';
+    const destVal = (isEdit && store.getWithdrawDestination && store.getWithdrawDestination(editTx)) || 'cash';
+    const noteVal = isEdit
+      ? ((store && store.stripInternalTags) ? store.stripInternalTags(editTx.note) : (editTx.note || ''))
+      : '';
+
+    const destHintMap = {
+      cash: 'Nominal dipindahkan ke Sisa Kas di Home (Total Aset tidak berubah).',
+      emergency: `Nominal ditambahkan ke Dana Darurat & dicatat sebagai mutasi MASUK ("Transfer dari Withdraw ${cfg.name}"). Total Aset tidak berubah.`,
+      external: 'Dana ditarik keluar dari ekosistem aplikasi (mengurangi Total Aset & Akumulasi Modal di grafik agar PnL tetap akurat).'
+    };
+
+    ctx.openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">${isEdit ? `Edit Withdraw ${ctx.escapeHtml(cfg.name)}` : `Withdraw Saldo ${ctx.escapeHtml(cfg.name)}`}</h3>
+        <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
+      </div>
+
+      <form id="ad-withdraw-form" class="ad-form">
+        <div class="ad-em-type-bar is-withdraw-bar">
+          <span class="ad-action-pill is-withdraw">WITHDRAW</span>
+          <span class="ad-em-type-desc">Mengurangi Saldo Tersedia &amp; Alokasi ${ctx.escapeHtml(cfg.name)}</span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="ad-wd-date">Tanggal</label>
+          <input id="ad-wd-date" class="form-input tabular" type="date" value="${ctx.escapeHtml(dateVal)}" required />
+        </div>
+
+        <div class="form-group">
+          <div class="ad-label-row">
+            <label class="form-label" for="ad-wd-amount">Nominal Withdraw (Rp)</label>
+            <button type="button" id="ad-wd-all-btn" class="ad-quick-max-btn" ${maxWithdrawIdr <= 0 ? 'disabled' : ''}>Tarik Semua</button>
+          </div>
+          <div class="ad-input-wrap">
+            <span class="ad-input-prefix">Rp</span>
+            <input id="ad-wd-amount" class="form-input ad-has-prefix tabular" type="text" inputmode="numeric"
+              placeholder="cth: 1.000.000" value="${ctx.escapeHtml(amountVal)}" required autocomplete="off" />
+          </div>
+          <span class="ad-field-hint tabular">Maks. Saldo Tersedia: <strong>${ctx.escapeHtml(ctx.formatRp(maxWithdrawIdr))}</strong></span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="ad-wd-dest">Tujuan Dana</label>
+          <select id="ad-wd-dest" class="form-input">
+            <option value="cash" ${destVal === 'cash' ? 'selected' : ''}>Sisa Kas</option>
+            <option value="emergency" ${destVal === 'emergency' ? 'selected' : ''}>Dana Darurat</option>
+            <option value="external" ${destVal === 'external' ? 'selected' : ''}>Tarik Keluar (Eksternal)</option>
+          </select>
+          <span id="ad-wd-dest-hint" class="ad-field-hint">${ctx.escapeHtml(destHintMap[destVal] || destHintMap.cash)}</span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="ad-wd-note">Keterangan (opsional)</label>
+          <input id="ad-wd-note" class="form-input" type="text"
+            placeholder="cth: Tarik dividen / pindah ke rekening utama"
+            value="${ctx.escapeHtml(noteVal)}" autocomplete="off" />
+        </div>
+
+        <div id="ad-wd-error" class="ad-form-error" style="display:none;"></div>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+          <button type="submit" id="ad-wd-submit" class="btn-primary" style="flex:1">
+            ${isEdit ? 'Simpan Perubahan' : 'Konfirmasi Withdraw'}
+          </button>
+        </div>
+      </form>
+    `);
+
+    const dateEl = document.getElementById('ad-wd-date');
+    const amountEl = document.getElementById('ad-wd-amount');
+    const allBtn = document.getElementById('ad-wd-all-btn');
+    const destEl = document.getElementById('ad-wd-dest');
+    const destHintEl = document.getElementById('ad-wd-dest-hint');
+    const noteEl = document.getElementById('ad-wd-note');
+    const errorEl = document.getElementById('ad-wd-error');
+
+    const showErr = (msg) => {
+      if (!errorEl) return;
+      errorEl.textContent = msg;
+      errorEl.style.display = msg ? 'block' : 'none';
+    };
+
+    if (amountEl) {
+      amountEl.addEventListener('input', () => {
+        formatIdrLive(amountEl);
+        showErr('');
+      });
+      setTimeout(() => { amountEl.focus(); }, 60);
+    }
+
+    if (allBtn && amountEl) {
+      allBtn.addEventListener('click', () => {
+        if (maxWithdrawIdr <= 0) return;
+        amountEl.value = Math.round(maxWithdrawIdr).toLocaleString('id-ID');
+        showErr('');
+        amountEl.focus();
+      });
+    }
+
+    if (destEl && destHintEl) {
+      destEl.addEventListener('change', () => {
+        const val = destEl.value || 'cash';
+        destHintEl.textContent = destHintMap[val] || destHintMap.cash;
+      });
+    }
+
+    const form = document.getElementById('ad-withdraw-form');
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const amountIdr = Math.round(parseIdrInput(amountEl ? amountEl.value : ''));
+        const txDate = (dateEl && dateEl.value) ? dateEl.value : store.getTodayIso();
+        const dest = (destEl && ['cash', 'emergency', 'external'].includes(destEl.value)) ? destEl.value : 'cash';
+        const rawNote = (noteEl && noteEl.value) ? noteEl.value.trim() : '';
+
+        if (!isFinite(amountIdr) || amountIdr <= 0) {
+          showErr('Masukkan nominal withdraw lebih dari Rp 0.');
+          if (amountEl) amountEl.focus();
+          return;
+        }
+        if (maxWithdrawIdr <= 0) {
+          showErr(`Saldo Tersedia ${cfg.name} saat ini Rp 0.`);
+          return;
+        }
+        if (amountIdr > maxWithdrawIdr) {
+          showErr(`Nominal withdraw tidak boleh melebihi Saldo Tersedia (${ctx.formatRp(maxWithdrawIdr)}).`);
+          if (amountEl) amountEl.focus();
+          return;
+        }
+
+        const submitBtn = document.getElementById('ad-wd-submit');
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Menyimpan...';
+        }
+
+        const payload = {
+          asset_name: cfg.name,
+          action_type: 'sell',
+          ticker: 'WITHDRAW',
+          quantity: 0,
+          price_per_unit: 0,
+          fx_rate_idr: cfg.currency === 'USD' ? liveFx : 1,
+          total_idr: amountIdr,
+          fee_idr: 0,
+          currency: cfg.currency === 'USD' ? 'USD' : 'IDR',
+          tx_date: txDate,
+          note: store.buildWithdrawNote(rawNote, dest)
+        };
+
+        let res;
+        if (isEdit) {
+          res = await store.updateTransaction(editTx.id, payload);
+        } else {
+          res = await store.createTransaction(payload);
+        }
+
+        ctx.closeModal();
+        render();
+        if (res && res.ok) {
+          const destLabel = dest === 'emergency' ? 'Dana Darurat' : (dest === 'external' ? 'Eksternal' : 'Sisa Kas');
+          ctx.showToast(isEdit
+            ? `Withdraw ke ${destLabel} diperbarui`
+            : `Withdraw ${ctx.formatRp(amountIdr)} ke ${destLabel} berhasil dicatat`);
+        }
       });
     }
   }
@@ -4679,20 +4912,23 @@
     if (!tx) return;
 
     const isEmergency = uiState.assetName === 'Dana Darurat';
+    const isWithdraw = Boolean(store && store.isWithdrawTx && store.isWithdrawTx(tx));
     const actionText = isEmergency
       ? 'Digunakan'
-      : (tx.action_type === 'buy' ? 'Beli' : (tx.action_type === 'sell' ? 'Jual' : 'Dividen/Kupon'));
+      : (isWithdraw ? 'Withdraw' : (tx.action_type === 'buy' ? 'Beli' : (tx.action_type === 'sell' ? 'Jual' : 'Dividen/Kupon')));
 
     ctx.openModal(`
       <div class="sheet-handle"></div>
       <div class="sheet-head">
-        <h3 class="sheet-title">${isEmergency ? 'Hapus Catatan Penggunaan?' : 'Hapus Transaksi?'}</h3>
+        <h3 class="sheet-title">${isEmergency ? 'Hapus Catatan Penggunaan?' : (isWithdraw ? 'Hapus Catatan Withdraw?' : 'Hapus Transaksi?')}</h3>
         <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
       </div>
       <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;line-height:1.5;">
         ${isEmergency
           ? `Hapus catatan <strong>Digunakan</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Saldo Dana Darurat akan otomatis dikembalikan.`
-          : `Hapus catatan <strong>${ctx.escapeHtml(actionText)} ${ctx.escapeHtml(tx.ticker)}</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Portofolio Aktif akan otomatis dihitung ulang.`}
+          : (isWithdraw
+            ? `Hapus catatan <strong>Withdraw</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Saldo Tersedia dan Alokasi ${ctx.escapeHtml(uiState.assetName)} akan otomatis dikembalikan.`
+            : `Hapus catatan <strong>${ctx.escapeHtml(actionText)} ${ctx.escapeHtml(tx.ticker)}</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Portofolio Aktif akan otomatis dihitung ulang.`)}
       </p>
       <div class="sheet-footer">
         <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
@@ -4746,11 +4982,21 @@
         }
       } else if (action === 'add-tx') {
         openTransactionModal(null);
+      } else if (action === 'open-withdraw') {
+        if (target.disabled) return;
+        openWithdrawModal(null);
       } else if (action === 'edit-tx') {
         const txId = target.dataset.txId;
-        const list = global.AssetJournalStore.getTransactionsForAsset(uiState.assetName);
+        const store = global.AssetJournalStore;
+        const list = store.getTransactionsForAsset(uiState.assetName);
         const tx = list.find((t) => t.id === txId);
-        if (tx) openTransactionModal(tx);
+        if (tx) {
+          if (store && store.isWithdrawTx && store.isWithdrawTx(tx)) {
+            openWithdrawModal(tx);
+          } else {
+            openTransactionModal(tx);
+          }
+        }
       } else if (action === 'delete-tx') {
         openDeleteConfirmModal(target.dataset.txId);
       } else if (action === 'edit-price') {

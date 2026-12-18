@@ -1553,153 +1553,13 @@
 
     let pureModalTotal = cumulative;
     let totalCashWithInitial = totalNetCashAll + initialCash;
+    let totalWithdrawToEmergency = 0;
+    let totalWithdrawToExternal = 0;
 
-    // Sync BTC realtime valuation (Saldo Tersedia + Equity Live) & Sisa Kas transfer
-    const btcEntry = byInstrument.get('BTC');
-    if (btcEntry && window.AssetJournalStore) {
-      const btcData = window.AssetJournalStore.computeAssetPortfolio('BTC', state.fx.rate, {
-        allocatedIdr: btcEntry.amount
-      });
-      if (btcData.transactions.length > 0) {
-        const btcAllocated = btcEntry.amount;
-        const btcDisplayValue = btcData.totalCombinedValueIdr;
-        const btcDelta = btcDisplayValue - btcAllocated;
-        const btcAllocBase = (btcData.totalModalIdr || 0) + (btcData.availableBalanceIdr || 0);
-        const btcAllocPlPct = btcAllocBase > 0 ? (btcData.unrealizedPlIdr || 0) / btcAllocBase : 0;
-        btcEntry.amount = btcDisplayValue;
-        btcEntry.btcLiveMeta = {
-          hasActivePosition: btcData.holdings.length > 0,
-          unrealizedPlPct: btcAllocPlPct,
-          unrealizedPlIdr: btcData.unrealizedPlIdr,
-          totalModalIdr: btcData.totalModalIdr || 0,
-          totalEquityIdr: btcData.totalEquityIdr || 0,
-          livePriceUsed: btcData.livePriceUsed
-        };
-        if (btcData.withdrawnToCashIdr > 0) {
-          totalCashWithInitial += btcData.withdrawnToCashIdr;
-        }
-        cumulative += (btcDelta + btcData.withdrawnToCashIdr);
-      }
-    }
-
-    // Sync Saham ID realtime valuation (Saldo Tersedia RDN + Nilai Pasar Saham Aktif) & Sisa Kas transfer
-    const sahamEntry = byInstrument.get('Saham ID');
-    if (sahamEntry && window.AssetJournalStore) {
-      const sahamData = window.AssetJournalStore.computeAssetPortfolio('Saham ID', state.fx.rate, {
-        allocatedIdr: sahamEntry.amount
-      });
-      if (sahamData.transactions.length > 0) {
-        const sahamAllocated = sahamEntry.amount;
-        const sahamDisplayValue = sahamData.totalCombinedValueIdr;
-        const sahamDelta = sahamDisplayValue - sahamAllocated;
-        const sahamAllocBase = (sahamData.totalModalIdr || 0) + (sahamData.availableBalanceIdr || 0);
-        const sahamAllocPlPct = sahamAllocBase > 0 ? (sahamData.unrealizedPlIdr || 0) / sahamAllocBase : 0;
-        sahamEntry.amount = sahamDisplayValue;
-        sahamEntry.btcLiveMeta = {
-          hasActivePosition: sahamData.holdings.length > 0,
-          unrealizedPlPct: sahamAllocPlPct,
-          unrealizedPlIdr: sahamData.unrealizedPlIdr,
-          totalModalIdr: sahamData.totalModalIdr || 0,
-          totalEquityIdr: sahamData.totalEquityIdr || 0,
-          livePriceUsed: sahamData.livePriceUsed
-        };
-        if (sahamData.withdrawnToCashIdr > 0) {
-          totalCashWithInitial += sahamData.withdrawnToCashIdr;
-        }
-        cumulative += (sahamDelta + sahamData.withdrawnToCashIdr);
-      }
-    }
-
-    // Sync US ETF & US Stock realtime valuation (Saldo Tersedia + Nilai Pasar Realtime Rp) & Sisa Kas transfer
-    ['US ETF', 'US Stock'].forEach((usAssetName) => {
-      const usEntry = byInstrument.get(usAssetName);
-      if (!usEntry || !window.AssetJournalStore) return;
-      const usData = window.AssetJournalStore.computeAssetPortfolio(usAssetName, state.fx.rate, {
-        allocatedIdr: usEntry.amount
-      });
-      if (usData.transactions.length > 0) {
-        const usAllocated = usEntry.amount;
-        const usDisplayValue = usData.totalCombinedValueIdr;
-        const usDelta = usDisplayValue - usAllocated;
-        const usAllocBase = (usData.totalModalIdr || 0) + (usData.availableBalanceIdr || 0);
-        const usAllocPlPct = usAllocBase > 0 ? (usData.unrealizedPlIdr || 0) / usAllocBase : 0;
-        usEntry.amount = usDisplayValue;
-        usEntry.btcLiveMeta = {
-          hasActivePosition: usData.holdings.length > 0,
-          unrealizedPlPct: usAllocPlPct,
-          unrealizedPlIdr: usData.unrealizedPlIdr,
-          totalModalIdr: usData.totalModalIdr || 0,
-          totalEquityIdr: usData.totalEquityIdr || 0,
-          livePriceUsed: usData.livePriceUsed
-        };
-        if (usData.withdrawnToCashIdr > 0) {
-          totalCashWithInitial += usData.withdrawnToCashIdr;
-        }
-        cumulative += (usDelta + usData.withdrawnToCashIdr);
-      }
-    });
-
-    // Sync RDPU CAGR valuation (Saldo Tersedia + Total Nilai Estimasi RDPU Aktif) & Sisa Kas transfer
-    const rdpuEntry = byInstrument.get('RDPU');
-    if (rdpuEntry && window.AssetJournalStore) {
-      const rdpuData = window.AssetJournalStore.computeAssetPortfolio('RDPU', state.fx.rate, {
-        allocatedIdr: rdpuEntry.amount
-      });
-      if (rdpuData.transactions.length > 0) {
-        const rdpuAllocated = rdpuEntry.amount;
-        const rdpuDisplayValue = rdpuData.totalCombinedValueIdr;
-        const rdpuDelta = rdpuDisplayValue - rdpuAllocated;
-        const rdpuAllocBase = (rdpuData.totalModalIdr || 0) + (rdpuData.availableBalanceIdr || 0);
-        const rdpuAllocPlPct = rdpuAllocBase > 0 ? (rdpuData.unrealizedPlIdr || 0) / rdpuAllocBase : 0;
-        rdpuEntry.amount = rdpuDisplayValue;
-        rdpuEntry.btcLiveMeta = {
-          hasActivePosition: rdpuData.holdings.length > 0,
-          unrealizedPlPct: rdpuAllocPlPct,
-          unrealizedPlIdr: rdpuData.unrealizedPlIdr,
-          totalModalIdr: rdpuData.totalModalIdr || 0,
-          totalEquityIdr: rdpuData.totalEquityIdr || 0,
-          livePriceUsed: false
-        };
-        if (rdpuData.withdrawnToCashIdr > 0) {
-          totalCashWithInitial += rdpuData.withdrawnToCashIdr;
-        }
-        cumulative += (rdpuDelta + rdpuData.withdrawnToCashIdr);
-      }
-    }
-
-    // Sync Bonds valuation (Saldo Tersedia + Total Nilai Pasar Bonds Aktif) & Sisa Kas transfer
-    const bondsEntry = byInstrument.get('Bonds');
-    if (bondsEntry && window.AssetJournalStore) {
-      const bondsData = window.AssetJournalStore.computeAssetPortfolio('Bonds', state.fx.rate, {
-        allocatedIdr: bondsEntry.amount
-      });
-      if (bondsData.transactions.length > 0) {
-        const bondsAllocated = bondsEntry.amount;
-        const bondsDisplayValue = bondsData.totalCombinedValueIdr;
-        const bondsDelta = bondsDisplayValue - bondsAllocated;
-        const bondsAllocBase = (bondsData.totalModalIdr || 0) + (bondsData.availableBalanceIdr || 0);
-        const bondsAllocPlPct = bondsAllocBase > 0 ? (bondsData.unrealizedPlIdr || 0) / bondsAllocBase : 0;
-        bondsEntry.amount = bondsDisplayValue;
-        bondsEntry.btcLiveMeta = {
-          hasActivePosition: bondsData.holdings.length > 0,
-          unrealizedPlPct: bondsAllocPlPct,
-          unrealizedPlIdr: bondsData.unrealizedPlIdr,
-          totalModalIdr: bondsData.totalModalIdr || 0,
-          totalEquityIdr: bondsData.totalEquityIdr || 0,
-          livePriceUsed: false
-        };
-        if (bondsData.withdrawnToCashIdr > 0) {
-          totalCashWithInitial += bondsData.withdrawnToCashIdr;
-        }
-        cumulative += (bondsDelta + bondsData.withdrawnToCashIdr);
-      }
-    }
-
-    // Sync USD Cash & Gold valuation (Saldo Tersedia + Nilai Pasar Aktif) & Sisa Kas transfer
-    ['USD Cash', 'Gold'].forEach((extraAssetName) => {
-      const entry = byInstrument.get(extraAssetName);
+    const syncJournalAsset = (assetName, trackLivePrice = true) => {
+      const entry = byInstrument.get(assetName);
       if (!entry || !window.AssetJournalStore) return;
-      const aData = window.AssetJournalStore.computeAssetPortfolio(extraAssetName, state.fx.rate, {
+      const aData = window.AssetJournalStore.computeAssetPortfolio(assetName, state.fx.rate, {
         allocatedIdr: entry.amount
       });
       if (aData.transactions.length > 0) {
@@ -1708,6 +1568,10 @@
         const delta = displayValue - allocated;
         const allocBase = (aData.totalModalIdr || 0) + (aData.availableBalanceIdr || 0);
         const allocPlPct = allocBase > 0 ? (aData.unrealizedPlIdr || 0) / allocBase : 0;
+        const cashOutIdr = (aData.withdrawnToCashIdr || 0) + (aData.withdrawToCashIdr || 0);
+        const emOutIdr = aData.withdrawToEmergencyIdr || 0;
+        const extOutIdr = aData.withdrawToExternalIdr || 0;
+
         entry.amount = displayValue;
         entry.btcLiveMeta = {
           hasActivePosition: aData.holdings.length > 0,
@@ -1715,37 +1579,69 @@
           unrealizedPlIdr: aData.unrealizedPlIdr,
           totalModalIdr: aData.totalModalIdr || 0,
           totalEquityIdr: aData.totalEquityIdr || 0,
-          livePriceUsed: aData.livePriceUsed
+          livePriceUsed: trackLivePrice ? aData.livePriceUsed : false
         };
-        if (aData.withdrawnToCashIdr > 0) {
-          totalCashWithInitial += aData.withdrawnToCashIdr;
+        if (cashOutIdr > 0) {
+          totalCashWithInitial += cashOutIdr;
         }
-        cumulative += (delta + aData.withdrawnToCashIdr);
+        if (emOutIdr > 0) {
+          totalWithdrawToEmergency += emOutIdr;
+        }
+        if (extOutIdr > 0) {
+          totalWithdrawToExternal += extOutIdr;
+          pureModalTotal -= extOutIdr;
+        }
+        cumulative += (delta + cashOutIdr);
       }
-    });
+    };
 
-    // Sync Dana Darurat (Kas Siaga): Saldo = Total Alokasi Masuk - Total Digunakan
+    // Sync all 8 supported investment instruments (realtime valuation, RDN flow, & Withdraw destinations)
+    syncJournalAsset('BTC', true);
+    syncJournalAsset('Saham ID', true);
+    syncJournalAsset('US ETF', true);
+    syncJournalAsset('US Stock', true);
+    syncJournalAsset('RDPU', false);
+    syncJournalAsset('Bonds', false);
+    syncJournalAsset('USD Cash', true);
+    syncJournalAsset('Gold', true);
+
+    // Sync Dana Darurat (Kas Siaga): Saldo = (Alokasi Masuk + Transfer Withdraw) - Total Digunakan
     // Tetap masuk dalam Total Aset di Home, tetapi dikecualikan dari Total PnL & totalLiveDelta
+    if (totalWithdrawToEmergency > 0 && !byInstrument.has('Dana Darurat')) {
+      byInstrument.set('Dana Darurat', {
+        name: 'Dana Darurat',
+        type: 'emergency',
+        amount: 0,
+        color: getCategoryColor({ name: 'Dana Darurat', type: 'emergency' }),
+        isUsdCash: false
+      });
+    }
     const emergencyEntry = byInstrument.get('Dana Darurat');
     if (emergencyEntry && window.AssetJournalStore) {
       const emData = window.AssetJournalStore.computeAssetPortfolio('Dana Darurat', state.fx.rate, {
         allocatedIdr: emergencyEntry.amount
       });
       const usedIdr = emData.totalUsedIdr || 0;
-      if (emData.allocatedIdr > 0 || usedIdr > 0) {
+      const incomingWithdrawIdr = emData.incomingWithdrawTotalIdr || 0;
+      if (emData.allocatedIdr > 0 || usedIdr > 0 || incomingWithdrawIdr > 0) {
         emergencyEntry.hasEmergencyHistory = true;
       }
-      if (usedIdr > 0) {
-        const nextBal = Math.round(emergencyEntry.amount - usedIdr);
+      if (usedIdr > 0 || incomingWithdrawIdr > 0) {
+        const nextBal = Math.round(emData.currentBalanceIdr);
         const delta = nextBal - emergencyEntry.amount;
         emergencyEntry.amount = nextBal;
         cumulative += delta;
-        pureModalTotal += delta;
+        if (usedIdr > 0) {
+          pureModalTotal -= usedIdr;
+        }
       }
     }
 
     // Enrich monthlySeries with Total Equity (live for current month, frozen snapshot or Modal fallback for past months)
     const totalLiveDelta = cumulative - pureModalTotal;
+    const externalWithdrawEntries = (window.AssetJournalStore && window.AssetJournalStore.getWithdrawExternalEntries)
+      ? window.AssetJournalStore.getWithdrawExternalEntries()
+      : [];
     const nowDate = new Date();
     const curYM = nowDate.getFullYear() * 100 + (nowDate.getMonth() + 1);
     const calIdx = monthlySeries.findIndex((s) => (s.year * 100 + s.month) === curYM);
@@ -1758,7 +1654,20 @@
     monthlySeries.forEach((s, idx) => {
       const monthKey = `${s.year}-${String(s.month).padStart(2, '0')}`;
       const itemYM = s.year * 100 + s.month;
-      const modal = Math.round(Number(s.cumulative) || 0);
+      let extWithdrawDeduction = 0;
+      if (externalWithdrawEntries.length > 0) {
+        if (idx === liveIdx) {
+          extWithdrawDeduction = totalWithdrawToExternal;
+        } else {
+          extWithdrawDeduction = externalWithdrawEntries.reduce((sum, w) => {
+            const m = /^(\d{4})-(\d{2})/.exec(String(w.txDate || ''));
+            if (!m) return sum;
+            const wYM = parseInt(m[1], 10) * 100 + parseInt(m[2], 10);
+            return wYM <= itemYM ? sum + (Number(w.amountIdr) || 0) : sum;
+          }, 0);
+        }
+      }
+      const modal = Math.max(0, Math.round((Number(s.cumulative) || 0) - extWithdrawDeduction));
       let equity = modal;
       if (idx === liveIdx) {
         equity = Math.round(modal + totalLiveDelta);
