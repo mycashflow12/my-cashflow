@@ -854,6 +854,10 @@
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                   <span>Edit Beli</span>
                 </button>
+                <button type="button" class="ad-sell-holding-btn" data-ad-action="sell-holding"
+                  data-ticker="${ctx.escapeHtml(h.ticker)}" title="Jual ${ctx.escapeHtml(h.ticker)}">
+                  <span>Jual</span>
+                </button>
               </div>
               ${companyName ? `<span class="ad-holding-company">${ctx.escapeHtml(companyName)}</span>` : ''}
               <span class="ad-holding-qty tabular">${ctx.escapeHtml(formatNumberId(h.qty, 2))} Lot <small>(${ctx.escapeHtml(shares.toLocaleString('id-ID'))} lbr)</small></span>
@@ -905,6 +909,10 @@
                   data-ticker="${ctx.escapeHtml(h.ticker)}" title="Ubah data pembelian ${ctx.escapeHtml(h.ticker)}">
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
                   <span>Edit Beli</span>
+                </button>
+                <button type="button" class="ad-sell-holding-btn" data-ad-action="sell-holding"
+                  data-ticker="${ctx.escapeHtml(h.ticker)}" title="Jual ${ctx.escapeHtml(h.ticker)}">
+                  <span>Jual</span>
                 </button>
               </div>
               ${tickerName ? `<span class="ad-holding-company">${ctx.escapeHtml(tickerName)}</span>` : ''}
@@ -2718,7 +2726,7 @@
   // Modal: Adaptive Add / Edit Transaction Form
   // --------------------------------------------------------------------------
 
-  function openTransactionModal(editTx = null) {
+  function openTransactionModal(editTx = null, preset = null) {
     const store = global.AssetJournalStore;
     const cfg = store.getAssetConfig(uiState.assetName);
     if (cfg.name === 'Dana Darurat' || cfg.subGroup === 'emergency_cash') {
@@ -2799,7 +2807,14 @@
       return currentData.holdings.find((item) => item.ticker.toUpperCase() === key) || null;
     };
 
-    let currentAction = editTx ? editTx.action_type : 'buy';
+    const presetAction = (!isEdit && preset && ['buy', 'sell', 'dividend'].includes(preset.action))
+      ? preset.action
+      : null;
+    const presetTicker = (!isEdit && preset && preset.ticker)
+      ? String(preset.ticker).trim()
+      : '';
+
+    let currentAction = editTx ? editTx.action_type : (presetAction || 'buy');
     if ((isBtc || isRdpu) && currentAction === 'dividend') currentAction = 'buy';
 
     let btcSellDest = (isBtc && isEdit && store.isSellToCash(editTx)) ? 'cash' : 'rdn';
@@ -2820,11 +2835,26 @@
 
     const initTicker = editTx
       ? editTx.ticker
-      : (cfg.hasTicker && !cfg.tickerOptional ? '' : (cfg.tickerOptional ? '' : cfg.defaultTicker));
+      : (presetTicker || (cfg.hasTicker && !cfg.tickerOptional ? '' : (cfg.tickerOptional ? '' : cfg.defaultTicker)));
     const initQty = editTx && editTx.quantity > 0 ? String(editTx.quantity) : '';
+    let presetSellPrice = '';
+    if (!isEdit && presetAction === 'sell' && presetTicker) {
+      const matchedHolding = currentData.holdings.find(
+        (item) => item.ticker.toUpperCase() === presetTicker.toUpperCase()
+      );
+      if (isSahamId) {
+        const pLive = (store.getIdxLivePrice && store.getIdxLivePrice(presetTicker))
+          || (matchedHolding && matchedHolding.currentPrice > 0 ? matchedHolding.currentPrice : 0);
+        if (pLive > 0) presetSellPrice = Math.round(pLive).toLocaleString('id-ID');
+      } else if (isUsEquity) {
+        const pLive = (store.getUsLivePrice && store.getUsLivePrice(presetTicker))
+          || (matchedHolding && matchedHolding.currentPrice > 0 ? matchedHolding.currentPrice : 0);
+        if (pLive > 0) presetSellPrice = String(Number(pLive.toFixed(2)));
+      }
+    }
     const initPrice = editTx && editTx.price_per_unit > 0
       ? (cfg.group === 'us_equity' ? String(editTx.price_per_unit) : Math.round(editTx.price_per_unit).toLocaleString('id-ID'))
-      : (isBtc && btcLivePrice > 0 ? btcLivePrice.toLocaleString('id-ID') : '');
+      : (presetSellPrice || (isBtc && btcLivePrice > 0 ? btcLivePrice.toLocaleString('id-ID') : ''));
     const initFx = editTx && editTx.fx_rate_idr > 1000
       ? Math.round(editTx.fx_rate_idr).toLocaleString('id-ID')
       : liveFx.toLocaleString('id-ID');
@@ -5090,6 +5120,9 @@
         }
       } else if (action === 'add-tx') {
         openTransactionModal(null);
+      } else if (action === 'sell-holding') {
+        const ticker = String(target.dataset.ticker || '').trim();
+        openTransactionModal(null, { action: 'sell', ticker });
       } else if (action === 'open-withdraw') {
         if (target.disabled) return;
         openWithdrawModal(null);
