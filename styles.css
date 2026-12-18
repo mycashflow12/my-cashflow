@@ -5398,6 +5398,14 @@ button, input, select {
   flex-shrink: 0;
 }
 
+.ad-ac-empty {
+  padding: 12px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-tertiary);
+  text-align: center;
+}
+
 /* RDPU SIP Reminder Banner & Modal Toggle */
 .ad-sip-banner {
   display: flex;

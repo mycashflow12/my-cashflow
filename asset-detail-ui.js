@@ -2976,13 +2976,63 @@
       const stockList = Array.isArray(store.IDX_POPULAR_STOCKS) ? store.IDX_POPULAR_STOCKS : [];
       const activeMap = new Map(currentData.holdings.map((h) => [h.ticker.toUpperCase(), Math.floor(h.qty + 1e-6)]));
 
+      const getSellableIdxList = () => {
+        const list = [];
+        const seen = new Set();
+        currentData.holdings.forEach((h) => {
+          const code = h.ticker.toUpperCase();
+          const lots = getMaxSahamSellLots(code);
+          if (lots > 0 && !seen.has(code)) {
+            seen.add(code);
+            const name = (store.getIdxStockName && store.getIdxStockName(code)) || 'Emiten IDX';
+            list.push({ code, name, activeLots: lots });
+          }
+        });
+        if (isEdit && editTx.action_type === 'sell' && editTx.ticker) {
+          const editCode = String(editTx.ticker).trim().toUpperCase();
+          const lots = getMaxSahamSellLots(editCode);
+          if (editCode && lots > 0 && !seen.has(editCode)) {
+            seen.add(editCode);
+            const name = (store.getIdxStockName && store.getIdxStockName(editCode)) || 'Emiten IDX';
+            list.push({ code: editCode, name, activeLots: lots });
+          }
+        }
+        return list;
+      };
+
       const renderSuggestions = (queryRaw) => {
         const q = String(queryRaw || '').trim().toUpperCase();
         let matches = [];
 
-        if (!q) {
-          // Prioritize active holdings when Sell or Dividend
-          if (currentAction === 'sell' || currentAction === 'dividend') {
+        if (currentAction === 'sell') {
+          const ownedList = getSellableIdxList();
+          if (!q) {
+            matches = ownedList;
+          } else {
+            const prefixCode = [];
+            const containsCode = [];
+            const containsName = [];
+            ownedList.forEach((item) => {
+              const codeU = item.code.toUpperCase();
+              const nameU = item.name.toUpperCase();
+              if (codeU.startsWith(q)) prefixCode.push(item);
+              else if (codeU.includes(q)) containsCode.push(item);
+              else if (nameU.includes(q)) containsName.push(item);
+            });
+            matches = [...prefixCode, ...containsCode, ...containsName];
+          }
+
+          if (!matches.length) {
+            const emptyMsg = ownedList.length === 0
+              ? 'Belum ada emiten aktif di portofolio untuk dijual.'
+              : 'Emiten tidak ditemukan di portofolio aktif Anda.';
+            acEl.innerHTML = `<div class="ad-ac-empty">${ctx.escapeHtml(emptyMsg)}</div>`;
+            acEl.hidden = false;
+            return;
+          }
+        } else if (!q) {
+          // Prioritize active holdings when Dividend
+          if (currentAction === 'dividend') {
             currentData.holdings.forEach((h) => {
               const code = h.ticker.toUpperCase();
               const name = (store.getIdxStockName && store.getIdxStockName(code)) || 'Emiten IDX';
@@ -3160,13 +3210,63 @@
         : (Array.isArray(store.US_POPULAR_STOCKS) ? store.US_POPULAR_STOCKS : []);
       const activeMap = new Map(currentData.holdings.map((h) => [h.ticker.toUpperCase(), Number(h.qty) || 0]));
 
+      const getSellableUsList = () => {
+        const list = [];
+        const seen = new Set();
+        currentData.holdings.forEach((h) => {
+          const code = h.ticker.toUpperCase();
+          const shares = getMaxUsSellShares(code);
+          if (shares > 1e-10 && !seen.has(code)) {
+            seen.add(code);
+            const name = (store.getUsTickerName && store.getUsTickerName(cfg.name, code)) || (isEtf ? 'US ETF' : 'US Stock');
+            list.push({ code, name, activeShares: shares });
+          }
+        });
+        if (isEdit && editTx.action_type === 'sell' && editTx.ticker) {
+          const editCode = String(editTx.ticker).trim().toUpperCase();
+          const shares = getMaxUsSellShares(editCode);
+          if (editCode && shares > 1e-10 && !seen.has(editCode)) {
+            seen.add(editCode);
+            const name = (store.getUsTickerName && store.getUsTickerName(cfg.name, editCode)) || (isEtf ? 'US ETF' : 'US Stock');
+            list.push({ code: editCode, name, activeShares: shares });
+          }
+        }
+        return list;
+      };
+
       const renderSuggestions = (queryRaw) => {
         const q = String(queryRaw || '').trim().toUpperCase();
         let matches = [];
 
-        if (!q) {
-          // Prioritize active holdings when Sell or Dividend
-          if (currentAction === 'sell' || currentAction === 'dividend') {
+        if (currentAction === 'sell') {
+          const ownedList = getSellableUsList();
+          if (!q) {
+            matches = ownedList;
+          } else {
+            const prefixCode = [];
+            const containsCode = [];
+            const containsName = [];
+            ownedList.forEach((item) => {
+              const codeU = item.code.toUpperCase();
+              const nameU = item.name.toUpperCase();
+              if (codeU.startsWith(q)) prefixCode.push(item);
+              else if (codeU.includes(q)) containsCode.push(item);
+              else if (nameU.includes(q)) containsName.push(item);
+            });
+            matches = [...prefixCode, ...containsCode, ...containsName];
+          }
+
+          if (!matches.length) {
+            const emptyMsg = ownedList.length === 0
+              ? `Belum ada posisi aktif ${cfg.name} di portofolio untuk dijual.`
+              : `Ticker tidak ditemukan di portofolio aktif ${cfg.name} Anda.`;
+            acEl.innerHTML = `<div class="ad-ac-empty">${ctx.escapeHtml(emptyMsg)}</div>`;
+            acEl.hidden = false;
+            return;
+          }
+        } else if (!q) {
+          // Prioritize active holdings when Dividend
+          if (currentAction === 'dividend') {
             currentData.holdings.forEach((h) => {
               const code = h.ticker.toUpperCase();
               const name = (store.getUsTickerName && store.getUsTickerName(cfg.name, code)) || (isEtf ? 'US ETF' : 'US Stock');
@@ -3263,7 +3363,11 @@
     }
 
     function renderAdaptiveFields(action, preserveValues = {}) {
-      const tickerVal = preserveValues.ticker !== undefined ? preserveValues.ticker : initTicker;
+      let tickerVal = preserveValues.ticker !== undefined ? preserveValues.ticker : initTicker;
+      if (action === 'sell' && tickerVal) {
+        if (isSahamId && getMaxSahamSellLots(tickerVal) <= 0) tickerVal = '';
+        if (isUsEquity && getMaxUsSellShares(tickerVal) <= 1e-10) tickerVal = '';
+      }
       const qtyVal = preserveValues.qty !== undefined ? preserveValues.qty : initQty;
       const priceVal = preserveValues.price !== undefined ? preserveValues.price : initPrice;
       const fxVal = preserveValues.fx !== undefined ? preserveValues.fx : initFx;
@@ -3277,13 +3381,17 @@
         feeGroup.style.display = action === 'dividend' ? 'none' : '';
       }
 
+      const tickerPlaceholder = (action === 'sell' && isSahamId)
+        ? 'Pilih emiten dari portofolio'
+        : ((action === 'sell' && isUsEquity) ? 'Pilih ticker dari portofolio' : cfg.tickerPlaceholder);
+
       const tickerFieldHtml = cfg.hasTicker ? (
         (isSahamId || isUsEquity || isBonds) ? `
           <div class="form-group">
             <label class="form-label" for="ad-f-ticker">${ctx.escapeHtml(cfg.tickerLabel)}</label>
             <div class="ad-ac-wrap">
               <input id="ad-f-ticker" class="form-input is-upper"
-                type="text" maxlength="${isBonds ? 20 : (isUsEquity ? 10 : 6)}" placeholder="${ctx.escapeHtml(cfg.tickerPlaceholder)}"
+                type="text" maxlength="${isBonds ? 20 : (isUsEquity ? 10 : 6)}" placeholder="${ctx.escapeHtml(tickerPlaceholder)}"
                 value="${ctx.escapeHtml(tickerVal)}" required autocomplete="off" />
               <div id="ad-ticker-ac" class="ad-ac-dropdown" hidden></div>
             </div>
