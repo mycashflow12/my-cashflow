@@ -98,15 +98,67 @@
       customMonthly: null,
       selectedYear: null
     },
+    analytics: {
+      subTab: 'cashflow',          // 'cashflow' | 'portfolio'
+      period: 'all',               // '3m' | '6m' | '1y' | 'all'
+      expenseScope: 'all',         // 'current' | 'all'
+      saveRateTargetPct: 20,       // editable target % (1-100)
+      runwayTargetMonths: 6,       // editable runway target in months (1-36)
+      selectedExpenseSlice: null,
+      selectedPortfolioSlice: null
+    },
     equitySnapshots: {}        // 'YYYY-MM' -> number (frozen end-of-month Total Equity)
   };
 
   const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
   const SIM_PREFS_STORAGE_KEY = 'my_cashflow_sim_prefs_v1';
+  const ANALYTICS_PREFS_STORAGE_KEY = 'my_cashflow_analytics_prefs_v1';
   const SIM_MAX_YEARS = 70;
   const SIM_MAX_CAGR = 70;
   const EQUITY_SNAPSHOTS_STORAGE_KEY = 'my_cashflow_equity_snapshots_v1';
   const MASKED_NOMINAL = 'Rp ••••••••';
+  const MASKED_ANALYTICS_NOMINAL = 'Rp •••••••';
+
+  function normalizeAnalyticsPrefs(raw) {
+    const out = { saveRateTargetPct: 20, runwayTargetMonths: 6 };
+    if (!raw || typeof raw !== 'object') return out;
+    const sr = Number(raw.saveRateTargetPct);
+    if (isFinite(sr) && sr >= 1 && sr <= 100) {
+      out.saveRateTargetPct = Math.round(sr);
+    }
+    const rw = Number(raw.runwayTargetMonths);
+    if (isFinite(rw) && rw >= 1 && rw <= 36) {
+      out.runwayTargetMonths = Math.round(rw * 10) / 10;
+    }
+    return out;
+  }
+
+  function loadAnalyticsPrefs() {
+    try {
+      const raw = localStorage.getItem(ANALYTICS_PREFS_STORAGE_KEY);
+      if (!raw) return;
+      const prefs = normalizeAnalyticsPrefs(JSON.parse(raw));
+      state.analytics.saveRateTargetPct = prefs.saveRateTargetPct;
+      state.analytics.runwayTargetMonths = prefs.runwayTargetMonths;
+    } catch (err) {
+      // ignore storage errors
+    }
+  }
+
+  function saveAnalyticsPrefs() {
+    const prefs = normalizeAnalyticsPrefs({
+      saveRateTargetPct: state.analytics.saveRateTargetPct,
+      runwayTargetMonths: state.analytics.runwayTargetMonths
+    });
+    state.analytics.saveRateTargetPct = prefs.saveRateTargetPct;
+    state.analytics.runwayTargetMonths = prefs.runwayTargetMonths;
+    try {
+      localStorage.setItem(ANALYTICS_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch (err) {
+      // ignore storage errors
+    }
+    scheduleCloudSync();
+  }
 
   function normalizeEquitySnapshots(raw) {
     const out = {};
@@ -183,6 +235,10 @@
 
   function maskOverviewMoney(text) {
     return state.hideBalance ? MASKED_NOMINAL : text;
+  }
+
+  function maskAnalyticsMoney(text) {
+    return state.hideBalance ? MASKED_ANALYTICS_NOMINAL : text;
   }
 
   const DEFAULT_FX_URL = 'https://script.google.com/macros/s/AKfycbxrjixEEivZrL2x6_1mztyeChoa28UJt-7kKEh-x6F7SkSC69-H195zg9jVhA8CKz7a/exec';
@@ -683,6 +739,14 @@
     try {
       if (remoteSettings && typeof remoteSettings === 'object') {
         state.initialAssets = normalizeInitialAssets(remoteSettings.initial_assets);
+        if (remoteSettings.initial_assets && remoteSettings.initial_assets.analyticsPrefs) {
+          const rPrefs = normalizeAnalyticsPrefs(remoteSettings.initial_assets.analyticsPrefs);
+          state.analytics.saveRateTargetPct = rPrefs.saveRateTargetPct;
+          state.analytics.runwayTargetMonths = rPrefs.runwayTargetMonths;
+          try {
+            localStorage.setItem(ANALYTICS_PREFS_STORAGE_KEY, JSON.stringify(rPrefs));
+          } catch (err) {}
+        }
         state.hideBalance = Boolean(remoteSettings.hide_balance);
         const yr = parseInt(remoteSettings.sim_years, 10);
         if (isFinite(yr)) state.sim.years = Math.min(SIM_MAX_YEARS, Math.max(1, yr));
@@ -757,9 +821,14 @@
       const nowYear = new Date().getFullYear();
       const nowMonth = new Date().getMonth() + 1;
 
+      const normalizedInitForCloud = normalizeInitialAssets(state.initialAssets);
+      normalizedInitForCloud.analyticsPrefs = normalizeAnalyticsPrefs({
+        saveRateTargetPct: state.analytics.saveRateTargetPct,
+        runwayTargetMonths: state.analytics.runwayTargetMonths
+      });
       const settingsPayload = {
         user_id: userId,
-        initial_assets: normalizeInitialAssets(state.initialAssets),
+        initial_assets: normalizedInitForCloud,
         hide_balance: Boolean(state.hideBalance),
         sim_years: Math.min(SIM_MAX_YEARS, Math.max(1, Math.round(Number(state.sim.years) || 10))),
         sim_cagr: Math.min(SIM_MAX_CAGR, Math.max(1, Math.round((Number(state.sim.cagr) || 10) * 10) / 10)),
@@ -1594,12 +1663,32 @@
     let totalWithdrawToEmergency = 0;
     let totalWithdrawToExternal = 0;
 
+    let portfolioRealizedPlIdr = 0;
+    let portfolioDividendIdr = 0;
+    const portfolioIncomeBreakdown = [];
+
     const syncJournalAsset = (assetName, trackLivePrice = true) => {
+      if (!window.AssetJournalStore) return;
       const entry = byInstrument.get(assetName);
-      if (!entry || !window.AssetJournalStore) return;
       const aData = window.AssetJournalStore.computeAssetPortfolio(assetName, state.fx.rate, {
-        allocatedIdr: entry.amount
+        allocatedIdr: entry ? entry.amount : 0
       });
+      if (aData.transactions.length > 0) {
+        const realPl = Math.round(Number(aData.realizedPlIdr) || 0);
+        const divIdr = Math.round(Number(aData.dividendIdr) || 0);
+        portfolioRealizedPlIdr += realPl;
+        portfolioDividendIdr += divIdr;
+        if (realPl !== 0 || divIdr !== 0) {
+          portfolioIncomeBreakdown.push({
+            name: assetName,
+            color: entry ? entry.color : getCategoryColor({ name: assetName, type: 'investment' }),
+            realizedPlIdr: realPl,
+            dividendIdr: divIdr,
+            totalIdr: realPl + divIdr
+          });
+        }
+      }
+      if (!entry) return;
       if (aData.transactions.length > 0) {
         const allocated = entry.amount;
         const displayValue = aData.totalCombinedValueIdr;
@@ -1615,6 +1704,8 @@
           hasActivePosition: aData.holdings.length > 0,
           unrealizedPlPct: allocPlPct,
           unrealizedPlIdr: aData.unrealizedPlIdr,
+          realizedPlIdr: Math.round(Number(aData.realizedPlIdr) || 0),
+          dividendIdr: Math.round(Number(aData.dividendIdr) || 0),
           totalModalIdr: aData.totalModalIdr || 0,
           totalEquityIdr: aData.totalEquityIdr || 0,
           livePriceUsed: trackLivePrice ? aData.livePriceUsed : false
@@ -1800,7 +1891,10 @@
       totalIncomeAll,
       totalExpenseAll,
       avgInvestRate,
-      avgSaveRate
+      avgSaveRate,
+      portfolioRealizedPlIdr,
+      portfolioDividendIdr,
+      portfolioIncomeBreakdown: portfolioIncomeBreakdown.sort((a, b) => b.totalIdr - a.totalIdr)
     };
   }
 
@@ -2530,7 +2624,7 @@
           return `
             <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
               stroke="${t === 0 ? '#E2E8F0' : '#F1F5F9'}" stroke-width="1"/>
-            <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(formatRpCompact(t))}</text>
+            <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(state.hideBalance ? '••••' : formatRpCompact(t))}</text>
           `;
         }).join('')}
 
@@ -2573,7 +2667,7 @@
           return `
             <rect class="chart-hit" data-analytics-chart-idx="${i}" x="${(cx - groupW / 2).toFixed(1)}" y="${padT}"
               width="${groupW.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
-              <title>${escapeHtml(chartAxisLabel(s, true))} — Income ${escapeHtml(formatRp(s.income))} | Pengeluaran ${escapeHtml(formatRp(s.expenses))} | Investasi ${escapeHtml(formatRp(s.investedOnly))}</title>
+              <title>${escapeHtml(chartAxisLabel(s, true))} — Income ${escapeHtml(maskAnalyticsMoney(formatRp(s.income)))} | Pengeluaran ${escapeHtml(maskAnalyticsMoney(formatRp(s.expenses)))} | Investasi ${escapeHtml(maskAnalyticsMoney(formatRp(s.investedOnly)))}</title>
             </rect>
           `;
         }).join('')}
@@ -2660,6 +2754,15 @@
     if (elWrap) elWrap.innerHTML = renderGrowthChartSVG(series, idx);
   }
 
+  function getFilteredAnalyticsSeries(summary) {
+    const all = (summary && Array.isArray(summary.monthlySeries)) ? summary.monthlySeries : [];
+    const period = (state.analytics && state.analytics.period) || 'all';
+    if (period === '3m') return all.slice(-3);
+    if (period === '6m') return all.slice(-6);
+    if (period === '1y') return all.slice(-12);
+    return all;
+  }
+
   function renderAnalyticsReadoutHtml(pt) {
     if (!pt) return '';
     return `
@@ -2668,17 +2771,17 @@
         <span class="chart-readout-month">${escapeHtml(chartAxisLabel(pt, true))}</span>
       </div>
       <div class="chart-readout-metrics tabular">
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Income</span><strong class="is-blue-slate">${escapeHtml(formatRp(pt.income))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Income</span><strong class="is-blue-slate">${escapeHtml(maskAnalyticsMoney(formatRp(pt.income)))}</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Pengeluaran</span><strong class="is-muted">${escapeHtml(formatRp(pt.expenses))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Pengeluaran</span><strong class="is-muted">${escapeHtml(maskAnalyticsMoney(formatRp(pt.expenses)))}</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Investasi</span><strong>${escapeHtml(formatRp(pt.investedOnly))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Investasi</span><strong>${escapeHtml(maskAnalyticsMoney(formatRp(pt.investedOnly)))}</strong></span>
       </div>
     `;
   }
 
   function updateAnalyticsChartDOM(summary) {
-    const series = (summary && summary.monthlySeries) || [];
+    const series = getFilteredAnalyticsSeries(summary);
     if (!series.length) return;
     const idx = Math.max(0, Math.min(series.length - 1, Number(state.selectedAnalyticsChartIdx) || 0));
     state.selectedAnalyticsChartIdx = idx;
@@ -3939,149 +4042,875 @@
     return true;
   }
 
-  function renderAnalytics() {
-    const root = document.getElementById('view-analytics');
-    const summary = computePortfolioSummary();
-    const n = state.months.length || 1;
+  function computeMoMIndicator(currVal, prevVal, opts = {}) {
+    const invertGood = Boolean(opts.invertGood);
+    if (prevVal === null || prevVal === undefined || !isFinite(prevVal)) {
+      return { text: 'Belum ada bln lalu', toneClass: 'is-neutral' };
+    }
+    const curr = Number(currVal) || 0;
+    const prev = Number(prevVal) || 0;
+    if (prev === 0 && curr === 0) {
+      return { text: '0% vs bln lalu', toneClass: 'is-neutral' };
+    }
+    if (prev === 0 && curr !== 0) {
+      const up = curr > 0;
+      const isGood = invertGood ? !up : up;
+      return {
+        text: up ? '▲ Baru bln ini' : '▼ Turun bln ini',
+        toneClass: isGood ? 'is-pos' : 'is-neg'
+      };
+    }
+    const rawPct = ((curr - prev) / Math.abs(prev)) * 100;
+    const rounded = Math.abs(rawPct) < 10 && Math.abs(rawPct) >= 0.05
+      ? Math.round(rawPct * 10) / 10
+      : Math.round(rawPct);
+    if (rounded === 0) {
+      return { text: '0% vs bln lalu', toneClass: 'is-neutral' };
+    }
+    const isUp = rounded > 0;
+    const isGood = invertGood ? !isUp : isUp;
+    const arrow = isUp ? '▲' : '▼';
+    const sign = isUp ? '+' : '-';
+    const absStr = Math.abs(rounded).toLocaleString('id-ID', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 1
+    });
+    return {
+      text: `${arrow} ${sign}${absStr}% vs bln lalu`,
+      toneClass: isGood ? 'is-pos' : 'is-neg'
+    };
+  }
 
-    // Aggregate top expense categories across all months (allocations + daily expenses)
+  function renderAnalyticsDonutSVG(items, total, selectedKey, opts = {}) {
+    const dataAttr = opts.dataAttr || 'data-analytics-slice';
+    const defaultLabel = opts.defaultLabel || 'TOTAL';
+    const defaultSub = opts.defaultSub || '';
+    const ariaLabel = opts.ariaLabel || 'Grafik Donat';
+    const compactDefault = opts.compactDefault !== false;
+
+    const validItems = (Array.isArray(items) ? items : []).filter((it) => (Number(it.amount) || 0) > 0);
+    const safeTotal = total > 0 ? total : validItems.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+    const selectedItem = selectedKey
+      ? validItems.find((it) => it.key === selectedKey) || null
+      : null;
+
+    const size = 176;
+    const cx = size / 2;
+    const cy = size / 2;
+    const r = 66;
+    const strokeW = 22;
+    const circumference = 2 * Math.PI * r;
+
+    let slicesHtml = '';
+    if (safeTotal <= 0 || validItems.length === 0) {
+      slicesHtml = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#E2E8F0" stroke-width="${strokeW}"/>`;
+    } else {
+      let accRatio = 0;
+      const gapPx = validItems.length > 1 ? 2.5 : 0;
+      slicesHtml = validItems.map((it) => {
+        const ratio = it.amount / safeTotal;
+        const segLen = Math.max(2, ratio * circumference - gapPx);
+        const offset = -accRatio * circumference;
+        accRatio += ratio;
+        const isSel = selectedItem && selectedItem.key === it.key;
+        const dimmed = Boolean(selectedItem && !isSel);
+        return `
+          <circle
+            class="donut-slice"
+            ${dataAttr}="${escapeHtml(it.key)}"
+            cx="${cx}" cy="${cy}" r="${r}"
+            fill="none"
+            stroke="${it.color}"
+            stroke-width="${isSel ? strokeW + 4 : strokeW}"
+            stroke-dasharray="${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}"
+            stroke-dashoffset="${offset.toFixed(2)}"
+            opacity="${dimmed ? '0.32' : '1'}"
+            transform="rotate(-90 ${cx} ${cy})"
+          >
+            <title>${escapeHtml(it.name)} — ${escapeHtml(maskAnalyticsMoney(formatRp(it.amount)))} (${escapeHtml(formatPct(ratio))})</title>
+          </circle>
+        `;
+      }).join('');
+    }
+
+    const centerLabel = selectedItem ? selectedItem.name : defaultLabel;
+    const rawCenterVal = selectedItem
+      ? formatRp(selectedItem.amount)
+      : (compactDefault ? formatRpCompact(safeTotal) : formatRp(safeTotal));
+    const centerVal = maskAnalyticsMoney(rawCenterVal);
+    const centerSub = selectedItem
+      ? formatPct(safeTotal > 0 ? selectedItem.amount / safeTotal : 0)
+      : defaultSub;
+    const centerValSizeClass = centerVal.length >= 14 ? 'is-long' : (centerVal.length >= 11 ? 'is-mid' : '');
+
+    return `
+      <div class="donut-stage analytics-donut-stage">
+        <svg class="donut-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="${escapeHtml(ariaLabel)}">
+          <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#EEF2F7" stroke-width="${strokeW}"/>
+          ${slicesHtml}
+        </svg>
+        <div class="donut-center">
+          <div class="donut-center-label">${escapeHtml(centerLabel)}</div>
+          <div class="donut-center-val ${centerValSizeClass} tabular">${escapeHtml(centerVal)}</div>
+          ${centerSub ? `<div class="donut-center-sub tabular">${escapeHtml(centerSub)}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function openAnalyticsTargetModal(kind) {
+    const isRunway = kind === 'runway';
+    const currentVal = isRunway
+      ? state.analytics.runwayTargetMonths
+      : state.analytics.saveRateTargetPct;
+    const title = isRunway ? 'Target Runway Dana Darurat' : 'Target Rasio Investasi & Tabungan';
+    const label = isRunway ? 'Target ideal (bulan pengeluaran)' : 'Target persentase dari income (%)';
+    const unit = isRunway ? 'bln' : '%';
+    const presets = isRunway ? [3, 6, 9, 12] : [10, 20, 30, 50];
+    const minVal = 1;
+    const maxVal = isRunway ? 36 : 100;
+    const stepVal = isRunway ? '0.5' : '1';
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">${escapeHtml(title)}</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="analytics-target-form" class="sheet-form">
+        <div class="form-group">
+          <label class="form-label" for="analytics-target-input">${escapeHtml(label)}</label>
+          <div class="analytics-target-input-row">
+            <input
+              id="analytics-target-input"
+              class="form-input tabular"
+              type="number"
+              inputmode="decimal"
+              min="${minVal}"
+              max="${maxVal}"
+              step="${stepVal}"
+              value="${escapeHtml(String(currentVal))}"
+              required
+            />
+            <span class="analytics-target-unit">${escapeHtml(unit)}</span>
+          </div>
+          <div class="analytics-preset-row">
+            ${presets.map((p) => `
+              <button type="button" class="analytics-preset-chip ${Number(currentVal) === p ? 'active' : ''}" data-preset-val="${p}">
+                ${p}${isRunway ? ' bln' : '%'}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+        <div class="sheet-footer">
+          <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+          <button type="submit" class="btn-primary" style="flex:1">Simpan Target</button>
+        </div>
+      </form>
+    `);
+
+    const form = document.getElementById('analytics-target-form');
+    const inp = document.getElementById('analytics-target-input');
+    if (form && inp) {
+      form.querySelectorAll('[data-preset-val]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          inp.value = btn.dataset.presetVal;
+          form.querySelectorAll('[data-preset-val]').forEach((b) => b.classList.toggle('active', b === btn));
+        });
+      });
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const parsed = parseFloat(inp.value);
+        if (!isFinite(parsed) || parsed < minVal || parsed > maxVal) return;
+        if (isRunway) {
+          state.analytics.runwayTargetMonths = Math.round(parsed * 10) / 10;
+        } else {
+          state.analytics.saveRateTargetPct = Math.round(parsed);
+        }
+        saveAnalyticsPrefs();
+        closeModal();
+        renderAnalytics();
+      });
+    }
+  }
+
+  function classifyPortfolioAsset(inst) {
+    const low = String((inst && inst.name) || '').trim().toLowerCase();
+    const isAggressive = (
+      low === 'saham id' ||
+      low === 'us stock' ||
+      low === 'us etf' ||
+      low === 'btc' ||
+      low === 'bitcoin'
+    );
+    const isUsdGlobal = (
+      Boolean(inst && inst.isUsdCash) ||
+      low === 'usd cash' ||
+      low === 'us stock' ||
+      low === 'us etf' ||
+      low === 'btc' ||
+      low === 'bitcoin'
+    );
+    return { isAggressive, isUsdGlobal };
+  }
+
+  function renderAnalyticsCashflowSubtab(summary) {
+    const allSeries = summary.monthlySeries || [];
+    const filteredSeries = getFilteredAnalyticsSeries(summary);
+    const totalMonths = state.months.length;
+    const n = totalMonths || 1;
+
+    const avgIncome = summary.totalIncomeAll / n;
+    const avgInvest = summary.totalInvestedAll / n;
+    const avgExpense = summary.totalExpenseAll / n;
+
+    // MoM comparison from latest 2 recorded months
+    const currPt = allSeries.length >= 1 ? allSeries[allSeries.length - 1] : null;
+    const prevPt = allSeries.length >= 2 ? allSeries[allSeries.length - 2] : null;
+    const momIncome = computeMoMIndicator(currPt ? currPt.income : 0, prevPt ? prevPt.income : null, { invertGood: false });
+    const momInvest = computeMoMIndicator(currPt ? currPt.investedOnly : 0, prevPt ? prevPt.investedOnly : null, { invertGood: false });
+    const momExpense = computeMoMIndicator(currPt ? currPt.expenses : 0, prevPt ? prevPt.expenses : null, { invertGood: true });
+    const currEquity = currPt ? (currPt.equity != null ? currPt.equity : currPt.cumulative) : 0;
+    const prevEquity = prevPt ? (prevPt.equity != null ? prevPt.equity : prevPt.cumulative) : null;
+    const momAccum = computeMoMIndicator(currEquity, prevEquity, { invertGood: false });
+
+    // Runway Dana Darurat calculation
+    const emergencyInst = (summary.instruments || []).find((inst) => (
+      inst && (inst.type === 'emergency' || /^dana\s+darurat/i.test(String(inst.name || '').trim()))
+    ));
+    const emergencyBalance = Math.max(0, Number(emergencyInst && emergencyInst.amount) || 0);
+    const runwayTarget = Math.max(1, Number(state.analytics.runwayTargetMonths) || 6);
+    const hasExpenseData = totalMonths > 0 && avgExpense > 0;
+    const runwayMonths = hasExpenseData ? (emergencyBalance / avgExpense) : 0;
+    const runwayPct = Math.min(100, Math.max(0, (runwayMonths / runwayTarget) * 100));
+    const runwayReached = hasExpenseData && runwayMonths >= runwayTarget;
+    const runwayMonthsText = runwayMonths.toLocaleString('id-ID', {
+      minimumFractionDigits: runwayMonths > 0 && runwayMonths < 10 ? 1 : 0,
+      maximumFractionDigits: 1
+    });
+    const runwayTargetText = runwayTarget.toLocaleString('id-ID', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 1
+    });
+    const runwaySummaryText = hasExpenseData
+      ? `Cukup untuk ${runwayMonthsText} bulan pengeluaran`
+      : '0 bulan — belum ada data pengeluaran bulanan';
+    const runwayBarColor = runwayReached
+      ? '#059669'
+      : (runwayPct >= 50 ? '#2563EB' : '#F59E0B');
+
+    // Comparison chart selection
+    if (state.selectedAnalyticsChartIdx == null || state.selectedAnalyticsChartIdx >= filteredSeries.length) {
+      state.selectedAnalyticsChartIdx = Math.max(0, filteredSeries.length - 1);
+    }
+    const activeAnalyticsPoint = filteredSeries[state.selectedAnalyticsChartIdx] || null;
+
+    // Save rate target
+    const saveTargetPct = Math.min(100, Math.max(1, Number(state.analytics.saveRateTargetPct) || 20));
+
+    // Expense categories: "Bulan Ini" vs "Akumulasi"
+    const expenseScope = state.analytics.expenseScope === 'current' ? 'current' : 'all';
+    const currentMonthObj = findCurrentCalendarMonth() || (state.months.length ? state.months[state.months.length - 1] : null);
+    const expenseSourceMonths = expenseScope === 'current'
+      ? (currentMonthObj ? [currentMonthObj] : [])
+      : state.months;
+
     const expMap = new Map();
-    state.months.forEach((m) => {
-      m.allocations.forEach((it, idx) => {
+    let scopeExpenseTotal = 0;
+    expenseSourceMonths.forEach((m) => {
+      (Array.isArray(m.allocations) ? m.allocations : []).forEach((it, idx) => {
         if (isInvestmentType(it.type)) return;
-        const rawName = it.name.trim();
+        const amt = Number(it.amount) || 0;
+        if (amt <= 0) return;
+        const rawName = String(it.name || '').trim() || 'Lainnya';
         let groupName = rawName;
         const low = rawName.toLowerCase();
         if (low.startsWith('biaya hidup')) groupName = 'Biaya Hidup';
         else if (low.startsWith('lain-lain')) groupName = 'Lain-lain';
-        const prev = expMap.get(groupName) || { name: groupName, amount: 0, color: getCategoryColor(it, idx) };
-        prev.amount += Number(it.amount) || 0;
+        const prev = expMap.get(groupName) || { key: groupName, name: groupName, amount: 0, color: getCategoryColor(it, idx) };
+        prev.amount += amt;
         expMap.set(groupName, prev);
+        scopeExpenseTotal += amt;
       });
       (Array.isArray(m.dailyExpenses) ? m.dailyExpenses : []).forEach((d) => {
-        const cat = (d.category || 'Lainnya').trim();
-        const prev = expMap.get(cat) || { name: cat, amount: 0, color: getDailyCategoryColor(cat) };
-        prev.amount += Number(d.amount) || 0;
+        const amt = Number(d.amount) || 0;
+        if (amt <= 0) return;
+        const cat = String(d.category || 'Lainnya').trim() || 'Lainnya';
+        const prev = expMap.get(cat) || { key: cat, name: cat, amount: 0, color: getDailyCategoryColor(cat) };
+        prev.amount += amt;
         expMap.set(cat, prev);
+        scopeExpenseTotal += amt;
       });
     });
     const expensesSorted = Array.from(expMap.values())
       .filter((e) => e.amount > 0)
       .sort((a, b) => b.amount - a.amount);
 
-    const avgIncome = summary.totalIncomeAll / n;
-    const avgInvest = summary.totalInvestedAll / n;
-    const avgExpense = summary.totalExpenseAll / n;
-
-    const series = summary.monthlySeries || [];
-    if (state.selectedAnalyticsChartIdx == null || state.selectedAnalyticsChartIdx >= series.length) {
-      state.selectedAnalyticsChartIdx = Math.max(0, series.length - 1);
+    if (state.analytics.selectedExpenseSlice && !expensesSorted.some((e) => e.key === state.analytics.selectedExpenseSlice)) {
+      state.analytics.selectedExpenseSlice = null;
     }
-    const activeAnalyticsPoint = series[state.selectedAnalyticsChartIdx] || null;
 
-    root.innerHTML = `
-      <div class="stack-md">
-        <div class="analytics-kpis">
-          <div class="stat-card">
-            <div class="stat-label">Rata-rata Income</div>
-            <div class="stat-value tabular">${escapeHtml(formatRpCompact(avgIncome))}</div>
-            <div class="stat-sub">per bulan</div>
+    const periods = [
+      { id: '3m', label: '3B' },
+      { id: '6m', label: '6B' },
+      { id: '1y', label: '1T' },
+      { id: 'all', label: 'Semua' }
+    ];
+    const activePeriod = state.analytics.period || 'all';
+
+    return `
+      <div class="analytics-filter-bar" role="group" aria-label="Filter periode statistik arus kas">
+        <span class="analytics-filter-label">Periode Grafik &amp; Rasio</span>
+        <div class="analytics-period-pills">
+          ${periods.map((p) => `
+            <button
+              type="button"
+              class="analytics-period-btn ${activePeriod === p.id ? 'active' : ''}"
+              data-action="set-analytics-period"
+              data-period="${p.id}"
+              aria-pressed="${activePeriod === p.id ? 'true' : 'false'}"
+            >${p.label}</button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="analytics-kpis">
+        <div class="stat-card">
+          <div class="stat-label">Rata-rata Income</div>
+          <div class="stat-value tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(avgIncome)))}</div>
+          <div class="stat-sub">per bulan</div>
+          <div class="stat-mom ${momIncome.toneClass} tabular">${escapeHtml(momIncome.text)}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Rata-rata Investasi</div>
+          <div class="stat-value blue tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(avgInvest)))}</div>
+          <div class="stat-sub tabular">${escapeHtml(formatPct(summary.avgInvestRate))} dari income</div>
+          <div class="stat-mom ${momInvest.toneClass} tabular">${escapeHtml(momInvest.text)}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Rata-rata Pengeluaran</div>
+          <div class="stat-value tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(avgExpense)))}</div>
+          <div class="stat-sub">non-investasi</div>
+          <div class="stat-mom ${momExpense.toneClass} tabular">${escapeHtml(momExpense.text)}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Total Akumulasi</div>
+          <div class="stat-value blue tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(summary.totalPortfolio)))}</div>
+          <div class="stat-sub">${totalMonths} bulan tercatat</div>
+          <div class="stat-mom ${momAccum.toneClass} tabular">${escapeHtml(momAccum.text)}</div>
+        </div>
+      </div>
+
+      <section class="card runway-card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Ketahanan Finansial</h2>
+            <p class="analytics-card-sub">Runway Dana Darurat</p>
           </div>
-          <div class="stat-card">
-            <div class="stat-label">Rata-rata Investasi</div>
-            <div class="stat-value blue tabular">${escapeHtml(formatRpCompact(avgInvest))}</div>
-            <div class="stat-sub tabular">${escapeHtml(formatPct(summary.avgInvestRate))} dari income</div>
+          <button
+            type="button"
+            class="pct-chip is-interactive"
+            data-action="edit-runway-target"
+            title="Klik untuk ubah target bulan ideal"
+          >Target ${escapeHtml(runwayTargetText)} bln <span class="chip-edit-ico" aria-hidden="true">✎</span></button>
+        </div>
+        <div class="runway-hero-row">
+          <div class="runway-months-val tabular ${runwayReached ? 'is-reached' : ''}">
+            ${escapeHtml(hasExpenseData ? `${runwayMonthsText} bulan` : '0 bulan')}
           </div>
-          <div class="stat-card">
-            <div class="stat-label">Rata-rata Pengeluaran</div>
-            <div class="stat-value tabular">${escapeHtml(formatRpCompact(avgExpense))}</div>
-            <div class="stat-sub">non-investasi</div>
+          <span class="runway-status-pill ${runwayReached ? 'is-pos' : (runwayPct >= 50 ? 'is-blue' : 'is-warn')} tabular">
+            ${escapeHtml(runwayReached ? '✓ Target Tercapai' : `${Math.round(runwayPct)}% dari target`)}
+          </span>
+        </div>
+        <p class="runway-desc">${escapeHtml(runwaySummaryText)}</p>
+        <div class="progress-track runway-track">
+          <div class="progress-fill" style="width:${runwayPct.toFixed(1)}%;background:${runwayBarColor}"></div>
+        </div>
+        <div class="runway-meta-grid">
+          <div class="runway-meta-item">
+            <span class="runway-meta-lbl">Dana Darurat Saat Ini</span>
+            <strong class="runway-meta-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(emergencyBalance)))}</strong>
           </div>
-          <div class="stat-card">
-            <div class="stat-label">Total Akumulasi</div>
-            <div class="stat-value blue tabular">${escapeHtml(formatRpCompact(summary.totalPortfolio))}</div>
-            <div class="stat-sub">${state.months.length} bulan tercatat</div>
+          <div class="runway-meta-item">
+            <span class="runway-meta-lbl">Rata-rata Pengeluaran / Bln</span>
+            <strong class="runway-meta-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(avgExpense)))}</strong>
           </div>
         </div>
+      </section>
 
-        <section class="card chart-card">
-          <div class="chart-header">
-            <h2 class="section-title">Perbandingan Income, Pengeluaran &amp; Investasi</h2>
-            <div class="chart-legend">
-              ${(() => {
-                const st = getChartStepForView('view-analytics', series.length);
-                return st > 1 ? `<span class="chart-step-chip">Interval ${st} bln</span>` : '';
-              })()}
-              <span class="legend-item"><span class="legend-dot" style="background:#CBD5E1"></span>Income</span>
-              <span class="legend-item"><span class="legend-dot" style="background:#64748B"></span>Pengeluaran</span>
-              <span class="legend-item"><span class="legend-dot" style="background:#2563EB"></span>Investasi</span>
-            </div>
+      <section class="card chart-card">
+        <div class="chart-header">
+          <h2 class="section-title">Perbandingan Income, Pengeluaran &amp; Investasi</h2>
+          <div class="chart-legend">
+            ${(() => {
+              const st = getChartStepForView('view-analytics', filteredSeries.length);
+              return st > 1 ? `<span class="chart-step-chip">Interval ${st} bln</span>` : '';
+            })()}
+            <span class="legend-item"><span class="legend-dot" style="background:#CBD5E1"></span>Income</span>
+            <span class="legend-item"><span class="legend-dot" style="background:#64748B"></span>Pengeluaran</span>
+            <span class="legend-item"><span class="legend-dot" style="background:#2563EB"></span>Investasi</span>
           </div>
+        </div>
+        ${filteredSeries.length > 0 ? `
           ${activeAnalyticsPoint ? `
             <div id="analytics-chart-readout" class="chart-readout">
               ${renderAnalyticsReadoutHtml(activeAnalyticsPoint)}
             </div>
           ` : ''}
           <div id="analytics-chart-wrap" class="chart-wrap is-scrubbable">
-            ${renderMonthlyComparisonSVG(series, state.selectedAnalyticsChartIdx)}
+            ${renderMonthlyComparisonSVG(filteredSeries, state.selectedAnalyticsChartIdx)}
           </div>
-        </section>
+        ` : `
+          <div class="analytics-empty-state">
+            Belum ada data arus kas bulanan untuk ditampilkan.
+          </div>
+        `}
+      </section>
 
-        <section class="card">
-          <div class="section-head">
-            <h2 class="section-title">Rasio Investasi &amp; Tabungan per Bulan</h2>
-            <span class="pct-chip">Target 20%</span>
-          </div>
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">Rasio Investasi &amp; Tabungan per Bulan</h2>
+          <button
+            type="button"
+            class="pct-chip is-interactive"
+            data-action="edit-save-target"
+            title="Klik untuk ubah target rasio"
+          >Target ${saveTargetPct}% <span class="chip-edit-ico" aria-hidden="true">✎</span></button>
+        </div>
+        ${filteredSeries.length > 0 ? `
           <div class="bar-list">
-            ${series.map((s) => {
-              const pctNum = Math.min(100, Math.max(0, s.saveRate * 100));
-              const fill = pctNum >= 20 ? '#2563EB' : '#60A5FA';
+            ${filteredSeries.map((s) => {
+              const rawPct = Math.max(0, s.saveRate * 100);
+              const pctNum = Math.min(100, rawPct);
+              const hitTarget = rawPct >= saveTargetPct;
+              const fill = hitTarget ? '#2563EB' : '#93C5FD';
               return `
-                <div class="bar-item">
+                <div class="bar-item ${hitTarget ? 'is-target-hit' : ''}">
                   <div class="bar-item-top">
-                    <span class="bar-item-name">${escapeHtml(s.label)}</span>
-                    <span class="bar-item-val tabular">${escapeHtml(formatRp(s.deposit))} • <strong>${escapeHtml(formatPct(s.saveRate))}</strong></span>
+                    <span class="bar-item-name">
+                      ${escapeHtml(s.label)}
+                      ${hitTarget ? `<span class="target-hit-badge" title="Melampaui target ${saveTargetPct}%">✓ Target</span>` : ''}
+                    </span>
+                    <span class="bar-item-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(s.deposit)))} • <strong class="${hitTarget ? 'is-blue-strong' : ''}">${escapeHtml(formatPct(s.saveRate))}</strong></span>
                   </div>
-                  <div class="progress-track">
+                  <div class="progress-track has-target-marker">
                     <div class="progress-fill" style="width:${pctNum.toFixed(1)}%;background:${fill}"></div>
+                    <span class="progress-target-line" style="left:${saveTargetPct}%" title="Target ${saveTargetPct}%"></span>
                   </div>
                 </div>
               `;
             }).join('')}
           </div>
-        </section>
+        ` : `
+          <div class="analytics-empty-state">
+            Belum ada data bulanan pada periode ini.
+          </div>
+        `}
+      </section>
 
-        <section class="card">
-          <div class="section-head">
-            <h2 class="section-title">Top Kategori Pengeluaran (Akumulasi)</h2>
-            <span class="ledger-col-hint tabular">${escapeHtml(formatRp(summary.totalExpenseAll))}</span>
+      <section class="card">
+        <div class="section-head analytics-exp-head">
+          <div>
+            <h2 class="section-title">Top Kategori Pengeluaran</h2>
+            <p class="analytics-card-sub tabular">
+              ${expenseScope === 'current'
+                ? (currentMonthObj ? `${escapeHtml(currentMonthObj.label)} • ` : 'Bulan Ini • ')
+                : 'Akumulasi • '}${escapeHtml(maskAnalyticsMoney(formatRp(scopeExpenseTotal)))}
+            </p>
           </div>
-          <div class="bar-list">
-            ${expensesSorted.map((e) => {
-              const ratio = summary.totalExpenseAll > 0 ? e.amount / summary.totalExpenseAll : 0;
-              return `
-                <div class="bar-item">
-                  <div class="bar-item-top">
-                    <span class="bar-item-name"><span class="row-dot" style="background:${e.color}"></span>${escapeHtml(e.name)}</span>
-                    <span class="bar-item-val tabular">${escapeHtml(formatRp(e.amount))} (${escapeHtml(formatPct(ratio))})</span>
+          <div class="analytics-mini-toggle" role="group" aria-label="Filter cakupan pengeluaran">
+            <button
+              type="button"
+              class="analytics-mini-toggle-btn ${expenseScope === 'current' ? 'active' : ''}"
+              data-action="set-analytics-expense-scope"
+              data-scope="current"
+            >Bulan Ini</button>
+            <button
+              type="button"
+              class="analytics-mini-toggle-btn ${expenseScope === 'all' ? 'active' : ''}"
+              data-action="set-analytics-expense-scope"
+              data-scope="all"
+            >Akumulasi</button>
+          </div>
+        </div>
+        ${expensesSorted.length > 0 ? `
+          <div class="analytics-donut-layout">
+            <div class="analytics-donut-col">
+              ${renderAnalyticsDonutSVG(expensesSorted, scopeExpenseTotal, state.analytics.selectedExpenseSlice, {
+                dataAttr: 'data-analytics-exp-slice',
+                defaultLabel: expenseScope === 'current' ? 'BULAN INI' : 'AKUMULASI',
+                defaultSub: `${expensesSorted.length} kategori`,
+                ariaLabel: 'Proporsi Kategori Pengeluaran'
+              })}
+            </div>
+            <div class="analytics-donut-list bar-list">
+              ${expensesSorted.map((e) => {
+                const ratio = scopeExpenseTotal > 0 ? e.amount / scopeExpenseTotal : 0;
+                const isSel = state.analytics.selectedExpenseSlice === e.key;
+                return `
+                  <div class="bar-item is-clickable ${isSel ? 'is-selected' : ''}" data-analytics-exp-slice="${escapeHtml(e.key)}">
+                    <div class="bar-item-top">
+                      <span class="bar-item-name"><span class="row-dot" style="background:${e.color}"></span>${escapeHtml(e.name)}</span>
+                      <span class="bar-item-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(e.amount)))} (${escapeHtml(formatPct(ratio))})</span>
+                    </div>
+                    <div class="progress-track">
+                      <div class="progress-fill" style="width:${(ratio * 100).toFixed(1)}%;background:${e.color}"></div>
+                    </div>
                   </div>
-                  <div class="progress-track">
-                    <div class="progress-fill" style="width:${(ratio * 100).toFixed(1)}%;background:${e.color}"></div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        ` : `
+          <div class="analytics-empty-state">
+            Belum ada pengeluaran tercatat${expenseScope === 'current' ? ' pada bulan ini' : ''}.
+          </div>
+        `}
+      </section>
+    `;
+  }
+
+  function renderAnalyticsPortfolioSubtab(summary) {
+    const allInstruments = Array.isArray(summary.instruments) ? summary.instruments : [];
+    const activePositiveAssets = allInstruments
+      .filter((inst) => inst && (Number(inst.amount) || 0) > 0)
+      .map((inst) => ({
+        key: inst.name,
+        name: inst.name,
+        amount: Math.round(Number(inst.amount) || 0),
+        color: inst.color || '#2563EB',
+        raw: inst
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
+    const totalActiveAssets = activePositiveAssets.reduce((s, a) => s + a.amount, 0);
+
+    if (state.analytics.selectedPortfolioSlice && !activePositiveAssets.some((a) => a.key === state.analytics.selectedPortfolioSlice)) {
+      state.analytics.selectedPortfolioSlice = null;
+    }
+
+    // Risk Profile & Currency Exposure aggregation
+    let aggressiveTotal = 0;
+    let defensiveTotal = 0;
+    let idrTotal = 0;
+    let usdGlobalTotal = 0;
+
+    activePositiveAssets.forEach((item) => {
+      const cls = classifyPortfolioAsset(item.raw);
+      if (cls.isAggressive) aggressiveTotal += item.amount;
+      else defensiveTotal += item.amount;
+      if (cls.isUsdGlobal) usdGlobalTotal += item.amount;
+      else idrTotal += item.amount;
+    });
+
+    const aggrRatio = totalActiveAssets > 0 ? aggressiveTotal / totalActiveAssets : 0;
+    const defRatio = totalActiveAssets > 0 ? defensiveTotal / totalActiveAssets : 0;
+    const idrRatio = totalActiveAssets > 0 ? idrTotal / totalActiveAssets : 0;
+    const usdRatio = totalActiveAssets > 0 ? usdGlobalTotal / totalActiveAssets : 0;
+
+    // Asset Performance (Best & Worst) — investment instruments only (exclude Sisa Kas, USD Cash, Dana Darurat)
+    const investPerfList = allInstruments
+      .filter((inst) => isPortfolioInvestmentAsset(inst) && ((Number(inst.amount) || 0) > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition)))
+      .map((inst) => {
+        const meta = inst.btcLiveMeta || null;
+        const pnlIdr = meta ? Math.round(Number(meta.unrealizedPlIdr) || 0) : 0;
+        const pnlPct = meta ? (Number(meta.unrealizedPlPct) || 0) : 0;
+        const supported = Boolean(window.AssetJournalStore && window.AssetJournalStore.isSupportedAsset && window.AssetJournalStore.isSupportedAsset(inst.name));
+        return {
+          name: inst.name,
+          color: inst.color || '#2563EB',
+          amount: Math.round(Number(inst.amount) || 0),
+          pnlIdr,
+          pnlPct,
+          supported
+        };
+      })
+      .sort((a, b) => (b.pnlPct - a.pnlPct) || (b.pnlIdr - a.pnlIdr));
+
+    // Realized P/L & Dividend / Yield
+    const realizedPlIdr = Math.round(Number(summary.portfolioRealizedPlIdr) || 0);
+    const dividendIdr = Math.round(Number(summary.portfolioDividendIdr) || 0);
+    const combinedRealizedDivIdr = realizedPlIdr + dividendIdr;
+    const incomeBreakdown = Array.isArray(summary.portfolioIncomeBreakdown) ? summary.portfolioIncomeBreakdown : [];
+
+    const formatSignedMoney = (val) => {
+      if (state.hideBalance) return MASKED_ANALYTICS_NOMINAL;
+      const num = Math.round(Number(val) || 0);
+      if (num === 0) return 'Rp 0';
+      return `${num > 0 ? '+' : '-'}${formatRp(Math.abs(num))}`;
+    };
+
+    const formatSignedPct = (ratio) => {
+      const pct = (Number(ratio) || 0) * 100;
+      if (Math.abs(pct) < 0.05) return '0,0%';
+      const sign = pct > 0 ? '+' : '-';
+      return `${sign}${Math.abs(pct).toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+    };
+
+    return `
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Alokasi Aset &amp; Profil Risiko</h2>
+            <p class="analytics-card-sub">Ketuk segmen donat atau aset untuk melihat detail</p>
+          </div>
+          <span class="pct-chip tabular">${activePositiveAssets.length} Aset</span>
+        </div>
+        ${activePositiveAssets.length > 0 ? `
+          <div class="analytics-donut-layout">
+            <div class="analytics-donut-col">
+              ${renderAnalyticsDonutSVG(activePositiveAssets, totalActiveAssets, state.analytics.selectedPortfolioSlice, {
+                dataAttr: 'data-analytics-port-slice',
+                defaultLabel: 'TOTAL ASET',
+                defaultSub: '100% Portofolio',
+                ariaLabel: 'Alokasi Aset Portofolio'
+              })}
+            </div>
+            <div class="analytics-donut-list portfolio-alloc-list">
+              ${activePositiveAssets.map((a) => {
+                const ratio = totalActiveAssets > 0 ? a.amount / totalActiveAssets : 0;
+                const isSel = state.analytics.selectedPortfolioSlice === a.key;
+                return `
+                  <button
+                    type="button"
+                    class="portfolio-alloc-row ${isSel ? 'is-selected' : ''}"
+                    data-analytics-port-slice="${escapeHtml(a.key)}"
+                  >
+                    <span class="portfolio-alloc-left">
+                      <span class="row-dot" style="background:${a.color}"></span>
+                      <span class="portfolio-alloc-name">${escapeHtml(a.name)}</span>
+                    </span>
+                    <span class="portfolio-alloc-right tabular">
+                      <span class="portfolio-alloc-val">${escapeHtml(maskAnalyticsMoney(formatRp(a.amount)))}</span>
+                      <span class="portfolio-alloc-pct">${escapeHtml(formatPct(ratio))}</span>
+                    </span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="risk-profile-box">
+            <div class="risk-profile-head">
+              <span class="risk-profile-title">Profil Risiko Otomatis</span>
+              <span class="risk-profile-tag tabular">
+                ${aggrRatio >= 0.6 ? 'Agresif' : (aggrRatio >= 0.35 ? 'Moderat' : 'Defensif')}
+              </span>
+            </div>
+            <div class="stacked-bar-track" role="img" aria-label="Profil Risiko Agresif vs Defensif">
+              <div class="stacked-bar-seg is-aggr" style="width:${(aggrRatio * 100).toFixed(1)}%"></div>
+              <div class="stacked-bar-seg is-def" style="width:${(defRatio * 100).toFixed(1)}%"></div>
+            </div>
+            <div class="stacked-legend-grid">
+              <div class="stacked-legend-card">
+                <div class="stacked-legend-top">
+                  <span class="legend-dot" style="background:#2563EB"></span>
+                  <span class="stacked-legend-lbl">Agresif</span>
+                  <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(aggrRatio))}</strong>
+                </div>
+                <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(aggressiveTotal)))}</div>
+                <div class="stacked-legend-hint">Saham ID, US Stock, US ETF, BTC</div>
+              </div>
+              <div class="stacked-legend-card">
+                <div class="stacked-legend-top">
+                  <span class="legend-dot" style="background:#38BDF8"></span>
+                  <span class="stacked-legend-lbl">Defensif &amp; Likuid</span>
+                  <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(defRatio))}</strong>
+                </div>
+                <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(defensiveTotal)))}</div>
+                <div class="stacked-legend-hint">RDPU, Bonds, Gold, USD Cash, Dana Darurat, Sisa Kas</div>
+              </div>
+            </div>
+          </div>
+        ` : `
+          <div class="analytics-empty-state">
+            Belum ada aset aktif yang tercatat pada portofolio Anda.
+          </div>
+        `}
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Eksposur Mata Uang (IDR vs USD/Global)</h2>
+            <p class="analytics-card-sub">Perbandingan aset berbasis Rupiah &amp; Dolar/Global</p>
+          </div>
+        </div>
+        ${totalActiveAssets > 0 ? `
+          <div class="stacked-bar-track is-currency" role="img" aria-label="Eksposur Mata Uang IDR vs USD Global">
+            <div class="stacked-bar-seg is-idr" style="width:${(idrRatio * 100).toFixed(1)}%"></div>
+            <div class="stacked-bar-seg is-usd" style="width:${(usdRatio * 100).toFixed(1)}%"></div>
+          </div>
+          <div class="stacked-legend-grid">
+            <div class="stacked-legend-card">
+              <div class="stacked-legend-top">
+                <span class="legend-dot" style="background:#1D4ED8"></span>
+                <span class="stacked-legend-lbl">Berbasis IDR</span>
+                <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(idrRatio))}</strong>
+              </div>
+              <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(idrTotal)))}</div>
+              <div class="stacked-legend-hint">Saham ID, RDPU, Bonds, Gold, Dana Darurat, Sisa Kas</div>
+            </div>
+            <div class="stacked-legend-card">
+              <div class="stacked-legend-top">
+                <span class="legend-dot" style="background:#0EA5E9"></span>
+                <span class="stacked-legend-lbl">USD / Global</span>
+                <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(usdRatio))}</strong>
+              </div>
+              <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(usdGlobalTotal)))}</div>
+              <div class="stacked-legend-hint">USD Cash, US Stock, US ETF, BTC</div>
+            </div>
+          </div>
+        ` : `
+          <div class="analytics-empty-state">
+            Belum ada data aset untuk menghitung eksposur mata uang.
+          </div>
+        `}
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Performa Aset (Best &amp; Worst)</h2>
+            <p class="analytics-card-sub">Urutan PnL instrumen investasi dari tertinggi ke terendah</p>
+          </div>
+          <span class="pct-chip tabular">${investPerfList.length} Instrumen</span>
+        </div>
+        ${investPerfList.length > 0 ? `
+          <div class="perf-rank-list">
+            ${investPerfList.map((item, idx) => {
+              const toneClass = item.pnlPct > 0.0001 || item.pnlIdr > 0
+                ? 'is-pos'
+                : (item.pnlPct < -0.0001 || item.pnlIdr < 0 ? 'is-neg' : 'is-neutral');
+              const clickableAttrs = item.supported
+                ? `data-action="open-asset-detail" data-asset-name="${escapeHtml(item.name)}"`
+                : '';
+              return `
+                <div class="perf-rank-row ${item.supported ? 'is-clickable' : ''}" ${clickableAttrs}>
+                  <div class="perf-rank-left">
+                    <span class="perf-rank-num tabular">${idx + 1}</span>
+                    <span class="row-dot" style="background:${item.color}"></span>
+                    <div class="perf-rank-info">
+                      <span class="perf-rank-name">${escapeHtml(item.name)}</span>
+                      <span class="perf-rank-val tabular">Nilai: ${escapeHtml(maskAnalyticsMoney(formatRp(item.amount)))}</span>
+                    </div>
+                  </div>
+                  <div class="perf-rank-right tabular">
+                    <span class="perf-rank-pnl ${toneClass}">${escapeHtml(formatSignedMoney(item.pnlIdr))}</span>
+                    <span class="perf-pct-badge ${toneClass}">${escapeHtml(formatSignedPct(item.pnlPct))}</span>
                   </div>
                 </div>
               `;
             }).join('')}
           </div>
-        </section>
+        ` : `
+          <div class="analytics-empty-state">
+            Belum ada instrumen investasi aktif. Tambahkan transaksi pada Jurnal Aset untuk memantau performa.
+          </div>
+        `}
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Total Realized P/L &amp; Dividen/Yield</h2>
+            <p class="analytics-card-sub">Akumulasi keuntungan terealisasi, dividen &amp; bunga seluruh instrumen</p>
+          </div>
+        </div>
+        <div class="realized-hero-box">
+          <div class="realized-hero-lbl">Total Terealisasi &amp; Pendapatan Pasif</div>
+          <div class="realized-hero-val tabular ${combinedRealizedDivIdr > 0 ? 'is-pos' : (combinedRealizedDivIdr < 0 ? 'is-neg' : '')}">
+            ${escapeHtml(formatSignedMoney(combinedRealizedDivIdr))}
+          </div>
+        </div>
+        <div class="realized-sub-grid">
+          <div class="realized-sub-card">
+            <span class="realized-sub-lbl">Realized P/L</span>
+            <strong class="realized-sub-val tabular ${realizedPlIdr > 0 ? 'is-pos' : (realizedPlIdr < 0 ? 'is-neg' : '')}">
+              ${escapeHtml(formatSignedMoney(realizedPlIdr))}
+            </strong>
+            <span class="realized-sub-hint">Dari transaksi jual aset</span>
+          </div>
+          <div class="realized-sub-card">
+            <span class="realized-sub-lbl">Dividen / Kupon / Yield</span>
+            <strong class="realized-sub-val tabular ${dividendIdr > 0 ? 'is-pos' : ''}">
+              ${escapeHtml(formatSignedMoney(dividendIdr))}
+            </strong>
+            <span class="realized-sub-hint">Dividen, kupon &amp; bunga</span>
+          </div>
+        </div>
+        ${incomeBreakdown.length > 0 ? `
+          <div class="realized-breakdown">
+            <div class="realized-breakdown-title">Rincian per Instrumen</div>
+            ${incomeBreakdown.map((b) => {
+              const tTone = b.totalIdr > 0 ? 'is-pos' : (b.totalIdr < 0 ? 'is-neg' : 'is-neutral');
+              return `
+                <div class="realized-breakdown-row">
+                  <span class="realized-breakdown-name">
+                    <span class="row-dot" style="background:${b.color}"></span>
+                    ${escapeHtml(b.name)}
+                  </span>
+                  <span class="realized-breakdown-vals tabular">
+                    <strong class="${tTone}">${escapeHtml(formatSignedMoney(b.totalIdr))}</strong>
+                  </span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <p class="realized-empty-hint">
+            Belum ada transaksi jual terealisasi atau pencatatan dividen/yield di Jurnal Aset.
+          </p>
+        `}
+      </section>
+    `;
+  }
+
+  function renderAnalytics() {
+    const root = document.getElementById('view-analytics');
+    if (!root) return;
+    const summary = computePortfolioSummary();
+    const activeSubTab = (state.analytics && state.analytics.subTab === 'portfolio') ? 'portfolio' : 'cashflow';
+
+    root.innerHTML = `
+      <div class="stack-md analytics-view-wrap">
+        <div class="analytics-subtab-bar" role="tablist" aria-label="Sub-menu Statistik">
+          <button
+            type="button"
+            role="tab"
+            class="analytics-subtab-btn ${activeSubTab === 'cashflow' ? 'active' : ''}"
+            data-action="set-analytics-subtab"
+            data-subtab="cashflow"
+            aria-selected="${activeSubTab === 'cashflow' ? 'true' : 'false'}"
+          >Arus Kas</button>
+          <button
+            type="button"
+            role="tab"
+            class="analytics-subtab-btn ${activeSubTab === 'portfolio' ? 'active' : ''}"
+            data-action="set-analytics-subtab"
+            data-subtab="portfolio"
+            aria-selected="${activeSubTab === 'portfolio' ? 'true' : 'false'}"
+          >Portofolio</button>
+        </div>
+
+        ${activeSubTab === 'portfolio'
+          ? renderAnalyticsPortfolioSubtab(summary)
+          : renderAnalyticsCashflowSubtab(summary)
+        }
       </div>
     `;
 
-    bindChartScrub(document.getElementById('analytics-chart-wrap'), (idx) => {
-      if (idx === state.selectedAnalyticsChartIdx) return false;
-      state.selectedAnalyticsChartIdx = idx;
-      updateAnalyticsChartDOM(summary);
-      return true;
-    });
+    if (activeSubTab === 'cashflow') {
+      const chartWrap = document.getElementById('analytics-chart-wrap');
+      if (chartWrap) {
+        bindChartScrub(chartWrap, (idx) => {
+          if (idx === state.selectedAnalyticsChartIdx) return false;
+          state.selectedAnalyticsChartIdx = idx;
+          updateAnalyticsChartDOM(summary);
+          return true;
+        });
+      }
+    }
   }
 
   function renderAuthCard() {
@@ -5676,6 +6505,24 @@
         return;
       }
 
+      // Analytics expense donut slice / category selection
+      const expSliceEl = e.target.closest('[data-analytics-exp-slice]');
+      if (expSliceEl) {
+        const key = expSliceEl.dataset.analyticsExpSlice;
+        state.analytics.selectedExpenseSlice = state.analytics.selectedExpenseSlice === key ? null : key;
+        renderAnalytics();
+        return;
+      }
+
+      // Analytics portfolio donut slice / asset selection
+      const portSliceEl = e.target.closest('[data-analytics-port-slice]');
+      if (portSliceEl) {
+        const key = portSliceEl.dataset.analyticsPortSlice;
+        state.analytics.selectedPortfolioSlice = state.analytics.selectedPortfolioSlice === key ? null : key;
+        renderAnalytics();
+        return;
+      }
+
       // Compounding simulation chart year selection
       const simHit = e.target.closest('[data-sim-year]');
       if (simHit) {
@@ -5839,6 +6686,31 @@
         } catch (err) {}
         scheduleCloudSync();
         renderOverview();
+        if (state.activeTab === 'analytics') renderAnalytics();
+      } else if (action === 'set-analytics-subtab') {
+        const nextSub = actionEl.dataset.subtab === 'portfolio' ? 'portfolio' : 'cashflow';
+        if (state.analytics.subTab !== nextSub) {
+          state.analytics.subTab = nextSub;
+          renderAnalytics();
+        }
+      } else if (action === 'set-analytics-period') {
+        const nextPeriod = actionEl.dataset.period || 'all';
+        if (['3m', '6m', '1y', 'all'].includes(nextPeriod) && state.analytics.period !== nextPeriod) {
+          state.analytics.period = nextPeriod;
+          state.selectedAnalyticsChartIdx = null;
+          renderAnalytics();
+        }
+      } else if (action === 'set-analytics-expense-scope') {
+        const nextScope = actionEl.dataset.scope === 'current' ? 'current' : 'all';
+        if (state.analytics.expenseScope !== nextScope) {
+          state.analytics.expenseScope = nextScope;
+          state.analytics.selectedExpenseSlice = null;
+          renderAnalytics();
+        }
+      } else if (action === 'edit-runway-target') {
+        openAnalyticsTargetModal('runway');
+      } else if (action === 'edit-save-target') {
+        openAnalyticsTargetModal('save-rate');
       } else if (action === 'google-login') {
         signInWithGoogle();
       } else if (action === 'open-asset-detail') {
@@ -6243,6 +7115,7 @@
     loadEquitySnapshots();
     loadUndoHistory();
     loadSimPrefs();
+    loadAnalyticsPrefs();
     loadFxCache();
     if (window.AssetJournalStore) {
       window.AssetJournalStore.init({
@@ -6254,6 +7127,8 @@
             window.AssetDetailUI.render();
           } else if (state.activeTab === 'overview') {
             renderOverview();
+          } else if (state.activeTab === 'analytics') {
+            renderAnalytics();
           }
         },
         onMarketPriceChange: () => {
@@ -6261,6 +7136,8 @@
             window.AssetDetailUI.render();
           } else if (state.activeTab === 'overview') {
             renderOverview();
+          } else if (state.activeTab === 'analytics') {
+            renderAnalytics();
           }
         },
         onToast: showToast
