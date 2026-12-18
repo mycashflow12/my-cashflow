@@ -649,6 +649,14 @@
     }
   }
 
+  function triggerScrubHaptic() {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(8);
+      }
+    } catch (_) {}
+  }
+
   function bindComparisonChartEvents() {
     const wrapEl = document.getElementById('ad-comp-chart-wrap');
     if (!wrapEl || !uiState.chartCache || !uiState.chartCache.points.length) return;
@@ -670,46 +678,73 @@
       return Math.max(0, Math.min(count - 1, Math.round(ratio * (count - 1))));
     };
 
-    const selectPoint = (idx, showTip) => {
-      if (idx === null || idx === undefined) return;
-      if (uiState.chartSelectedIdx === idx && uiState.chartTooltipOpen === showTip) return;
+    const selectPoint = (idx, showTip, isTouchScrub) => {
+      if (idx === null || idx === undefined) return false;
+      const idxChanged = uiState.chartSelectedIdx !== idx;
+      if (!idxChanged && uiState.chartTooltipOpen === showTip) return false;
       uiState.chartSelectedIdx = idx;
       uiState.chartTooltipOpen = showTip;
       updateComparisonChartDOM();
+      if (isTouchScrub && idxChanged) {
+        triggerScrubHaptic();
+      }
+      return true;
     };
 
-    // Desktop hover
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchLock = null;
+    let touchMoved = false;
+    let lastTouchTime = 0;
+
+    // Desktop hover (ignore synthetic mouse events right after touch)
     wrapEl.addEventListener('mousemove', (e) => {
+      if (Date.now() - lastTouchTime < 500) return;
       const idx = pickIdx(e.clientX);
-      if (idx !== null) selectPoint(idx, true);
+      if (idx !== null) selectPoint(idx, true, false);
     });
 
     wrapEl.addEventListener('mouseleave', () => {
+      if (Date.now() - lastTouchTime < 500) return;
       if (!uiState.chartTooltipOpen && uiState.chartSelectedIdx === null) return;
       uiState.chartSelectedIdx = null;
       uiState.chartTooltipOpen = false;
       updateComparisonChartDOM();
     });
 
+    // Desktop mouse drag scrub
+    wrapEl.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || Date.now() - lastTouchTime < 500) return;
+      const idx = pickIdx(e.clientX);
+      if (idx !== null) selectPoint(idx, true, false);
+      const onMove = (ev) => {
+        const nextIdx = pickIdx(ev.clientX);
+        if (nextIdx !== null) selectPoint(nextIdx, true, false);
+      };
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
+
     // Click / tap
     wrapEl.addEventListener('click', (e) => {
+      if (Date.now() - lastTouchTime < 500) return;
       const idx = pickIdx(e.clientX);
-      if (idx !== null) selectPoint(idx, true);
+      if (idx !== null) selectPoint(idx, true, false);
     });
 
     // Mobile touch tap & horizontal scrub (vertical drag still scrolls page)
-    let touchStartX = 0;
-    let touchStartY = 0;
-    let touchLock = null;
-
     wrapEl.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
       const t = e.touches[0];
       touchStartX = t.clientX;
       touchStartY = t.clientY;
       touchLock = null;
-      const idx = pickIdx(t.clientX);
-      if (idx !== null) selectPoint(idx, true);
+      touchMoved = false;
+      lastTouchTime = Date.now();
     }, { passive: true });
 
     wrapEl.addEventListener('touchmove', (e) => {
@@ -718,21 +753,30 @@
       const dx = Math.abs(t.clientX - touchStartX);
       const dy = Math.abs(t.clientY - touchStartY);
       if (!touchLock && (dx > 4 || dy > 4)) {
-        touchLock = dx >= dy * 0.85 ? 'x' : 'y';
+        touchLock = dx > dy ? 'x' : 'y';
       }
       if (touchLock === 'x') {
         e.preventDefault();
+        touchMoved = true;
         const idx = pickIdx(t.clientX);
-        if (idx !== null) selectPoint(idx, true);
+        if (idx !== null) selectPoint(idx, true, true);
       }
     }, { passive: false });
 
-    wrapEl.addEventListener('touchend', () => {
+    wrapEl.addEventListener('touchend', (e) => {
+      if (!touchMoved && !touchLock && e.changedTouches && e.changedTouches.length === 1) {
+        const idx = pickIdx(e.changedTouches[0].clientX);
+        if (idx !== null) selectPoint(idx, true, true);
+      }
       touchLock = null;
+      touchMoved = false;
+      lastTouchTime = Date.now();
     }, { passive: true });
 
     wrapEl.addEventListener('touchcancel', () => {
       touchLock = null;
+      touchMoved = false;
+      lastTouchTime = Date.now();
     }, { passive: true });
   }
 

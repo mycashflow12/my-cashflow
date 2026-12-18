@@ -72,6 +72,7 @@
     selectedMonthId: null,
     cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
     selectedChartIdx: null,
+    selectedAnalyticsChartIdx: null,
     selectedSlices: {},         // monthId -> itemId
     expandedDailyMonths: {},    // monthId -> boolean
     deferredPrompt: null,
@@ -2494,7 +2495,7 @@
     `;
   }
 
-  function renderMonthlyComparisonSVG(series) {
+  function renderMonthlyComparisonSVG(series, selectedIdx) {
     if (!series.length) return '';
     const n = series.length;
     const W = getChartWidth('view-analytics');
@@ -2517,9 +2518,13 @@
     const barW = Math.max(2.5, Math.min(isWide ? 15 : 12, (groupW * 0.64 - barGap * 2) / 3));
     const barR = Math.min(3.5, barW / 2.4);
     const plan = computeLabelPlan(n, groupW, isWide, false);
+    const safeIdx = (selectedIdx != null && selectedIdx >= 0 && selectedIdx < n) ? selectedIdx : n - 1;
+    const selCx = padL + groupW * safeIdx + groupW / 2;
 
     return `
-      <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Perbandingan Income, Pengeluaran dan Investasi per Bulan">
+      <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
+        data-scrub-vbw="${W}" data-scrub-left="${padL}" data-scrub-width="${plotW}" data-scrub-count="${n}" data-scrub-mode="slot"
+        role="img" aria-label="Perbandingan Income, Pengeluaran dan Investasi per Bulan">
         ${ticks.map((t) => {
           const y = getY(t);
           return `
@@ -2529,18 +2534,25 @@
           `;
         }).join('')}
 
+        <!-- Active Column Guide -->
+        <rect x="${(selCx - Math.min(groupW * 0.46, 26)).toFixed(1)}" y="${padT}"
+          width="${(Math.min(groupW * 0.46, 26) * 2).toFixed(1)}" height="${plotH.toFixed(1)}"
+          rx="6" fill="#EFF6FF" fill-opacity="0.88"/>
+        <line x1="${selCx.toFixed(1)}" y1="${padT}" x2="${selCx.toFixed(1)}" y2="${baseY.toFixed(1)}"
+          stroke="#93C5FD" stroke-width="1" stroke-dasharray="3 3"/>
+
         ${series.map((s, i) => {
+          const isSel = i === safeIdx;
           const cx = padL + groupW * i + groupW / 2;
           const totalGroupW = barW * 3 + barGap * 2;
           const x0 = cx - totalGroupW / 2;
           const bars = [
-            { val: s.income, color: '#CBD5E1' },
-            { val: s.expenses, color: '#64748B' },
-            { val: s.investedOnly, color: '#2563EB' }
+            { val: s.income, color: isSel ? '#94A3B8' : '#CBD5E1' },
+            { val: s.expenses, color: isSel ? '#475569' : '#64748B' },
+            { val: s.investedOnly, color: isSel ? '#1D4ED8' : '#2563EB' }
           ];
           return `
             <g>
-              <title>${escapeHtml(chartAxisLabel(s, true))} — Income ${escapeHtml(formatRp(s.income))} | Pengeluaran ${escapeHtml(formatRp(s.expenses))} | Investasi ${escapeHtml(formatRp(s.investedOnly))}</title>
               ${bars.map((b, bi) => {
                 const bx = x0 + bi * (barW + barGap);
                 const by = getY(b.val);
@@ -2549,9 +2561,20 @@
               }).join('')}
             </g>
             ${plan.isShown(i) ? `
-              <line x1="${cx.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}" stroke="#CBD5E1" stroke-width="1"/>
-              <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#64748B" font-size="11" font-weight="500">${escapeHtml(plan.text(s))}</text>
+              <line x1="${cx.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}" stroke="${isSel ? '#2563EB' : '#CBD5E1'}" stroke-width="1"/>
+              <text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="${isSel ? '#1D4ED8' : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">${escapeHtml(plan.text(s))}</text>
             ` : ''}
+          `;
+        }).join('')}
+
+        <!-- Interactive Full-Height Hit Columns -->
+        ${series.map((s, i) => {
+          const cx = padL + groupW * i + groupW / 2;
+          return `
+            <rect class="chart-hit" data-analytics-chart-idx="${i}" x="${(cx - groupW / 2).toFixed(1)}" y="${padT}"
+              width="${groupW.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
+              <title>${escapeHtml(chartAxisLabel(s, true))} — Income ${escapeHtml(formatRp(s.income))} | Pengeluaran ${escapeHtml(formatRp(s.expenses))} | Investasi ${escapeHtml(formatRp(s.investedOnly))}</title>
+            </rect>
           `;
         }).join('')}
       </svg>
@@ -2637,6 +2660,34 @@
     if (elWrap) elWrap.innerHTML = renderGrowthChartSVG(series, idx);
   }
 
+  function renderAnalyticsReadoutHtml(pt) {
+    if (!pt) return '';
+    return `
+      <div class="chart-readout-left">
+        <span class="chart-readout-dot"></span>
+        <span class="chart-readout-month">${escapeHtml(chartAxisLabel(pt, true))}</span>
+      </div>
+      <div class="chart-readout-metrics tabular">
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Income</span><strong class="is-blue-slate">${escapeHtml(formatRp(pt.income))}</strong></span>
+        <span class="chart-metric-sep is-always" aria-hidden="true"></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Pengeluaran</span><strong class="is-muted">${escapeHtml(formatRp(pt.expenses))}</strong></span>
+        <span class="chart-metric-sep is-always" aria-hidden="true"></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Investasi</span><strong>${escapeHtml(formatRp(pt.investedOnly))}</strong></span>
+      </div>
+    `;
+  }
+
+  function updateAnalyticsChartDOM(summary) {
+    const series = (summary && summary.monthlySeries) || [];
+    if (!series.length) return;
+    const idx = Math.max(0, Math.min(series.length - 1, Number(state.selectedAnalyticsChartIdx) || 0));
+    state.selectedAnalyticsChartIdx = idx;
+    const elReadout = document.getElementById('analytics-chart-readout');
+    const elWrap = document.getElementById('analytics-chart-wrap');
+    if (elReadout) elReadout.innerHTML = renderAnalyticsReadoutHtml(series[idx]);
+    if (elWrap) elWrap.innerHTML = renderMonthlyComparisonSVG(series, idx);
+  }
+
   function updateSimChartOnlyDOM(summary) {
     const simParams = getEffectiveSimParams(summary);
     const proj = computeCompoundingProjection(simParams);
@@ -2648,6 +2699,14 @@
     const elWrap = document.getElementById('sim-chart-wrap');
     if (elReadout) elReadout.innerHTML = renderSimReadoutHtml(activePt);
     if (elWrap) elWrap.innerHTML = renderCompoundingChartSVG(proj, activeYr);
+  }
+
+  function triggerScrubHaptic() {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(8);
+      }
+    } catch (_) {}
   }
 
   // Smooth horizontal touch/mouse scrubbing across SVG charts (like a volume/stock slider)
@@ -2675,10 +2734,20 @@
       return Math.max(0, Math.min(count - 1, Math.floor(ratio * count)));
     };
 
+    const emitIdx = (idx, isTouch) => {
+      if (idx === null || idx === undefined) return;
+      const changed = onSelectIdx(idx);
+      if (isTouch && changed) {
+        triggerScrubHaptic();
+      }
+    };
+
     // Mobile touch scrub (horizontal drag scrubs chart; vertical drag scrolls page normally)
     let touchStartX = 0;
     let touchStartY = 0;
     let touchLock = null; // 'x' | 'y' | null
+    let touchMoved = false;
+    let lastTouchTime = 0;
 
     wrapEl.addEventListener('touchstart', (e) => {
       if (!e.touches || e.touches.length !== 1) return;
@@ -2686,6 +2755,8 @@
       touchStartX = t.clientX;
       touchStartY = t.clientY;
       touchLock = null;
+      touchMoved = false;
+      lastTouchTime = Date.now();
     }, { passive: true });
 
     wrapEl.addEventListener('touchmove', (e) => {
@@ -2694,31 +2765,42 @@
       const dx = Math.abs(t.clientX - touchStartX);
       const dy = Math.abs(t.clientY - touchStartY);
       if (!touchLock && (dx > 4 || dy > 4)) {
-        touchLock = dx >= dy * 0.85 ? 'x' : 'y';
+        touchLock = dx > dy ? 'x' : 'y';
       }
       if (touchLock === 'x') {
         e.preventDefault();
-        const idx = pickIdx(t.clientX);
-        if (idx !== null) onSelectIdx(idx);
+        touchMoved = true;
+        emitIdx(pickIdx(t.clientX), true);
       }
     }, { passive: false });
 
-    wrapEl.addEventListener('touchend', () => {
+    wrapEl.addEventListener('touchend', (e) => {
+      if (!touchMoved && !touchLock && e.changedTouches && e.changedTouches.length === 1) {
+        emitIdx(pickIdx(e.changedTouches[0].clientX), true);
+      }
       touchLock = null;
+      touchMoved = false;
+      lastTouchTime = Date.now();
     }, { passive: true });
 
     wrapEl.addEventListener('touchcancel', () => {
       touchLock = null;
+      touchMoved = false;
+      lastTouchTime = Date.now();
     }, { passive: true });
+
+    // Desktop mouse hover scrub (skip synthetic mouse events right after touch)
+    wrapEl.addEventListener('mousemove', (e) => {
+      if (Date.now() - lastTouchTime < 500) return;
+      emitIdx(pickIdx(e.clientX), false);
+    });
 
     // Desktop mouse drag scrub
     wrapEl.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      const idx = pickIdx(e.clientX);
-      if (idx !== null) onSelectIdx(idx);
+      if (e.button !== 0 || Date.now() - lastTouchTime < 500) return;
+      emitIdx(pickIdx(e.clientX), false);
       const onMove = (ev) => {
-        const nextIdx = pickIdx(ev.clientX);
-        if (nextIdx !== null) onSelectIdx(nextIdx);
+        emitIdx(pickIdx(ev.clientX), false);
       };
       const onUp = () => {
         window.removeEventListener('mousemove', onMove);
@@ -3276,16 +3358,18 @@
     bindSimulationControls(summary);
 
     bindChartScrub(document.getElementById('growth-chart-wrap'), (idx) => {
-      if (idx === state.selectedChartIdx) return;
+      if (idx === state.selectedChartIdx) return false;
       state.selectedChartIdx = idx;
       updateGrowthChartDOM(summary);
+      return true;
     });
 
     bindChartScrub(document.getElementById('sim-chart-wrap'), (yr) => {
       const curActive = state.sim.selectedYear != null ? state.sim.selectedYear : state.sim.years;
-      if (yr === curActive) return;
+      if (yr === curActive) return false;
       state.sim.selectedYear = yr === state.sim.years ? null : yr;
       updateSimChartOnlyDOM(summary);
+      return true;
     });
   }
 
@@ -3889,6 +3973,12 @@
     const avgInvest = summary.totalInvestedAll / n;
     const avgExpense = summary.totalExpenseAll / n;
 
+    const series = summary.monthlySeries || [];
+    if (state.selectedAnalyticsChartIdx == null || state.selectedAnalyticsChartIdx >= series.length) {
+      state.selectedAnalyticsChartIdx = Math.max(0, series.length - 1);
+    }
+    const activeAnalyticsPoint = series[state.selectedAnalyticsChartIdx] || null;
+
     root.innerHTML = `
       <div class="stack-md">
         <div class="analytics-kpis">
@@ -3919,7 +4009,7 @@
             <h2 class="section-title">Perbandingan Income, Pengeluaran &amp; Investasi</h2>
             <div class="chart-legend">
               ${(() => {
-                const st = getChartStepForView('view-analytics', summary.monthlySeries.length);
+                const st = getChartStepForView('view-analytics', series.length);
                 return st > 1 ? `<span class="chart-step-chip">Interval ${st} bln</span>` : '';
               })()}
               <span class="legend-item"><span class="legend-dot" style="background:#CBD5E1"></span>Income</span>
@@ -3927,8 +4017,13 @@
               <span class="legend-item"><span class="legend-dot" style="background:#2563EB"></span>Investasi</span>
             </div>
           </div>
-          <div class="chart-wrap">
-            ${renderMonthlyComparisonSVG(summary.monthlySeries)}
+          ${activeAnalyticsPoint ? `
+            <div id="analytics-chart-readout" class="chart-readout">
+              ${renderAnalyticsReadoutHtml(activeAnalyticsPoint)}
+            </div>
+          ` : ''}
+          <div id="analytics-chart-wrap" class="chart-wrap is-scrubbable">
+            ${renderMonthlyComparisonSVG(series, state.selectedAnalyticsChartIdx)}
           </div>
         </section>
 
@@ -3938,7 +4033,7 @@
             <span class="pct-chip">Target 20%</span>
           </div>
           <div class="bar-list">
-            ${summary.monthlySeries.map((s) => {
+            ${series.map((s) => {
               const pctNum = Math.min(100, Math.max(0, s.saveRate * 100));
               const fill = pctNum >= 20 ? '#2563EB' : '#60A5FA';
               return `
@@ -3980,6 +4075,13 @@
         </section>
       </div>
     `;
+
+    bindChartScrub(document.getElementById('analytics-chart-wrap'), (idx) => {
+      if (idx === state.selectedAnalyticsChartIdx) return false;
+      state.selectedAnalyticsChartIdx = idx;
+      updateAnalyticsChartDOM(summary);
+      return true;
+    });
   }
 
   function renderAuthCard() {
@@ -5563,6 +5665,14 @@
       if (chartHit) {
         state.selectedChartIdx = Number(chartHit.dataset.chartIdx);
         updateGrowthChartDOM(computePortfolioSummary());
+        return;
+      }
+
+      // Analytics comparison chart month selection
+      const analyticsHit = e.target.closest('[data-analytics-chart-idx]');
+      if (analyticsHit) {
+        state.selectedAnalyticsChartIdx = Number(analyticsHit.dataset.analyticsChartIdx);
+        updateAnalyticsChartDOM(computePortfolioSummary());
         return;
       }
 
