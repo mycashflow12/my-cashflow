@@ -2119,6 +2119,49 @@
     return { ok: true, synced: false };
   }
 
+  async function restoreTransaction(txSnapshot) {
+    if (!txSnapshot || typeof txSnapshot !== 'object') {
+      return { ok: false, error: 'Data transaksi tidak valid' };
+    }
+    const user = hooks.getUser();
+    const entry = normalizeEntry({
+      ...txSnapshot,
+      id: txSnapshot.id || generateUuid(),
+      user_id: user ? user.id : (txSnapshot.user_id || null),
+      created_at: txSnapshot.created_at || new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    });
+
+    pendingQueue.deletes = pendingQueue.deletes.filter((x) => x !== entry.id);
+    const existingIdx = entries.findIndex((e) => e.id === entry.id);
+    if (existingIdx !== -1) {
+      entries[existingIdx] = entry;
+    } else {
+      entries.push(entry);
+    }
+    saveLocal();
+    hooks.onChange();
+
+    const supabase = hooks.getSupabase();
+    if (supabase && user && isOnline()) {
+      try {
+        const { error } = await supabase
+          .from('asset_journal')
+          .upsert(toSupabaseRow(entry, user.id), { onConflict: 'id' });
+        if (error) throw error;
+        lastLocalPushAt = Date.now();
+        return { ok: true, synced: true, entry };
+      } catch (err) {
+        console.warn('[AssetJournalStore] restoreTransaction cloud error:', err);
+        queueUpsert(entry.id);
+        return { ok: true, synced: false, entry, error: err };
+      }
+    } else if (user) {
+      queueUpsert(entry.id);
+    }
+    return { ok: true, synced: false, entry };
+  }
+
   // --------------------------------------------------------------------------
   // Manual Current Price / Valuation Overrides
   // --------------------------------------------------------------------------
@@ -2789,6 +2832,7 @@
     createTransaction,
     updateTransaction,
     deleteTransaction,
+    restoreTransaction,
     getManualPrice,
     setManualPrice,
     computeAssetPortfolio,

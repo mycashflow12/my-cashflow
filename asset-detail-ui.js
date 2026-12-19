@@ -5932,9 +5932,20 @@
 
     const isEmergency = effectiveAsset === 'Dana Darurat';
     const isWithdraw = Boolean(store && store.isWithdrawTx && store.isWithdrawTx(tx));
+    const isBondRedeem = Boolean(store && store.isBondMaturityRedeem && store.isBondMaturityRedeem(tx));
     const actionText = isEmergency
       ? 'Digunakan'
-      : (isWithdraw ? 'Withdraw' : (tx.action_type === 'buy' ? 'Beli' : (tx.action_type === 'sell' ? 'Jual' : 'Dividen/Kupon')));
+      : (isWithdraw
+        ? 'Withdraw'
+        : (isBondRedeem
+          ? 'Cair Jatuh Tempo'
+          : (tx.action_type === 'buy' ? 'Beli' : (tx.action_type === 'sell' ? 'Jual' : (effectiveAsset === 'Bonds' ? 'Kupon' : 'Dividen')))));
+
+    const idrFormatted = maskMoney(ctx.formatRp(tx.total_idr));
+    const hasUsd = Number(tx.total_usd) > 0 && (tx.currency === 'USD' || effectiveAsset === 'US Stock' || effectiveAsset === 'US ETF' || effectiveAsset === 'USD Cash');
+    const amountDisplay = hasUsd
+      ? `${idrFormatted} (${maskUsd(formatUsdVal(tx.total_usd, 2))})`
+      : idrFormatted;
 
     ctx.openModal(`
       <div class="sheet-handle"></div>
@@ -5944,14 +5955,14 @@
       </div>
       <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;line-height:1.5;">
         ${isEmergency
-          ? `Hapus catatan <strong>Digunakan</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Saldo Dana Darurat akan otomatis dikembalikan.`
+          ? `Pindahkan catatan <strong>Digunakan</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong class="tabular">${ctx.escapeHtml(amountDisplay)}</strong> ke Sampah? Saldo Dana Darurat akan otomatis disesuaikan.`
           : (isWithdraw
-            ? `Hapus catatan <strong>Withdraw</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Saldo Tersedia dan Alokasi ${ctx.escapeHtml(effectiveAsset)} akan otomatis dikembalikan.`
-            : `Hapus catatan <strong>${ctx.escapeHtml(actionText)} ${ctx.escapeHtml(tx.ticker)}</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Portofolio Aktif akan otomatis dihitung ulang.`)}
+            ? `Pindahkan catatan <strong>Withdraw</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong class="tabular">${ctx.escapeHtml(amountDisplay)}</strong> ke Sampah? Saldo Tersedia dan Alokasi ${ctx.escapeHtml(effectiveAsset)} akan otomatis disesuaikan.`
+            : `Pindahkan catatan <strong>${ctx.escapeHtml(actionText)} ${ctx.escapeHtml(tx.ticker || effectiveAsset)}</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong class="tabular">${ctx.escapeHtml(amountDisplay)}</strong> ke Sampah? Portofolio Aktif akan otomatis dihitung ulang.`)}
       </p>
       <div class="sheet-footer">
         <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
-        <button type="button" class="btn-danger-soft" id="ad-confirm-del-tx" style="flex:1">Ya, Hapus</button>
+        <button type="button" class="btn-danger-solid" id="ad-confirm-del-tx" style="flex:1">Pindahkan ke Sampah</button>
       </div>
     `);
 
@@ -5959,12 +5970,22 @@
     if (delBtn) {
       delBtn.addEventListener('click', async () => {
         delBtn.disabled = true;
-        delBtn.textContent = 'Menghapus...';
+        delBtn.textContent = 'Memindahkan...';
+        const txSnapshot = JSON.parse(JSON.stringify(tx));
         const res = await store.deleteTransaction(txId);
         ctx.closeModal();
         render();
         if (res && res.ok) {
-          ctx.showToast(res.synced ? 'Transaksi dihapus dari cloud' : 'Transaksi dihapus (lokal)');
+          if (typeof ctx.onAssetTxDeleted === 'function') {
+            ctx.onAssetTxDeleted(txSnapshot, {
+              assetName: effectiveAsset,
+              actionText,
+              isEmergency,
+              isWithdraw
+            });
+          } else {
+            ctx.showToast(res.synced ? 'Transaksi dihapus dari cloud' : 'Transaksi dihapus (lokal)');
+          }
         }
       });
     }

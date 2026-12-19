@@ -110,16 +110,22 @@
       calendarMonth: new Date().getMonth() + 1,
       calendarSelectedDate: null
     },
-    equitySnapshots: {}        // 'YYYY-MM' -> number (frozen end-of-month Total Equity)
+    equitySnapshots: {},       // 'YYYY-MM' -> number (frozen end-of-month Total Equity)
+    trash: [],                 // FIFO soft-deleted items (max 30, newest first)
+    accountSubView: 'main',    // 'main' | 'trash'
+    openMonthMenuId: null      // monthId of currently open "..." dropdown
   };
 
   const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
   const SIM_PREFS_STORAGE_KEY = 'my_cashflow_sim_prefs_v1';
   const ANALYTICS_PREFS_STORAGE_KEY = 'my_cashflow_analytics_prefs_v1';
+  const TRASH_STORAGE_KEY = 'my_cashflow_trash_v1';
+  const TRASH_MAX_ITEMS = 30;
   const SIM_MAX_YEARS = 70;
   const SIM_MAX_CAGR = 70;
   const EQUITY_SNAPSHOTS_STORAGE_KEY = 'my_cashflow_equity_snapshots_v1';
   const MASKED_NOMINAL = 'Rp ••••••••';
+  const MASKED_USD_NOMINAL = '$ •••••';
   const MASKED_ANALYTICS_NOMINAL = 'Rp •••••••';
 
   function normalizeAnalyticsPrefs(raw) {
@@ -680,6 +686,300 @@
   }
 
   // ==========================================================================
+  // Sampah / Riwayat Hapus (Soft Delete FIFO Queue — Maks. 30 Item Terakhir)
+  // ==========================================================================
+
+  function normalizeTrashItem(raw) {
+    if (!raw || typeof raw !== 'object' || !raw.kind || !raw.payload) return null;
+    const validKinds = ['month', 'cashflow_income', 'cashflow_allocation', 'cashflow_daily', 'initial_asset', 'asset_tx'];
+    if (!validKinds.includes(raw.kind)) return null;
+    const amountIdr = Number(raw.amountIdr);
+    const amountUsd = raw.amountUsd !== null && raw.amountUsd !== undefined && raw.amountUsd !== ''
+      ? Number(raw.amountUsd)
+      : null;
+    return {
+      trashId: String(raw.trashId || ('tr_' + uid())),
+      kind: raw.kind,
+      badge: String(raw.badge || 'Data'),
+      title: String(raw.title || 'Item Terhapus'),
+      subtitle: String(raw.subtitle || ''),
+      amountIdr: isFinite(amountIdr) ? amountIdr : 0,
+      amountUsd: (amountUsd !== null && isFinite(amountUsd) && amountUsd > 0) ? amountUsd : null,
+      currency: raw.currency === 'USD' ? 'USD' : 'IDR',
+      deletedAt: typeof raw.deletedAt === 'string' && raw.deletedAt ? raw.deletedAt : new Date().toISOString(),
+      payload: raw.payload
+    };
+  }
+
+  function normalizeTrashList(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < rawList.length; i++) {
+      const item = normalizeTrashItem(rawList[i]);
+      if (!item || seen.has(item.trashId)) continue;
+      seen.add(item.trashId);
+      out.push(item);
+      if (out.length >= TRASH_MAX_ITEMS) break;
+    }
+    return out;
+  }
+
+  function saveTrashLocal() {
+    try {
+      localStorage.setItem(TRASH_STORAGE_KEY, JSON.stringify(state.trash));
+    } catch (err) {
+      console.warn('Gagal menyimpan Sampah ke localStorage:', err);
+    }
+  }
+
+  function saveTrashBin() {
+    state.trash = normalizeTrashList(state.trash);
+    saveTrashLocal();
+    scheduleCloudSync();
+  }
+
+  function loadTrashBin() {
+    try {
+      const raw = localStorage.getItem(TRASH_STORAGE_KEY);
+      if (!raw) {
+        state.trash = [];
+        return;
+      }
+      state.trash = normalizeTrashList(JSON.parse(raw));
+    } catch (err) {
+      state.trash = [];
+    }
+  }
+
+  function clearTrashLocal() {
+    state.trash = [];
+    state.accountSubView = 'main';
+    try {
+      localStorage.removeItem(TRASH_STORAGE_KEY);
+    } catch (err) {}
+  }
+
+  function addToTrash(entryInput) {
+    const record = normalizeTrashItem({
+      ...entryInput,
+      trashId: 'tr_' + uid(),
+      deletedAt: new Date().toISOString()
+    });
+    if (!record) return null;
+    state.trash.unshift(record);
+    if (state.trash.length > TRASH_MAX_ITEMS) {
+      state.trash = state.trash.slice(0, TRASH_MAX_ITEMS);
+    }
+    saveTrashBin();
+    if (state.activeTab === 'data') renderDataTab();
+    return record;
+  }
+
+  function formatTrashTimestamp(isoStr) {
+    try {
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '';
+      const day = d.getDate();
+      const mon = MONTH_SHORT_NAMES[d.getMonth()] || '';
+      const yr = d.getFullYear();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      return `${day} ${mon} ${yr}, ${hh}:${mm}`;
+    } catch (err) {
+      return '';
+    }
+  }
+
+  function formatUsdAmountSimple(val) {
+    const n = Number(val) || 0;
+    const abs = Math.abs(n);
+    const formatted = abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (n < 0 ? '-$' : '$') + formatted;
+  }
+
+  function formatTrashNominal(item) {
+    if (!item) return '';
+    const hasUsd = item.amountUsd !== null && Number(item.amountUsd) > 0;
+    if (state.hideBalance) {
+      return hasUsd ? `${MASKED_NOMINAL} (${MASKED_USD_NOMINAL})` : MASKED_NOMINAL;
+    }
+    const idrStr = formatRp(item.amountIdr || 0);
+    return hasUsd ? `${idrStr} (${formatUsdAmountSimple(item.amountUsd)})` : idrStr;
+  }
+
+  function findOrRecreateMonthForRestore(payload) {
+    let targetMonth = state.months.find((m) => m.id === payload.monthId);
+    if (!targetMonth && payload.monthYear && payload.monthNum) {
+      targetMonth = state.months.find((m) => Number(m.year) === Number(payload.monthYear) && Number(m.month) === Number(payload.monthNum));
+    }
+    if (!targetMonth) {
+      const y = Number(payload.monthYear) || new Date().getFullYear();
+      const mo = Number(payload.monthNum) || (new Date().getMonth() + 1);
+      targetMonth = {
+        id: payload.monthId || `${y}-${String(mo).padStart(2, '0')}_${Date.now().toString(36).slice(-3)}`,
+        label: payload.monthLabel || `${MONTH_NAMES[mo - 1]} ${y}`,
+        year: y,
+        month: mo,
+        income: [],
+        allocations: [],
+        dailyExpenses: []
+      };
+      state.months.push(targetMonth);
+      sortMonthsChronologically();
+    }
+    if (!Array.isArray(targetMonth.income)) targetMonth.income = [];
+    if (!Array.isArray(targetMonth.allocations)) targetMonth.allocations = [];
+    if (!Array.isArray(targetMonth.dailyExpenses)) targetMonth.dailyExpenses = [];
+    return targetMonth;
+  }
+
+  async function restoreTrashItem(trashId) {
+    const idx = state.trash.findIndex((t) => t.trashId === trashId);
+    if (idx === -1) return false;
+    const entry = state.trash[idx];
+    const p = entry.payload || {};
+
+    try {
+      if (entry.kind === 'month' && p.month) {
+        const monthCopy = JSON.parse(JSON.stringify(p.month));
+        const existingIdx = state.months.findIndex((m) => m.id === monthCopy.id);
+        if (existingIdx !== -1) {
+          state.months[existingIdx] = monthCopy;
+        } else {
+          state.months.push(monthCopy);
+        }
+        sortMonthsChronologically();
+        state.selectedMonthId = monthCopy.id;
+        state.trash.splice(idx, 1);
+        saveTrashLocal();
+        saveState();
+      } else if ((entry.kind === 'cashflow_income' || entry.kind === 'cashflow_allocation') && p.item) {
+        const section = entry.kind === 'cashflow_income' ? 'income' : 'allocations';
+        const targetMonth = findOrRecreateMonthForRestore(p);
+        const itemCopy = JSON.parse(JSON.stringify(p.item));
+        const list = targetMonth[section];
+        const dupIdx = list.findIndex((x) => x.id === itemCopy.id);
+        if (dupIdx !== -1) {
+          list[dupIdx] = itemCopy;
+        } else {
+          const insertAt = typeof p.originalIndex === 'number' && p.originalIndex >= 0
+            ? Math.min(p.originalIndex, list.length)
+            : list.length;
+          list.splice(insertAt, 0, itemCopy);
+        }
+        state.trash.splice(idx, 1);
+        saveTrashLocal();
+        saveState();
+      } else if (entry.kind === 'cashflow_daily' && p.item) {
+        const targetMonth = findOrRecreateMonthForRestore(p);
+        const dailyCopy = JSON.parse(JSON.stringify(p.item));
+        const list = targetMonth.dailyExpenses;
+        const dupIdx = list.findIndex((x) => x.id === dailyCopy.id);
+        if (dupIdx !== -1) {
+          list[dupIdx] = dailyCopy;
+        } else {
+          const insertAt = typeof p.originalIndex === 'number' && p.originalIndex >= 0
+            ? Math.min(p.originalIndex, list.length)
+            : list.length;
+          list.splice(insertAt, 0, dailyCopy);
+        }
+        state.trash.splice(idx, 1);
+        saveTrashLocal();
+        saveState();
+      } else if (entry.kind === 'initial_asset' && p.item) {
+        if (!state.initialAssets || !Array.isArray(state.initialAssets.assets)) {
+          state.initialAssets = createDefaultInitialAssets();
+        }
+        const itemCopy = JSON.parse(JSON.stringify(p.item));
+        const list = state.initialAssets.assets;
+        const dupIdx = list.findIndex((x) => x.id === itemCopy.id);
+        if (dupIdx !== -1) {
+          list[dupIdx] = itemCopy;
+        } else {
+          const insertAt = typeof p.originalIndex === 'number' && p.originalIndex >= 0
+            ? Math.min(p.originalIndex, list.length)
+            : list.length;
+          list.splice(insertAt, 0, itemCopy);
+        }
+        state.trash.splice(idx, 1);
+        saveTrashLocal();
+        saveState();
+      } else if (entry.kind === 'asset_tx' && p.tx) {
+        if (!window.AssetJournalStore || typeof window.AssetJournalStore.restoreTransaction !== 'function') {
+          return false;
+        }
+        const res = await window.AssetJournalStore.restoreTransaction(p.tx);
+        if (!res || !res.ok) return false;
+        state.trash.splice(idx, 1);
+        saveTrashBin();
+      } else {
+        return false;
+      }
+
+      renderAll();
+      if (state.activeTab === 'asset-detail' && window.AssetDetailUI) {
+        window.AssetDetailUI.render();
+      }
+      showToast(`Dipulihkan: ${entry.title}`, { force: true, duration: 3200 });
+      return true;
+    } catch (err) {
+      console.warn('Gagal memulihkan item dari Sampah:', err);
+      return false;
+    }
+  }
+
+  function deleteTrashItemPermanently(trashId) {
+    const beforeLen = state.trash.length;
+    state.trash = state.trash.filter((t) => t.trashId !== trashId);
+    if (state.trash.length !== beforeLen) {
+      saveTrashBin();
+      if (state.activeTab === 'data') renderDataTab();
+      showToast('Item dihapus permanen', { force: true, duration: 2800 });
+    }
+  }
+
+  function emptyTrashBin() {
+    state.trash = [];
+    saveTrashBin();
+    if (state.activeTab === 'data') renderDataTab();
+    showToast('Sampah berhasil dikosongkan', { force: true, duration: 2800 });
+  }
+
+  function handleAssetTxDeleted(txSnapshot, meta = {}) {
+    if (!txSnapshot) return;
+    const assetName = meta.assetName || txSnapshot.asset_name || 'Aset';
+    const actionText = meta.actionText || (txSnapshot.action_type === 'buy' ? 'Beli' : (txSnapshot.action_type === 'sell' ? 'Jual' : 'Dividen/Kupon'));
+    const tickerStr = txSnapshot.ticker && !meta.isEmergency && !meta.isWithdraw ? ` ${txSnapshot.ticker}` : '';
+    const title = `${actionText}${tickerStr}`.trim();
+    const cleanNote = (window.AssetJournalStore && typeof window.AssetJournalStore.stripInternalTags === 'function')
+      ? window.AssetJournalStore.stripInternalTags(txSnapshot.note || '')
+      : String(txSnapshot.note || '').trim();
+    const datePart = txSnapshot.tx_date || '';
+    const subtitle = cleanNote ? `${datePart} • ${cleanNote}` : datePart;
+    const hasUsd = Number(txSnapshot.total_usd) > 0 && (txSnapshot.currency === 'USD' || assetName === 'US Stock' || assetName === 'US ETF' || assetName === 'USD Cash');
+
+    const trashRec = addToTrash({
+      kind: 'asset_tx',
+      badge: assetName,
+      title,
+      subtitle,
+      amountIdr: Number(txSnapshot.total_idr) || 0,
+      amountUsd: hasUsd ? Number(txSnapshot.total_usd) : null,
+      currency: hasUsd ? 'USD' : 'IDR',
+      payload: { tx: txSnapshot }
+    });
+
+    if (trashRec) {
+      showToast(`${title} (${assetName}) dipindahkan ke Sampah`, {
+        actionLabel: 'Urungkan',
+        onAction: () => restoreTrashItem(trashRec.trashId),
+        duration: 7000
+      });
+    }
+  }
+
+  // ==========================================================================
   // Supabase Auth, Cloud Sync, Auto-Migration & Realtime
   // ==========================================================================
 
@@ -756,6 +1056,10 @@
           try {
             localStorage.setItem(ANALYTICS_PREFS_STORAGE_KEY, JSON.stringify(rPrefs));
           } catch (err) {}
+        }
+        if (remoteSettings.initial_assets && Array.isArray(remoteSettings.initial_assets.trashBin)) {
+          state.trash = normalizeTrashList(remoteSettings.initial_assets.trashBin);
+          saveTrashLocal();
         }
         state.hideBalance = Boolean(remoteSettings.hide_balance);
         const yr = parseInt(remoteSettings.sim_years, 10);
@@ -836,6 +1140,7 @@
         saveRateTargetPct: state.analytics.saveRateTargetPct,
         runwayTargetMonths: state.analytics.runwayTargetMonths
       });
+      normalizedInitForCloud.trashBin = normalizeTrashList(state.trash);
       const settingsPayload = {
         user_id: userId,
         initial_assets: normalizedInitForCloud,
@@ -1101,6 +1406,7 @@
     // Reset local device state so private financial data isn't left behind on shared devices
     isApplyingRemote = true;
     clearUndoHistory();
+    clearTrashLocal();
     try {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(HIDE_BALANCE_STORAGE_KEY);
@@ -2006,8 +2312,67 @@
   // Toast Helper
   // ==========================================================================
 
-  function showToast() {
-    // Toast notifications disabled
+  let activeToastTimer = null;
+
+  function dismissToast() {
+    if (activeToastTimer) {
+      clearTimeout(activeToastTimer);
+      activeToastTimer = null;
+    }
+    const existing = document.getElementById('app-undo-toast');
+    if (existing) {
+      existing.classList.remove('is-visible');
+      setTimeout(() => {
+        if (existing.parentNode) existing.parentNode.removeChild(existing);
+      }, 220);
+    }
+  }
+
+  function showToast(message, opts = {}) {
+    if (!message) return;
+    // Show floating toast for Undo/action toasts and explicit trash feedback
+    const hasAction = Boolean(opts && opts.actionLabel && typeof opts.onAction === 'function');
+    if (!hasAction && !(opts && opts.force)) return;
+
+    dismissToast();
+
+    const duration = Math.max(1800, Number(opts.duration) || (hasAction ? 7000 : 3000));
+    const toastEl = document.createElement('div');
+    toastEl.id = 'app-undo-toast';
+    toastEl.className = 'app-undo-toast';
+    toastEl.setAttribute('role', 'status');
+    toastEl.setAttribute('aria-live', 'polite');
+
+    toastEl.innerHTML = `
+      <div class="app-undo-toast-body">
+        <span class="app-undo-toast-msg">${escapeHtml(String(message))}</span>
+        ${hasAction ? `<button type="button" class="app-undo-toast-btn" id="app-undo-toast-action">${escapeHtml(opts.actionLabel)}</button>` : ''}
+      </div>
+      ${hasAction ? `<div class="app-undo-toast-bar"><div class="app-undo-toast-bar-fill" style="animation-duration:${duration}ms"></div></div>` : ''}
+    `;
+
+    document.body.appendChild(toastEl);
+    requestAnimationFrame(() => {
+      toastEl.classList.add('is-visible');
+    });
+
+    if (hasAction) {
+      const actionBtn = toastEl.querySelector('#app-undo-toast-action');
+      if (actionBtn) {
+        actionBtn.addEventListener('click', () => {
+          dismissToast();
+          try {
+            opts.onAction();
+          } catch (err) {
+            console.warn('Toast action error:', err);
+          }
+        });
+      }
+    }
+
+    activeToastTimer = setTimeout(() => {
+      dismissToast();
+    }, duration);
   }
 
   // ==========================================================================
@@ -4053,12 +4418,24 @@
               <h2 class="mc-title">${escapeHtml(month.label)}</h2>
             </div>
             <div class="mc-actions">
-              <button class="icon-btn" title="Kelola Bulan" data-action="manage-month" data-month-id="${escapeHtml(month.id)}" aria-label="Kelola bulan ${escapeHtml(month.label)}">
+              <button type="button" class="icon-btn mc-more-btn" title="Opsi Bulan" data-action="toggle-month-menu" data-month-id="${escapeHtml(month.id)}" aria-label="Opsi bulan ${escapeHtml(month.label)}" aria-haspopup="menu" aria-expanded="${state.openMonthMenuId === month.id ? 'true' : 'false'}">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
               </button>
-              <button class="icon-btn danger" title="Hapus Bulan" data-action="delete-month" data-month-id="${escapeHtml(month.id)}" aria-label="Hapus bulan ${escapeHtml(month.label)}">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-              </button>
+              <div class="mc-dropdown${state.openMonthMenuId === month.id ? ' is-open' : ''}" data-month-menu="${escapeHtml(month.id)}" role="menu">
+                <button type="button" class="mc-dropdown-item" role="menuitem" data-action="manage-month" data-month-id="${escapeHtml(month.id)}">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                  <span>Kelola / Ubah Bulan</span>
+                </button>
+                <button type="button" class="mc-dropdown-item" role="menuitem" data-action="duplicate-month" data-month-id="${escapeHtml(month.id)}">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span>Duplikasi Bulan</span>
+                </button>
+                <div class="mc-dropdown-divider" role="separator"></div>
+                <button type="button" class="mc-dropdown-item is-danger" role="menuitem" data-action="delete-month" data-month-id="${escapeHtml(month.id)}">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                  <span>Hapus Bulan</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -5871,14 +6248,134 @@
     `;
   }
 
+  function getTrashBadgeClass(item) {
+    if (!item) return 'is-neutral';
+    if (item.kind === 'month') return 'is-blue';
+    if (item.kind === 'asset_tx') {
+      const b = String(item.badge || '').toLowerCase();
+      if (b.includes('saham') || b.includes('us') || b.includes('btc')) return 'is-indigo';
+      if (b.includes('bonds') || b.includes('rdpu') || b.includes('gold')) return 'is-amber';
+      if (b.includes('darurat')) return 'is-teal';
+      return 'is-emerald';
+    }
+    if (item.kind === 'initial_asset') return 'is-emerald';
+    return 'is-slate';
+  }
+
+  function renderTrashView() {
+    const root = document.getElementById('view-data');
+    const items = Array.isArray(state.trash) ? state.trash : [];
+    const count = items.length;
+
+    const listHtml = count === 0
+      ? `
+        <div class="trash-empty-state">
+          <div class="trash-empty-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          </div>
+          <h3>Sampah Kosong</h3>
+          <p>Bulan Cashflow atau transaksi yang Anda hapus akan tersimpan sementara di sini (maks. ${TRASH_MAX_ITEMS} item terakhir) agar mudah dipulihkan.</p>
+        </div>
+      `
+      : `
+        <div class="trash-list">
+          ${items.map((item) => {
+            const badgeCls = getTrashBadgeClass(item);
+            const nominalText = formatTrashNominal(item);
+            const timeText = formatTrashTimestamp(item.deletedAt);
+            return `
+              <article class="trash-item-card" data-trash-id="${escapeHtml(item.trashId)}">
+                <div class="trash-item-top">
+                  <span class="trash-type-badge ${badgeCls}">${escapeHtml(item.badge)}</span>
+                  <span class="trash-item-time">${escapeHtml(timeText)}</span>
+                </div>
+                <div class="trash-item-mid">
+                  <div class="trash-item-info">
+                    <h4 class="trash-item-title">${escapeHtml(item.title)}</h4>
+                    ${item.subtitle ? `<p class="trash-item-sub">${escapeHtml(item.subtitle)}</p>` : ''}
+                  </div>
+                  <div class="trash-item-amount tabular">${escapeHtml(nominalText)}</div>
+                </div>
+                <div class="trash-item-actions">
+                  <button type="button" class="trash-btn-restore" data-action="restore-trash-item" data-trash-id="${escapeHtml(item.trashId)}">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                    <span>Pulihkan</span>
+                  </button>
+                  <button type="button" class="trash-btn-perm-del" data-action="perm-delete-trash-item" data-trash-id="${escapeHtml(item.trashId)}">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                    <span>Hapus Permanen</span>
+                  </button>
+                </div>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      `;
+
+    root.innerHTML = `
+      <div class="stack-md">
+        <section class="card trash-page-card">
+          <div class="trash-page-head">
+            <div class="trash-page-head-left">
+              <button type="button" class="icon-btn trash-back-btn" data-action="close-trash-view" aria-label="Kembali ke Akun">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <div>
+                <div class="trash-title-row">
+                  <h2 class="section-title">Sampah (Riwayat Hapus)</h2>
+                  <span class="trash-quota-pill tabular">${count}/${TRASH_MAX_ITEMS}</span>
+                </div>
+                <p class="trash-page-sub">Maksimal ${TRASH_MAX_ITEMS} item terakhir yang dihapus</p>
+              </div>
+            </div>
+            <button type="button" class="btn-danger-soft trash-empty-btn" data-action="empty-trash" ${count === 0 ? 'disabled' : ''}>
+              Kosongkan Sampah
+            </button>
+          </div>
+
+          <div class="trash-info-banner">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            <span>Item di Sampah tidak dihitung dalam Total Aset, Sisa Kas, maupun Statistik. Jika melebihi ${TRASH_MAX_ITEMS} item, item terlama otomatis dihapus permanen.</span>
+          </div>
+
+          ${listHtml}
+        </section>
+      </div>
+    `;
+  }
+
   function renderDataTab() {
+    if (state.accountSubView === 'trash') {
+      renderTrashView();
+      return;
+    }
+
     const root = document.getElementById('view-data');
     const storageBytes = new Blob([localStorage.getItem(STORAGE_KEY) || '']).size;
     const kb = (storageBytes / 1024).toFixed(1);
+    const trashCount = Array.isArray(state.trash) ? state.trash.length : 0;
 
     root.innerHTML = `
       <div class="stack-md">
         ${renderAuthCard()}
+
+        <section class="card trash-menu-card">
+          <button type="button" class="trash-menu-trigger" data-action="open-trash-view">
+            <div class="trash-menu-left">
+              <span class="trash-menu-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+              </span>
+              <div class="trash-menu-copy">
+                <div class="trash-menu-title-row">
+                  <h4>Sampah (Riwayat Hapus)</h4>
+                  <span class="trash-quota-pill${trashCount > 0 ? ' is-active' : ''} tabular">${trashCount}/${TRASH_MAX_ITEMS}</span>
+                </div>
+                <p>Pulihkan bulan Cashflow atau transaksi yang terhapus (maks. ${TRASH_MAX_ITEMS} item terakhir).</p>
+              </div>
+            </div>
+            <svg class="trash-menu-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </section>
 
         <section class="card">
           <div class="section-head">
@@ -6578,10 +7075,44 @@
     const delBtn = document.getElementById('btn-delete-item');
     if (delBtn) {
       delBtn.addEventListener('click', () => {
-        const targetItem = isInitialAsset
-          ? state.initialAssets.assets.find((i) => i.id === itemId)
-          : month[section].find((i) => i.id === itemId);
-        const itemLabel = targetItem && targetItem.name ? targetItem.name : (isInitialAsset ? 'Aset awal' : 'Pos');
+        const listRef = isInitialAsset ? state.initialAssets.assets : month[section];
+        const origIdx = listRef.findIndex((i) => i.id === itemId);
+        const targetItem = origIdx !== -1 ? listRef[origIdx] : null;
+        if (!targetItem) return;
+
+        const itemLabel = targetItem.name ? targetItem.name : (isInitialAsset ? 'Aset awal' : 'Pos');
+        const itemSnapshot = JSON.parse(JSON.stringify(targetItem));
+        const typeLabelMap = {
+          investment: 'Investasi',
+          emergency: 'Dana Darurat',
+          expense: 'Pengeluaran'
+        };
+        const trashRec = isInitialAsset
+          ? addToTrash({
+              kind: 'initial_asset',
+              badge: 'Aset Awal',
+              title: itemLabel,
+              subtitle: `Aset Awal (${typeLabelMap[itemSnapshot.type] || 'Investasi'})${itemSnapshot.note ? ' • ' + itemSnapshot.note : ''}`,
+              amountIdr: Number(itemSnapshot.amount) || 0,
+              payload: { item: itemSnapshot, originalIndex: origIdx }
+            })
+          : addToTrash({
+              kind: section === 'income' ? 'cashflow_income' : 'cashflow_allocation',
+              badge: 'Cashflow',
+              title: itemLabel,
+              subtitle: `${section === 'income' ? 'Income' : ('Alokasi ' + (typeLabelMap[itemSnapshot.type] || ''))} • ${month.label}${itemSnapshot.note ? ' • ' + itemSnapshot.note : ''}`,
+              amountIdr: Number(itemSnapshot.amount) || 0,
+              payload: {
+                monthId: month.id,
+                monthLabel: month.label,
+                monthYear: month.year,
+                monthNum: month.month,
+                section,
+                item: itemSnapshot,
+                originalIndex: origIdx
+              }
+            });
+
         pushUndoSnapshot(`Hapus ${itemLabel}`);
         if (isInitialAsset) {
           state.initialAssets.assets = state.initialAssets.assets.filter((i) => i.id !== itemId);
@@ -6591,9 +7122,12 @@
         saveState();
         closeModal();
         renderAll();
-        showToast(isInitialAsset ? 'Aset awal berhasil dihapus' : 'Pos berhasil dihapus', {
+        showToast(`${itemLabel} dipindahkan ke Sampah`, {
           actionLabel: 'Urungkan',
-          onAction: () => performUndo(),
+          onAction: () => {
+            if (trashRec) restoreTrashItem(trashRec.trashId);
+            else performUndo();
+          },
           duration: 7000
         });
       });
@@ -7135,16 +7669,39 @@
     const delBtn = document.getElementById('btn-delete-daily');
     if (delBtn) {
       delBtn.addEventListener('click', () => {
-        const targetDaily = month.dailyExpenses.find((d) => d.id === dailyId);
-        const dailyLabel = targetDaily && targetDaily.category ? targetDaily.category : 'Pengeluaran harian';
+        const origIdx = month.dailyExpenses.findIndex((d) => d.id === dailyId);
+        const targetDaily = origIdx !== -1 ? month.dailyExpenses[origIdx] : null;
+        if (!targetDaily) return;
+
+        const dailyLabel = targetDaily.category ? targetDaily.category : 'Pengeluaran harian';
+        const dailySnapshot = JSON.parse(JSON.stringify(targetDaily));
+        const trashRec = addToTrash({
+          kind: 'cashflow_daily',
+          badge: 'Cashflow',
+          title: dailyLabel,
+          subtitle: `Pengeluaran Harian • ${dailySnapshot.date || month.label}${dailySnapshot.note ? ' • ' + dailySnapshot.note : ''}`,
+          amountIdr: Number(dailySnapshot.amount) || 0,
+          payload: {
+            monthId: month.id,
+            monthLabel: month.label,
+            monthYear: month.year,
+            monthNum: month.month,
+            item: dailySnapshot,
+            originalIndex: origIdx
+          }
+        });
+
         pushUndoSnapshot(`Hapus ${dailyLabel}`);
         month.dailyExpenses = month.dailyExpenses.filter((d) => d.id !== dailyId);
         saveState();
         closeModal();
         renderAll();
-        showToast('Pengeluaran dihapus & Sisa Kas diperbarui', {
+        showToast(`${dailyLabel} dipindahkan ke Sampah`, {
           actionLabel: 'Urungkan',
-          onAction: () => performUndo(),
+          onAction: () => {
+            if (trashRec) restoreTrashItem(trashRec.trashId);
+            else performUndo();
+          },
           duration: 7000
         });
       });
@@ -7352,11 +7909,31 @@
   // Event Delegation & Boot
   // ==========================================================================
 
+  function closeOpenMonthMenus() {
+    if (!state.openMonthMenuId) return;
+    state.openMonthMenuId = null;
+    document.querySelectorAll('.mc-dropdown.is-open').forEach((el) => el.classList.remove('is-open'));
+    document.querySelectorAll('.mc-more-btn[aria-expanded="true"]').forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+  }
+
   function setupEvents() {
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && state.openMonthMenuId) {
+        closeOpenMonthMenus();
+      }
+    });
+
     document.addEventListener('click', (e) => {
+      if (state.openMonthMenuId && !e.target.closest('.mc-actions')) {
+        closeOpenMonthMenus();
+      }
+
       // Tab navigation
       const tabBtn = e.target.closest('[data-tab]');
       if (tabBtn) {
+        if (tabBtn.dataset.tab === 'data') {
+          state.accountSubView = 'main';
+        }
         navigateToTab(tabBtn.dataset.tab);
         return;
       }
@@ -7476,27 +8053,104 @@
         const mId = actionEl.dataset.monthId;
         state.expandedDailyMonths[mId] = !state.expandedDailyMonths[mId];
         renderCashflow();
+      } else if (action === 'toggle-month-menu') {
+        const mId = actionEl.dataset.monthId;
+        const willOpen = state.openMonthMenuId !== mId;
+        closeOpenMonthMenus();
+        if (willOpen) {
+          state.openMonthMenuId = mId;
+          const menuEl = document.querySelector(`.mc-dropdown[data-month-menu="${CSS.escape(mId)}"]`);
+          if (menuEl) menuEl.classList.add('is-open');
+          actionEl.setAttribute('aria-expanded', 'true');
+        }
       } else if (action === 'manage-month') {
+        closeOpenMonthMenus();
         openManageMonthModal(actionEl.dataset.monthId);
+      } else if (action === 'duplicate-month') {
+        closeOpenMonthMenus();
+        const mId = actionEl.dataset.monthId;
+        const month = state.months.find((x) => x.id === mId);
+        if (!month) return;
+        const current = resolveMonthYear(month);
+        const startM = current.month === 12 ? 1 : current.month + 1;
+        const startY = current.month === 12 ? current.year + 1 : current.year;
+        const nextSlot = findNextAvailableMonthYear(startM, startY);
+        const dupLabel = `${MONTH_NAMES[nextSlot.month - 1]} ${nextSlot.year}`;
+        pushUndoSnapshot(`Duplikasi ${dupLabel}`);
+        const copy = {
+          id: `${nextSlot.year}-${String(nextSlot.month).padStart(2, '0')}_${Date.now().toString(36).slice(-3)}`,
+          label: dupLabel,
+          year: nextSlot.year,
+          month: nextSlot.month,
+          income: month.income.map((i) => ({ ...i, id: uid() })),
+          allocations: month.allocations.map((a) => ({ ...a, id: uid() })),
+          dailyExpenses: []
+        };
+        state.months.push(copy);
+        sortMonthsChronologically();
+        state.selectedMonthId = copy.id;
+        saveState();
+        renderAll();
+        scrollCashflowToMonth(copy.id);
+        showToast(`Diduplikasi ke ${dupLabel}`, { force: true, duration: 2800 });
       } else if (action === 'delete-month') {
+        closeOpenMonthMenus();
         const mId = actionEl.dataset.monthId;
         const m = state.months.find((x) => x.id === mId);
         if (!m) return;
+        const met = computeMonthMetrics(m);
+        const incCount = Array.isArray(m.income) ? m.income.filter((i) => (Number(i.amount) || 0) > 0).length : 0;
+        const allocCount = Array.isArray(m.allocations) ? m.allocations.filter((a) => (Number(a.amount) || 0) > 0).length : 0;
+        const dailyCount = Array.isArray(m.dailyExpenses) ? m.dailyExpenses.length : 0;
+        const incDisp = maskOverviewMoney(formatRp(met.totalIncome));
+        const expDisp = maskOverviewMoney(formatRp(met.totalExpenses));
+        const invDisp = maskOverviewMoney(formatRp(met.totalInvested));
+        const netDisp = maskOverviewMoney(formatRp(met.netCash));
+
         openModal(`
           <div class="sheet-handle"></div>
           <div class="sheet-head">
-            <h3 class="sheet-title">Hapus ${escapeHtml(m.label)}?</h3>
-            <button class="icon-btn" data-action="close-modal">&times;</button>
+            <h3 class="sheet-title">Hapus Bulan ${escapeHtml(m.label)}?</h3>
+            <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
           </div>
-          <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;">
-            Seluruh data income dan alokasi dana pada bulan <strong>${escapeHtml(m.label)}</strong> akan dihapus dari perangkat ini. Anda masih bisa mengembalikannya dengan tombol <strong>Urungkan</strong> atau <strong>Ctrl+Z</strong>.
+          <p style="margin:0 0 10px;color:var(--ink-secondary);font-size:13.5px;line-height:1.5;">
+            Bulan <strong>${escapeHtml(m.label)}</strong> beserta seluruh catatannya akan dipindahkan ke <strong>Sampah (Riwayat Hapus)</strong> dan dapat dipulihkan kembali kapan saja.
           </p>
+          <div class="del-month-summary">
+            <div class="del-month-summary-row">
+              <span>Total Income (${incCount} pos)</span>
+              <strong class="tabular">${escapeHtml(incDisp)}</strong>
+            </div>
+            <div class="del-month-summary-row">
+              <span>Pengeluaran (${dailyCount} harian)</span>
+              <strong class="tabular">${escapeHtml(expDisp)}</strong>
+            </div>
+            <div class="del-month-summary-row">
+              <span>Diinvestasikan (${allocCount} alokasi)</span>
+              <strong class="tabular">${escapeHtml(invDisp)}</strong>
+            </div>
+            <div class="del-month-summary-row is-total">
+              <span>Sisa Kas</span>
+              <strong class="tabular">${escapeHtml(netDisp)}</strong>
+            </div>
+          </div>
           <div class="sheet-footer">
             <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
-            <button type="button" class="btn-danger-soft" id="confirm-del-month" style="flex:1">Ya, Hapus Bulan</button>
+            <button type="button" class="btn-danger-solid" id="confirm-del-month" style="flex:1">Pindahkan ke Sampah</button>
           </div>
         `);
         document.getElementById('confirm-del-month').addEventListener('click', () => {
+          const monthSnapshot = JSON.parse(JSON.stringify(m));
+          const summarySub = `${incCount} income • ${allocCount} alokasi • ${dailyCount} harian`;
+          const trashRec = addToTrash({
+            kind: 'month',
+            badge: 'Bulan Cashflow',
+            title: m.label,
+            subtitle: summarySub,
+            amountIdr: Number(met.totalIncome) || 0,
+            payload: { month: monthSnapshot }
+          });
+
           pushUndoSnapshot(`Hapus ${m.label}`);
           state.months = state.months.filter((x) => x.id !== mId);
           if (state.selectedMonthId === mId) {
@@ -7505,11 +8159,70 @@
           saveState();
           closeModal();
           renderAll();
-          showToast(`${m.label} dihapus`, {
+          showToast(`${m.label} dipindahkan ke Sampah`, {
             actionLabel: 'Urungkan',
-            onAction: () => performUndo(),
-            duration: 8000
+            onAction: () => {
+              if (trashRec) restoreTrashItem(trashRec.trashId);
+              else performUndo();
+            },
+            duration: 7000
           });
+        });
+      } else if (action === 'open-trash-view') {
+        state.accountSubView = 'trash';
+        renderDataTab();
+      } else if (action === 'close-trash-view') {
+        state.accountSubView = 'main';
+        renderDataTab();
+      } else if (action === 'restore-trash-item') {
+        const trashId = actionEl.dataset.trashId;
+        if (trashId) {
+          actionEl.disabled = true;
+          restoreTrashItem(trashId);
+        }
+      } else if (action === 'perm-delete-trash-item') {
+        const trashId = actionEl.dataset.trashId;
+        const target = state.trash.find((t) => t.trashId === trashId);
+        if (!target) return;
+        const nomText = formatTrashNominal(target);
+        openModal(`
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <h3 class="sheet-title">Hapus Permanen?</h3>
+            <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
+          </div>
+          <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;line-height:1.5;">
+            Item <strong>${escapeHtml(target.title)}</strong> (${escapeHtml(target.badge)}) senilai <strong class="tabular">${escapeHtml(nomText)}</strong> akan dihapus secara permanen dan tidak bisa dipulihkan lagi.
+          </p>
+          <div class="sheet-footer">
+            <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+            <button type="button" class="btn-danger-solid" id="confirm-perm-del-trash" style="flex:1">Hapus Permanen</button>
+          </div>
+        `);
+        document.getElementById('confirm-perm-del-trash').addEventListener('click', () => {
+          closeModal();
+          deleteTrashItemPermanently(trashId);
+        });
+      } else if (action === 'empty-trash') {
+        if (!state.trash.length) return;
+        const cnt = state.trash.length;
+        openModal(`
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <h3 class="sheet-title">Kosongkan Sampah?</h3>
+            <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
+          </div>
+          <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;line-height:1.5;">
+            Seluruh <strong>${cnt} item</strong> di dalam Sampah akan dihapus secara permanen dan tidak bisa dipulihkan kembali.
+          </p>
+          <div class="sheet-footer">
+            <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+            <button type="button" class="btn-danger-solid" id="confirm-empty-trash" style="flex:1">Ya, Kosongkan Sampah</button>
+          </div>
+        `);
+        document.getElementById('confirm-empty-trash').addEventListener('click', () => {
+          closeModal();
+          emptyTrashBin();
         });
       } else if (action === 'export-json') {
         exportJSON();
@@ -8014,6 +8727,7 @@
     loadState();
     loadEquitySnapshots();
     loadUndoHistory();
+    loadTrashBin();
     loadSimPrefs();
     loadAnalyticsPrefs();
     loadFxCache();
@@ -8058,6 +8772,7 @@
         getAssetAllocationHistory,
         getEmergencyContext: getEmergencyFundDetailContext,
         openRunwayTargetModal: () => openAnalyticsTargetModal('runway'),
+        onAssetTxDeleted: handleAssetTxDeleted,
         onBackToHome: () => {
           navigateBackToHome();
         }
