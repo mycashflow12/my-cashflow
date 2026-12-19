@@ -22,6 +22,30 @@
     return 'id_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
   }
 
+  function createDefaultIncomeItems(useSeedIds = false) {
+    return [
+      { id: useSeedIds ? 's1_inc_1' : uid(), name: 'Gaji Bulanan', amount: 0, note: '' },
+      { id: useSeedIds ? 's1_inc_2' : uid(), name: 'Bonus', amount: 0, note: '' },
+      { id: useSeedIds ? 's1_inc_3' : uid(), name: 'Side', amount: 0, note: '' }
+    ];
+  }
+
+  function createDefaultAllocationItems(useSeedIds = false) {
+    return [
+      { id: useSeedIds ? 's1_al_1' : uid(), name: 'Tempat Tinggal', amount: 0, type: 'expense', note: '' },
+      { id: useSeedIds ? 's1_al_2' : uid(), name: 'Lifestyle & Hobi', amount: 0, type: 'expense', note: '' },
+      { id: useSeedIds ? 's1_al_3' : uid(), name: 'Rupiah (IDR)', amount: 0, type: 'emergency', note: '' },
+      { id: useSeedIds ? 's1_al_4' : uid(), name: 'USD Cash', amount: 0, type: 'emergency', note: '' },
+      { id: useSeedIds ? 's1_al_5' : uid(), name: 'RDPU', amount: 0, type: 'investment', note: '' },
+      { id: useSeedIds ? 's1_al_6' : uid(), name: 'Bonds', amount: 0, type: 'investment', note: '' },
+      { id: useSeedIds ? 's1_al_7' : uid(), name: 'Gold', amount: 0, type: 'investment', note: '' },
+      { id: useSeedIds ? 's1_al_8' : uid(), name: 'Saham ID', amount: 0, type: 'investment', note: '' },
+      { id: useSeedIds ? 's1_al_9' : uid(), name: 'US ETF', amount: 0, type: 'investment', note: '' },
+      { id: useSeedIds ? 's1_al_10' : uid(), name: 'US Stock', amount: 0, type: 'investment', note: '' },
+      { id: useSeedIds ? 's1_al_11' : uid(), name: 'BTC', amount: 0, type: 'investment', note: '' }
+    ];
+  }
+
   function createSeedData() {
     const now = new Date();
     const curYear = now.getFullYear();
@@ -34,20 +58,8 @@
         label,
         year: curYear,
         month: curMonth,
-        income: [
-          { id: 's1_inc_1', name: 'Gaji Bulanan', amount: 5000000, note: '' },
-          { id: 's1_inc_2', name: 'Bonus', amount: 500000, note: '' },
-          { id: 's1_inc_3', name: 'Side', amount: 0, note: '' }
-        ],
-        allocations: [
-          { id: 's1_al_1', name: 'Tempat Tinggal', amount: 1000000, type: 'expense', note: '' },
-          { id: 's1_al_2', name: 'Lifestyle & Hobi', amount: 500000, type: 'expense', note: '' },
-          { id: 's1_al_3', name: 'Rupiah (IDR)', amount: 500000, type: 'emergency', note: '' },
-          { id: 's1_al_4', name: 'USD Cash', amount: 250000, type: 'emergency', note: '' },
-          { id: 's1_al_5', name: 'US ETF', amount: 500000, type: 'investment', note: '' },
-          { id: 's1_al_6', name: 'Saham ID', amount: 1500000, type: 'investment', note: '' },
-          { id: 's1_al_7', name: 'BTC', amount: 200000, type: 'investment', note: '' }
-        ],
+        income: createDefaultIncomeItems(true),
+        allocations: createDefaultAllocationItems(true),
         dailyExpenses: []
       }
     ];
@@ -1033,13 +1045,20 @@
     if (Array.isArray(m.dailyExpenses) && m.dailyExpenses.length > 0) return false;
     const inc = Array.isArray(m.income) ? m.income : [];
     const alloc = Array.isArray(m.allocations) ? m.allocations : [];
-    if (inc.length !== 3 || alloc.length !== 7) return false;
-    return (
-      inc[0] && inc[0].id === 's1_inc_1' && Number(inc[0].amount) === 5000000 &&
-      inc[1] && inc[1].id === 's1_inc_2' && Number(inc[1].amount) === 500000 &&
-      alloc[0] && alloc[0].id === 's1_al_1' && Number(alloc[0].amount) === 1000000 &&
-      alloc[6] && alloc[6].id === 's1_al_7' && Number(alloc[6].amount) === 200000
-    );
+    const isNewDefaultSeed = inc.length === 3
+      && alloc.length === 11
+      && inc[0] && inc[0].id === 's1_inc_1'
+      && alloc[0] && alloc[0].id === 's1_al_1'
+      && alloc[10] && alloc[10].id === 's1_al_11'
+      && inc.every((it) => (Number(it && it.amount) || 0) === 0 && !(it && it.note))
+      && alloc.every((it) => (Number(it && it.amount) || 0) === 0 && !(it && it.note));
+    const isLegacySeed = inc.length === 3
+      && alloc.length === 7
+      && inc[0] && inc[0].id === 's1_inc_1' && Number(inc[0].amount) === 5000000
+      && inc[1] && inc[1].id === 's1_inc_2' && Number(inc[1].amount) === 500000
+      && alloc[0] && alloc[0].id === 's1_al_1' && Number(alloc[0].amount) === 1000000
+      && alloc[6] && alloc[6].id === 's1_al_7' && Number(alloc[6].amount) === 200000;
+    return isNewDefaultSeed || isLegacySeed;
   }
 
   function mapRemoteMonthToLocal(row) {
@@ -1098,6 +1117,9 @@
         if (!stillExists) {
           state.selectedMonthId = getDefaultCashflowTargetId();
         }
+      } else if (!Array.isArray(state.months) || state.months.length === 0) {
+        state.months = createSeedData();
+        state.selectedMonthId = getDefaultCashflowTargetId();
       }
 
       try {
@@ -1270,8 +1292,14 @@
           showToast('Data cloud sudah terbaru');
         }
       } else {
-        // Cloud is empty: migrate existing local data (or initialize with current state)
+        // Cloud is empty: migrate existing local data (or initialize with default template)
         const hadRealLocalData = !isLocalDataUntouchedSeed();
+        if (!Array.isArray(state.months) || state.months.length === 0) {
+          state.months = createSeedData();
+          state.selectedMonthId = getDefaultCashflowTargetId();
+          saveState();
+          renderAll();
+        }
         await pushStateToCloud({
           toast: hadRealLocalData
             ? 'Data lokal Anda berhasil dimigrasi ke cloud'
@@ -7604,20 +7632,8 @@
       const copyAmt = document.getElementById('m-copy-amounts').checked;
 
       const newId = `${yNum}-${String(mNum).padStart(2, '0')}_${Date.now().toString(36).slice(-3)}`;
-      let income = [
-        { id: uid(), name: 'Gaji Bulanan', amount: 0, note: '' },
-        { id: uid(), name: 'Bonus', amount: 0, note: '' },
-        { id: uid(), name: 'Side', amount: 0, note: '' }
-      ];
-      let allocations = [
-        { id: uid(), name: 'Tempat Tinggal', amount: 0, type: 'expense', note: '' },
-        { id: uid(), name: 'Lifestyle & Hobi', amount: 0, type: 'expense', note: '' },
-        { id: uid(), name: 'Rupiah (IDR)', amount: 0, type: 'emergency', note: '' },
-        { id: uid(), name: 'USD Cash', amount: 0, type: 'emergency', note: '' },
-        { id: uid(), name: 'US ETF', amount: 0, type: 'investment', note: '' },
-        { id: uid(), name: 'Saham ID', amount: 0, type: 'investment', note: '' },
-        { id: uid(), name: 'BTC', amount: 200000, type: 'investment', note: '' }
-      ];
+      let income = createDefaultIncomeItems();
+      let allocations = createDefaultAllocationItems();
 
       if (copyTpl && last) {
         income = last.income
