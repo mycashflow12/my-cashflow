@@ -9349,6 +9349,31 @@
     };
   }
 
+  function getAiInstrumentAvailableBalance(assetName) {
+    const name = String(assetName || '').trim();
+    if (!name) return { availableIdr: 0, allocatedIdr: 0 };
+    const allocatedIdr = Math.max(0, Math.round(Number(getAssetTotalAllocation(name)) || 0));
+    if (window.AssetJournalStore && typeof window.AssetJournalStore.computeAssetPortfolio === 'function') {
+      const data = window.AssetJournalStore.computeAssetPortfolio(name, state.fx.rate || 16000, {
+        allocatedIdr
+      });
+      if (data) {
+        const isEmergency = Boolean(
+          data.isEmergencyFund ||
+          (data.config && (data.config.subGroup === 'emergency_cash' || data.config.name === 'Dana Darurat'))
+        );
+        const avail = isEmergency
+          ? Math.max(0, Math.round(Number(data.currentBalanceIdr) || 0))
+          : Math.max(0, Math.round(Number(data.availableBalanceIdr) || 0));
+        return {
+          availableIdr: avail,
+          allocatedIdr: Math.max(0, Math.round(Number(data.allocatedIdr ?? allocatedIdr) || 0))
+        };
+      }
+    }
+    return { availableIdr: allocatedIdr, allocatedIdr };
+  }
+
   async function saveAiAssetTransaction(tx) {
     if (!window.AssetJournalStore || typeof window.AssetJournalStore.createTransaction !== 'function') {
       return { ok: false, error: 'Modul Jurnal Aset tidak tersedia.' };
@@ -9357,6 +9382,22 @@
     const quantity = Math.max(0.00000001, Number(tx.quantity) || 1);
     const totalIdr = Math.round(Number(tx.totalAmount) || 0);
     const feeIdr = Math.max(0, Math.round(Number(tx.feeIdr) || 0));
+
+    // Hard guard: verify remaining allocation balance before persisting to localStorage / Supabase
+    const bal = getAiInstrumentAvailableBalance(assetName);
+    if (bal.availableIdr <= 0) {
+      return {
+        ok: false,
+        error: `Alokasi dana ${assetName} masih Rp 0. Isi terlebih dahulu di menu Cashflow sebelum mencatat pembelian.`
+      };
+    }
+    if (bal.availableIdr < totalIdr) {
+      return {
+        ok: false,
+        error: `Saldo alokasi ${assetName} tidak cukup (Tersedia: ${formatRp(bal.availableIdr)}, Butuh: ${formatRp(totalIdr)}). Tambah alokasi di menu Cashflow dulu.`
+      };
+    }
+
     const isUsdAsset = ['US Stock', 'US ETF', 'USD Cash'].includes(assetName);
     const fxRate = Number(tx.fxRateIdr) > 0 ? Number(tx.fxRateIdr) : (state.fx.rate || 16000);
 
@@ -9427,6 +9468,8 @@
             renderOverview();
           } else if (state.activeTab === 'analytics') {
             renderAnalytics();
+          } else if (state.activeTab === 'ai' && window.ChatAIUI) {
+            window.ChatAIUI.render();
           }
         },
         onMarketPriceChange: () => {
@@ -9470,12 +9513,16 @@
         getSupabase: () => supabaseClient,
         getUser: () => state.auth.user,
         getFinancialContext: buildAiFinancialContext,
+        getInstrumentBalance: getAiInstrumentAvailableBalance,
         saveIncomeTransaction: saveAiIncomeTransaction,
         saveExpenseTransaction: saveAiExpenseTransaction,
         saveAssetTransaction: saveAiAssetTransaction,
         formatRp,
         escapeHtml,
         getUsdRate: () => state.fx.rate || 16000,
+        onGoToCashflow: () => {
+          navigateToTab('cashflow');
+        },
         onGoToAccount: () => {
           navigateToTab('data');
         }

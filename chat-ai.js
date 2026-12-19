@@ -65,6 +65,7 @@
     getSupabase: () => null,
     getUser: () => null,
     getFinancialContext: () => ({}),
+    getInstrumentBalance: () => ({ availableIdr: 0, allocatedIdr: 0 }),
     saveIncomeTransaction: async () => ({ ok: false, error: 'Handler belum siap' }),
     saveExpenseTransaction: async () => ({ ok: false, error: 'Handler belum siap' }),
     saveAssetTransaction: async () => ({ ok: false, error: 'Handler belum siap' }),
@@ -76,6 +77,7 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;'),
     getUsdRate: () => 16000,
+    onGoToCashflow: () => {},
     onGoToAccount: () => {}
   };
 
@@ -686,6 +688,9 @@
       `;
     }
 
+    const balanceCheck = getAssetBuyBalanceCheck(tx);
+    const isSaveDisabled = tx.isSaving || balanceCheck.locked;
+
     return `
       <div class="ai-tx-card ${tx.saved ? 'is-saved' : ''}" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
         <div class="ai-tx-card-head">
@@ -694,6 +699,18 @@
         </div>
 
         ${gridHtml}
+        ${!tx.saved && balanceCheck.locked
+          ? `<div class="ai-tx-lock-banner ${balanceCheck.isZero ? 'is-zero' : 'is-short'}" role="status">
+              <div class="ai-tx-lock-row">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <span>${esc(balanceCheck.message)}</span>
+              </div>
+              <button type="button" class="ai-tx-lock-cta" data-ai-action="go-cashflow">
+                Atur di Cashflow &rarr;
+              </button>
+            </div>`
+          : ''
+        }
         ${tx.errorMessage ? `<div class="ai-tx-error-banner">${esc(tx.errorMessage)}</div>` : ''}
 
         ${tx.saved
@@ -702,7 +719,7 @@
               <span>${esc(tx.savedMessage || 'Berhasil disimpan ke Jurnal')}</span>
             </div>`
           : `<div class="ai-tx-actions">
-              <button type="button" class="ai-tx-btn-save" data-ai-action="save-tx" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}" ${tx.isSaving ? 'disabled' : ''}>
+              <button type="button" class="ai-tx-btn-save" data-ai-action="save-tx" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}" ${isSaveDisabled ? 'disabled' : ''}>
                 ${tx.isSaving ? 'Menyimpan...' : 'Simpan ke Jurnal'}
               </button>
               <button type="button" class="ai-tx-btn-edit" data-ai-action="edit-tx" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}" ${tx.isSaving ? 'disabled' : ''}>
@@ -712,6 +729,38 @@
         }
       </div>
     `;
+  }
+
+  function getAssetBuyBalanceCheck(tx) {
+    if (!tx || tx.type !== 'asset_buy' || tx.saved) {
+      return { locked: false, isZero: false, availableIdr: 0, neededIdr: 0, message: '' };
+    }
+    const instrumentName = String(tx.categoryOrInstrument || 'Saham ID').trim();
+    const neededIdr = Math.max(0, Math.round(Number(tx.totalAmount) || 0));
+    const bal = (typeof hooks.getInstrumentBalance === 'function'
+      ? hooks.getInstrumentBalance(instrumentName)
+      : null) || { availableIdr: 0, allocatedIdr: 0 };
+    const availableIdr = Math.max(0, Math.round(Number(bal.availableIdr) || 0));
+
+    if (availableIdr <= 0) {
+      return {
+        locked: true,
+        isZero: true,
+        availableIdr: 0,
+        neededIdr,
+        message: `Alokasi dana ${instrumentName} masih Rp 0. Isi terlebih dahulu di menu Cashflow sebelum mencatat pembelian.`
+      };
+    }
+    if (neededIdr > 0 && availableIdr < neededIdr) {
+      return {
+        locked: true,
+        isZero: false,
+        availableIdr,
+        neededIdr,
+        message: `Saldo alokasi ${instrumentName} tidak cukup (Tersedia: ${hooks.formatRp(availableIdr)}, Butuh: ${hooks.formatRp(neededIdr)}). Tambah alokasi di menu Cashflow dulu.`
+      };
+    }
+    return { locked: false, isZero: false, availableIdr, neededIdr, message: '' };
   }
 
   function renderMessagesHtml() {
@@ -761,7 +810,7 @@
       const textHtml = msg.text ? `<div class="ai-msg-text">${renderMarkdownLite(msg.text)}</div>` : '';
       const txList = getMsgTransactions(msg);
       const txHtml = txList.map((tx, idx) => renderTransactionCard(msg.id, tx, idx, txList.length)).join('');
-      const unsavedTxs = txList.filter((t) => !t.saved && !t.isEditing);
+      const unsavedTxs = txList.filter((t) => !t.saved && !t.isEditing && !getAssetBuyBalanceCheck(t).locked);
       const anySaving = txList.some((t) => t.isSaving);
       const saveAllHtml = unsavedTxs.length > 1
         ? `<button type="button" class="ai-tx-btn-save ai-tx-save-all-btn" data-ai-action="save-all-tx" data-msg-id="${esc(msg.id)}" ${anySaving ? 'disabled' : ''}>
@@ -1020,6 +1069,12 @@
       return;
     }
 
+    const balanceCheck = getAssetBuyBalanceCheck(tx);
+    if (balanceCheck.locked) {
+      render();
+      return;
+    }
+
     tx.isSaving = true;
     tx.errorMessage = '';
     render();
@@ -1054,8 +1109,11 @@
   async function handleSaveAllTransactions(msgId) {
     const msg = chatState.messages.find((m) => m.id === msgId);
     if (!msg) return;
-    const list = getMsgTransactions(msg).filter((t) => !t.saved && !t.isSaving && !t.isEditing);
+    const list = getMsgTransactions(msg).filter(
+      (t) => !t.saved && !t.isSaving && !t.isEditing && !getAssetBuyBalanceCheck(t).locked
+    );
     for (const tx of list) {
+      if (getAssetBuyBalanceCheck(tx).locked) continue;
       await handleSaveTransaction(msgId, tx.id);
     }
   }
@@ -1130,6 +1188,8 @@
           chatState.pendingImage = null;
           chatState.draftText = '';
           render();
+        } else if (action === 'go-cashflow') {
+          hooks.onGoToCashflow();
         } else if (action === 'go-account') {
           hooks.onGoToAccount();
         } else if (action === 'save-tx' && msgId) {
