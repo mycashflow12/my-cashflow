@@ -1450,41 +1450,51 @@ button, input, select {
   flex-shrink: 0;
 }
 
-.btn-undo-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 7.5px 11px;
-  font-size: 12px;
-  font-weight: 700;
-  font-family: inherit;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-blue);
-  background: var(--bg-blue-wash);
-  color: var(--blue-primary);
-  cursor: pointer;
-  flex-shrink: 0;
-  white-space: nowrap;
-  transition: background 0.16s ease, transform 0.12s ease, box-shadow 0.16s ease;
+.month-pills-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.btn-undo-inline:hover {
-  background: #DBEAFE;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.16);
+.month-pills-wrap::before,
+.month-pills-wrap::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  z-index: 2;
 }
 
-.btn-undo-inline:active {
-  transform: scale(0.96);
+.month-pills-wrap::before {
+  left: 0;
+  background: linear-gradient(to right, var(--bg-canvas, #F8FAFC) 18%, rgba(248, 250, 252, 0) 100%);
 }
 
-@media (max-width: 420px) {
-  .btn-undo-inline {
-    padding: 7.5px 9px;
-  }
+.month-pills-wrap::after {
+  right: 0;
+  background: linear-gradient(to left, var(--bg-canvas, #F8FAFC) 18%, rgba(248, 250, 252, 0) 100%);
+}
 
-  .btn-undo-inline .btn-undo-label {
-    display: none;
-  }
+.month-pills-wrap.has-fade-left::before {
+  opacity: 1;
+}
+
+.month-pills-wrap.has-fade-right::after {
+  opacity: 1;
+}
+
+.scrollbar-hide {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
 }
 
 .month-pills {
@@ -1492,13 +1502,28 @@ button, input, select {
   align-items: center;
   gap: 8px;
   overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
+  -ms-overflow-style: none;
   padding: 2px 0;
   flex: 1;
+  min-width: 0;
+  cursor: grab;
 }
 
 .month-pills::-webkit-scrollbar {
   display: none;
+}
+
+.month-pills.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.month-pills.is-dragging .month-pill {
+  cursor: grabbing;
 }
 
 .month-pill {
@@ -1510,6 +1535,7 @@ button, input, select {
   padding: 8px 14px;
   border-radius: var(--radius-full);
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.16s ease;
 }
@@ -1588,29 +1614,6 @@ button, input, select {
   scroll-snap-align: start;
   min-width: 0;
 }
-
-.cf-scroll-nav {
-  display: inline-flex;
-  gap: 6px;
-}
-
-.cf-scroll-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  color: var(--blue-primary);
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cf-scroll-btn:hover { background: var(--bg-blue-wash); }
-.cf-scroll-btn:disabled { opacity: .35; cursor: default; background: var(--bg-surface); }
 
 .month-column-wrap.flash > .month-card {
   box-shadow: 0 0 0 2px var(--blue-primary);

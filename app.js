@@ -4707,6 +4707,106 @@
     `;
   }
 
+  let cleanupMonthPillsListeners = null;
+
+  function bindMonthPillsInteraction(pillsEl, wrapEl) {
+    if (typeof cleanupMonthPillsListeners === 'function') {
+      cleanupMonthPillsListeners();
+      cleanupMonthPillsListeners = null;
+    }
+    if (!pillsEl || !wrapEl) return;
+
+    const updateFade = () => {
+      const maxScroll = pillsEl.scrollWidth - pillsEl.clientWidth;
+      if (maxScroll <= 2) {
+        wrapEl.classList.remove('has-fade-left', 'has-fade-right');
+        return;
+      }
+      wrapEl.classList.toggle('has-fade-left', pillsEl.scrollLeft > 2);
+      wrapEl.classList.toggle('has-fade-right', pillsEl.scrollLeft < maxScroll - 2);
+    };
+
+    const onWheel = (e) => {
+      if (e.deltaY !== 0) {
+        e.preventDefault();
+        pillsEl.scrollLeft += e.deltaY * 1.2;
+        updateFade();
+      } else if (e.deltaX !== 0) {
+        e.preventDefault();
+        pillsEl.scrollLeft += e.deltaX;
+        updateFade();
+      }
+    };
+
+    let isDown = false;
+    let startX = 0;
+    let startScrollLeft = 0;
+    let hasDragged = false;
+    let suppressNextClick = false;
+
+    const onMouseDown = (e) => {
+      if (e.button !== 0) return;
+      isDown = true;
+      hasDragged = false;
+      startX = e.pageX;
+      startScrollLeft = pillsEl.scrollLeft;
+    };
+
+    const onMouseMove = (e) => {
+      if (!isDown) return;
+      const dx = e.pageX - startX;
+      if (!hasDragged && Math.abs(dx) > 4) {
+        hasDragged = true;
+        pillsEl.classList.add('is-dragging');
+      }
+      if (hasDragged) {
+        e.preventDefault();
+        pillsEl.scrollLeft = startScrollLeft - dx;
+        updateFade();
+      }
+    };
+
+    const onMouseUp = () => {
+      if (!isDown) return;
+      isDown = false;
+      pillsEl.classList.remove('is-dragging');
+      if (hasDragged) {
+        suppressNextClick = true;
+        setTimeout(() => {
+          suppressNextClick = false;
+        }, 60);
+      }
+      hasDragged = false;
+    };
+
+    const onClickCapture = (e) => {
+      if (suppressNextClick) {
+        e.preventDefault();
+        e.stopPropagation();
+        suppressNextClick = false;
+      }
+    };
+
+    pillsEl.addEventListener('wheel', onWheel, { passive: false });
+    pillsEl.addEventListener('scroll', updateFade, { passive: true });
+    pillsEl.addEventListener('mousedown', onMouseDown);
+    pillsEl.addEventListener('click', onClickCapture, true);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+
+    updateFade();
+    requestAnimationFrame(updateFade);
+
+    cleanupMonthPillsListeners = () => {
+      pillsEl.removeEventListener('wheel', onWheel);
+      pillsEl.removeEventListener('scroll', updateFade);
+      pillsEl.removeEventListener('mousedown', onMouseDown);
+      pillsEl.removeEventListener('click', onClickCapture, true);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }
+
   function renderCashflow(opts = {}) {
     const root = document.getElementById('view-cashflow');
 
@@ -4718,10 +4818,11 @@
     }
 
     const isDesktopGrid = state.cashflowViewMode === 'grid' && window.innerWidth >= 900;
-    const totalCols = state.months.length + 1;
 
     const prevGrid = root.querySelector('.cashflow-grid.multi-col');
     const prevScroll = prevGrid ? prevGrid.scrollLeft : null;
+    const prevPills = root.querySelector('.month-pills');
+    const prevPillsScroll = prevPills ? prevPills.scrollLeft : null;
 
     let cardsHtml = '';
     if (isDesktopGrid) {
@@ -4735,34 +4836,24 @@
 
     root.innerHTML = `
       <div class="month-toolbar">
-        <div class="month-pills" role="tablist" aria-label="Pilih Bulan">
-          <button class="month-pill month-pill-initial ${!isDesktopGrid && state.selectedMonthId === INITIAL_ASSETS_TAB_ID ? 'active' : ''}"
-            data-action="select-month" data-month-id="${INITIAL_ASSETS_TAB_ID}">
-            Aset Awal
-          </button>
-          ${state.months.map((m) => `
-            <button class="month-pill ${!isDesktopGrid && m.id === state.selectedMonthId ? 'active' : ''}"
-              data-action="select-month" data-month-id="${escapeHtml(m.id)}">
-              ${escapeHtml(m.label)}
+        <div class="month-pills-wrap">
+          <div class="month-pills scrollbar-hide" role="tablist" aria-label="Pilih Bulan">
+            <button class="month-pill month-pill-initial ${!isDesktopGrid && state.selectedMonthId === INITIAL_ASSETS_TAB_ID ? 'active' : ''}"
+              data-action="select-month" data-month-id="${INITIAL_ASSETS_TAB_ID}">
+              Aset Awal
             </button>
-          `).join('')}
-        </div>
-        ${isDesktopGrid && totalCols > 3 ? `
-          <div class="cf-scroll-nav">
-            <button class="cf-scroll-btn" data-action="cf-scroll" data-dir="-1" aria-label="Geser ke kiri">&#8249;</button>
-            <button class="cf-scroll-btn" data-action="cf-scroll" data-dir="1" aria-label="Geser ke kanan">&#8250;</button>
+            ${state.months.map((m) => `
+              <button class="month-pill ${!isDesktopGrid && m.id === state.selectedMonthId ? 'active' : ''}"
+                data-action="select-month" data-month-id="${escapeHtml(m.id)}">
+                ${escapeHtml(m.label)}
+              </button>
+            `).join('')}
           </div>
-        ` : ''}
+        </div>
         <div class="view-mode-toggle" aria-label="Mode tampilan">
           <button class="view-mode-btn ${state.cashflowViewMode === 'single' ? 'active' : ''}" data-action="set-cf-mode" data-mode="single">1 Bulan</button>
           <button class="view-mode-btn ${state.cashflowViewMode === 'grid' ? 'active' : ''}" data-action="set-cf-mode" data-mode="grid">Semua</button>
         </div>
-        ${undoStack.length > 0 ? `
-          <button type="button" class="btn-undo-inline" data-action="undo-state" title="Urungkan: ${escapeHtml(undoStack[undoStack.length - 1].label)} (Ctrl+Z)" aria-label="Urungkan ${escapeHtml(undoStack[undoStack.length - 1].label)}">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
-            <span class="btn-undo-label">Urungkan</span>
-          </button>
-        ` : ''}
         <button id="btn-add-month" class="btn-primary btn-add-month-inline" data-action="open-add-month">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="12" y1="14" x2="12" y2="18"/><line x1="10" y1="16" x2="14" y2="16"/></svg>
           <span>+ Bulan Baru</span>
@@ -4774,7 +4865,13 @@
       </div>
     `;
 
+    const pillsWrap = root.querySelector('.month-pills-wrap');
+    const pillsEl = root.querySelector('.month-pills');
+
     if (isDesktopGrid) {
+      if (pillsEl && prevPillsScroll !== null) {
+        pillsEl.scrollLeft = prevPillsScroll;
+      }
       const grid = root.querySelector('.cashflow-grid.multi-col');
       if (grid) {
         grid.style.scrollBehavior = 'auto';
@@ -4792,8 +4889,6 @@
           grid.scrollLeft = prevScroll;
         }
         grid.style.scrollBehavior = '';
-        updateCfScrollButtons(grid);
-        grid.addEventListener('scroll', () => updateCfScrollButtons(grid), { passive: true });
       }
     } else {
       const activePill = root.querySelector('.month-pill.active');
@@ -4801,16 +4896,8 @@
         activePill.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
       }
     }
-  }
 
-  function updateCfScrollButtons(grid) {
-    const root = document.getElementById('view-cashflow');
-    const btns = root.querySelectorAll('.cf-scroll-btn');
-    if (!btns.length) return;
-    const max = grid.scrollWidth - grid.clientWidth - 2;
-    btns.forEach((b) => {
-      b.disabled = Number(b.dataset.dir) < 0 ? grid.scrollLeft <= 2 : grid.scrollLeft >= max;
-    });
+    bindMonthPillsInteraction(pillsEl, pillsWrap);
   }
 
   function scrollCashflowToMonth(monthId) {
@@ -8044,13 +8131,6 @@
         if (state.cashflowViewMode === 'grid' && scrollCashflowToMonth(actionEl.dataset.monthId)) return;
         state.cashflowViewMode = 'single';
         renderCashflow();
-      } else if (action === 'cf-scroll') {
-        const grid = document.querySelector('#view-cashflow .cashflow-grid.multi-col');
-        if (grid) {
-          const col = grid.querySelector('.month-column-wrap');
-          const step = col ? col.getBoundingClientRect().width + 16 : grid.clientWidth / 3;
-          grid.scrollBy({ left: Number(actionEl.dataset.dir) * step, behavior: 'smooth' });
-        }
       } else if (action === 'set-cf-mode') {
         state.cashflowViewMode = actionEl.dataset.mode;
         renderCashflow();
