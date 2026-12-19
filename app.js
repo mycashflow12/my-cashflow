@@ -2050,6 +2050,7 @@
         shortLabel: `${shortMon} ${rmy.year}`,
         deposit: monthlySaved,
         investedOnly: met.totalInvested,
+        activeAllocCount: met.activeAllocCount,
         netCash: met.netCash,
         cumulative,
         income: met.totalIncome,
@@ -2817,15 +2818,17 @@
     const initial = Math.max(0, Math.round(summary.totalPortfolio || 0));
     const series = summary.monthlySeries || [];
     let monthly = 0;
-    if (series.length) {
-      const last = series[series.length - 1];
-      if (last && last.deposit > 0) {
-        monthly = Math.round(last.deposit);
-      } else if (summary.monthlyAccumulated / series.length > 0) {
-        monthly = Math.round(summary.monthlyAccumulated / series.length);
-      } else if (summary.totalInvestedAll / series.length > 0) {
-        monthly = Math.round(summary.totalInvestedAll / series.length);
-      }
+    const monthsWithAlloc = series.filter(
+      (s) => s && ((Number(s.activeAllocCount) || 0) > 0 || (Number(s.investedOnly) || 0) > 0)
+    );
+    if (monthsWithAlloc.length === 1) {
+      monthly = Math.max(0, Math.round(Number(monthsWithAlloc[0].investedOnly) || 0));
+    } else if (monthsWithAlloc.length > 1) {
+      const totalInvested = monthsWithAlloc.reduce(
+        (sum, s) => sum + Math.max(0, Number(s.investedOnly) || 0),
+        0
+      );
+      monthly = Math.round(totalInvested / monthsWithAlloc.length);
     }
     return { initial, monthly, years: 10, cagr: 10 };
   }
@@ -6238,7 +6241,7 @@
               <input id="sim-monthly-input" class="sim-money-input tabular" type="text" inputmode="numeric"
                 value="${escapeHtml(simMonthlyDisplay)}" aria-label="Setoran Bulanan Rupiah" />
             </div>
-            <span class="sim-control-hint">Dari setoran rutin bulanan</span>
+            <span class="sim-control-hint">Otomatis dari rata-rata diinvestasikan</span>
           </div>
 
           <div class="sim-control-box">
