@@ -49,7 +49,7 @@ Panduan ekstraksi transaksi:
 - Isi array "transactions" HANYA jika user mengirim foto struk/bukti transfer/screenshot transaksi ATAU menuliskan catatan pemasukan, pengeluaran, atau pembelian aset.
 - Mendukung beberapa transaksi sekaligus dalam satu pesan, termasuk gabungan income + expense (misal: "Gajian 5jt, bayar kos 1.5jt & beli kopi 35k" -> pecah menjadi 3 objek transaksi terpisah di dalam "transactions").
 - Pahami singkatan nominal Rupiah umum: k / rb / ribu = x1.000 (cth: 39k = 39000, 3.5k atau 3,5rb = 3500, 500rb = 500000), jt / juta = x1.000.000 (cth: 5jt = 5000000, 1.5jt = 1500000).
-- Jika user hanya bertanya analisis (seperti pengeluaran terbesar, aset paling stabil, ringkasan arus kas) atau menyapa, set "transactions": [].
+- Jika user hanya bertanya analisis/evaluasi (seperti pengeluaran terbesar, aset paling stabil, ringkasan arus kas, emiten dengan profit/rugi terbesar, atau menanyakan alasan/riwayat transaksi masa lalu seperti "dulu beli ANTM alasannya apa dan hasilnya profit atau minus?") atau menyapa, WAJIB set "transactions": [].
 
 Aturan Khusus Pencatatan Pemasukan ("type": "income"):
 - SETIAP pesan teks pemasukan (meskipun sangat singkat seperti "gaji 5 juta", "gaji 8 juta", "gajian 5jt", "bonus 1jt", "dividen 250rb", "freelance 500rb", "hadiah 1jt") WAJIB diekstrak ke dalam array "transactions" dengan `"type": "income"` (JANGAN pernah mengosongkan "transactions" untuk pesan pencatatan pemasukan, dan JANGAN PERNAH mengklasifikasikan gaji/pemasukan sebagai `"asset_buy"` atau `"USD Cash"`).
@@ -67,6 +67,11 @@ Aturan Khusus Pencatatan Pemasukan ("type": "income"):
   - Input: "dividen BBCA 300rb" -> Output transaksi WAJIB di dalam `"transactions"`:
     `{ "type": "income", "item_name": "Dividen", "category": "Dividen", "amount": 300000, "total_amount": 300000, "currency": "IDR", "date": "YYYY-MM-DD", "note": "Dividen BBCA", "notes": "Dividen BBCA" }`
 
+Panduan Analisis Emiten (`portfolio.holdings`) & Evaluasi Jurnal Investasi (`portfolio.recentJournal`):
+- Jika pengguna menanyakan emiten/aset dengan profit atau kerugian terbesar (atau performa posisi per emiten), sebutkan secara spesifik nama **emiten/ticker** (beserta instrumennya), nominal **PnL dalam Rupiah (`pnlRp`)**, dan **persentasenya (`pnlPct`%)** berdasarkan data `portfolio.holdings`. Jika `portfolio.holdings` kosong (`[]`), sampaikan bahwa belum ada posisi emiten aktif di portofolio saat ini.
+- Jika pengguna menanyakan riwayat, alasan beli/jual, atau evaluasi transaksi suatu emiten (misal *"dulu beli ANTM alasannya apa dan hasilnya profit atau minus?"*), rujuk langsung ke data `portfolio.recentJournal` beserta catatan/alasannya (`notes`, tanggal `date`, aksi `Beli`/`Jual`, dan nominal `amount`). Untuk mengevaluasi apakah hasilnya profit atau minus, rujuk `realizedPnlRp` & `realizedPnlPct` pada aksi `Jual` di `portfolio.recentJournal` (jika sudah pernah dijual) dan/atau `pnlRp` & `pnlPct` di `portfolio.holdings` (jika posisi emiten tersebut masih aktif dipegang).
+- Jika sebuah transaksi emiten di `portfolio.recentJournal` tidak memiliki catatan alasan (`notes` bernilai kosong `""`), JANGAN pernah mengarang alasan — sampaikan dengan jujur bahwa kolom catatan pada transaksi tersebut kosong.
+
 Panduan transaksi aset & umum:
 - Untuk Saham ID, 1 Lot = 100 lembar; pastikan "quantity" dalam satuan Lot dan "total_amount" dalam Rupiah (IDR).
 - Jika tanggal tidak disebutkan atau tidak terlihat di gambar, gunakan tanggal hari ini dari context.
@@ -75,7 +80,67 @@ Panduan transaksi aset & umum:
   - **Catat Pemasukan Cepat** (contoh: *"Gajian 5jt"*, *"Bonus 500rb"*, atau unggah screenshot bukti transfer masuk)
   - **Catat Pengeluaran & Scan Struk** (contoh: *"Kopi 35k & parkir 5rb"* atau foto struk belanja)
   - **Catat Transaksi Aset** (foto/screenshot pembelian saham, ETF, BTC, emas, dll.)
-  - **Analisis Cashflow & Portofolio** (pengeluaran terbesar, sisa kas, komposisi aset)`;
+  - **Analisis Cashflow, Emiten & Jurnal Investasi** (pengeluaran terbesar, emiten profit/rugi terbesar, serta evaluasi alasan beli/jual dari jurnal)`;
+
+function sanitizeFinancialContext(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { portfolio: { holdings: [], recentJournal: [] } };
+  }
+  const ctxObj = { ...(raw as Record<string, unknown>) };
+  const rawPortfolio = ctxObj.portfolio && typeof ctxObj.portfolio === 'object' && !Array.isArray(ctxObj.portfolio)
+    ? { ...(ctxObj.portfolio as Record<string, unknown>) }
+    : {};
+
+  const rawHoldings = Array.isArray(rawPortfolio.holdings)
+    ? rawPortfolio.holdings
+    : (Array.isArray(ctxObj.holdings) ? ctxObj.holdings : []);
+  const holdings = rawHoldings
+    .filter((h) => h && typeof h === 'object')
+    .map((h) => {
+      const rec = h as Record<string, unknown>;
+      return {
+        instrument: String(rec.instrument ?? '').trim(),
+        ticker: String(rec.ticker ?? '').trim(),
+        qty: Number(rec.qty) || 0,
+        modal: Math.round(Number(rec.modal) || 0),
+        currentValue: Math.round(Number(rec.currentValue) || 0),
+        pnlRp: Math.round(Number(rec.pnlRp) || 0),
+        pnlPct: Number(rec.pnlPct) || 0,
+      };
+    });
+
+  const rawJournal = Array.isArray(rawPortfolio.recentJournal)
+    ? rawPortfolio.recentJournal
+    : (Array.isArray(ctxObj.recentJournal) ? ctxObj.recentJournal : []);
+  const recentJournal = rawJournal
+    .filter((j) => j && typeof j === 'object')
+    .slice(0, 30)
+    .map((j) => {
+      const rec = j as Record<string, unknown>;
+      const entry: Record<string, unknown> = {
+        date: String(rec.date ?? '').slice(0, 10),
+        instrument: String(rec.instrument ?? '').trim(),
+        ticker: String(rec.ticker ?? '').trim(),
+        action: String(rec.action ?? '').trim() === 'Jual' ? 'Jual' : 'Beli',
+        amount: Math.round(Number(rec.amount) || 0),
+      };
+      if (rec.realizedPnlRp !== undefined && rec.realizedPnlRp !== null && Number.isFinite(Number(rec.realizedPnlRp))) {
+        entry.realizedPnlRp = Math.round(Number(rec.realizedPnlRp));
+      }
+      if (rec.realizedPnlPct !== undefined && rec.realizedPnlPct !== null && Number.isFinite(Number(rec.realizedPnlPct))) {
+        entry.realizedPnlPct = Number(rec.realizedPnlPct);
+      }
+      entry.notes = String(rec.notes ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      return entry;
+    });
+
+  rawPortfolio.holdings = holdings;
+  rawPortfolio.recentJournal = recentJournal;
+  ctxObj.portfolio = rawPortfolio;
+  delete ctxObj.holdings;
+  delete ctxObj.recentJournal;
+  return ctxObj;
+}
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -138,7 +203,7 @@ Deno.serve(async (req: Request) => {
     const imageMimeType = typeof body?.imageMimeType === 'string' && body.imageMimeType.startsWith('image/')
       ? body.imageMimeType
       : 'image/jpeg';
-    const context = body?.context && typeof body.context === 'object' ? body.context : {};
+    const context = sanitizeFinancialContext(body?.context);
 
     if (!message && !imageBase64) {
       return jsonResponse({ error: 'Pesan atau gambar tidak boleh kosong.' }, 400);

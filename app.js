@@ -9105,6 +9105,85 @@
       };
     });
 
+    const holdings = [];
+    let recentJournal = [];
+    try {
+      const store = window.AssetJournalStore;
+      if (store && typeof store.computeAssetPortfolio === 'function') {
+        const fxRate = Number(state.fx && state.fx.rate) || 16000;
+        const holdingInstruments = new Set(['Saham ID', 'US Stock', 'US ETF', 'RDPU', 'Gold', 'Bonds', 'BTC']);
+        const journalInstruments = ['Saham ID', 'US Stock', 'US ETF', 'RDPU', 'Gold', 'Bonds', 'BTC', 'USD Cash'];
+        const rawJournal = [];
+
+        journalInstruments.forEach((instName) => {
+          const aData = store.computeAssetPortfolio(instName, fxRate);
+          if (!aData) return;
+
+          if (holdingInstruments.has(instName) && Array.isArray(aData.holdings)) {
+            const qtyDecimals = instName === 'BTC' ? 8 : 4;
+            aData.holdings.forEach((h) => {
+              if (!h) return;
+              holdings.push({
+                instrument: instName,
+                ticker: String(h.ticker || instName),
+                qty: Number(Number(h.qty || 0).toFixed(qtyDecimals)),
+                modal: Math.round(Number(h.costIdr) || 0),
+                currentValue: Math.round(Number(h.marketValueIdr) || 0),
+                pnlRp: Math.round(Number(h.unrealizedPlIdr) || 0),
+                pnlPct: Math.round((Number(h.unrealizedPlPct) || 0) * 10000) / 100
+              });
+            });
+          }
+
+          const txs = Array.isArray(aData.transactions) ? aData.transactions : [];
+          const realizedMap = aData.txRealizedById || {};
+          txs.forEach((tx) => {
+            if (!tx || (tx.action_type !== 'buy' && tx.action_type !== 'sell')) return;
+            if (tx.ticker === '__RDPU_SIP_CONFIG__') return;
+            if (typeof store.isWithdrawTx === 'function' && store.isWithdrawTx(tx)) return;
+
+            const isSell = tx.action_type === 'sell';
+            const rawNote = typeof store.stripInternalTags === 'function'
+              ? store.stripInternalTags(tx.note)
+              : String(tx.note || '');
+            const cleanNote = String(rawNote || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+
+            const item = {
+              date: String(tx.tx_date || '').slice(0, 10),
+              instrument: instName,
+              ticker: String(tx.ticker || (aData.config && aData.config.defaultTicker) || instName),
+              action: isSell ? 'Jual' : 'Beli',
+              amount: Math.round(Number(tx.total_idr) || 0)
+            };
+
+            if (isSell && tx.id && realizedMap[tx.id]) {
+              const rInfo = realizedMap[tx.id];
+              item.realizedPnlRp = Math.round(Number(rInfo.realizedPnlRp) || 0);
+              if (typeof rInfo.realizedPnlPct === 'number' && Number.isFinite(rInfo.realizedPnlPct)) {
+                item.realizedPnlPct = rInfo.realizedPnlPct;
+              }
+            }
+
+            item.notes = cleanNote;
+            rawJournal.push({
+              entry: item,
+              createdAt: String(tx.created_at || '')
+            });
+          });
+        });
+
+        holdings.sort((a, b) => b.currentValue - a.currentValue);
+        rawJournal.sort((a, b) => {
+          const dateCmp = String(b.entry.date || '').localeCompare(String(a.entry.date || ''));
+          if (dateCmp !== 0) return dateCmp;
+          return b.createdAt.localeCompare(a.createdAt);
+        });
+        recentJournal = rawJournal.slice(0, 30).map((r) => r.entry);
+      }
+    } catch (_) {
+      // Fallback safely to empty arrays if journal computation encounters unexpected local data
+    }
+
     return {
       today: todayIso,
       usdToIdrRate: Math.round(Number(state.fx && state.fx.rate) || 16000),
@@ -9119,7 +9198,9 @@
         totalCashIdr: Math.round(Number(summary.totalCashWithInitial) || 0),
         avgInvestRatePct: Math.round((Number(summary.avgInvestRate) || 0) * 1000) / 10,
         avgSaveRatePct: Math.round((Number(summary.avgSaveRate) || 0) * 1000) / 10,
-        instruments
+        instruments,
+        holdings,
+        recentJournal
       }
     };
   }

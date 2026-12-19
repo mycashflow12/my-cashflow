@@ -2266,6 +2266,7 @@
         singleBuyTx: null,
         holdings: [],
         transactions: usageTransactions,
+        txRealizedById: {},
         pendingCount: pendingQueue.upserts.length + pendingQueue.deletes.length
       };
     }
@@ -2274,6 +2275,7 @@
     const txChrono = [...txNewestFirst].reverse();
 
     const holdingsMap = new Map();
+    const txRealizedById = {};
     let totalRealizedPlIdr = 0;
     let totalDividendIdr = 0;
     let withdrawnToCashIdr = 0;
@@ -2367,6 +2369,8 @@
         }
       } else if (tx.action_type === 'sell') {
         const netProceedsIdr = Math.max(0, toNum(tx.total_idr, 0) - toNum(tx.fee_idr, 0));
+        let txSoldCostIdr = 0;
+        let txRealizedIdr = 0;
         if ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds || isUsdCash || isGold) && isSellToCash(tx)) {
           withdrawnToCashIdr += netProceedsIdr;
         }
@@ -2377,11 +2381,14 @@
           );
           const sellNominal = toNum(tx.total_idr, 0);
           if (h.costIdr <= 0) {
+            txRealizedIdr = netProceedsIdr;
             h.realizedPlIdr += netProceedsIdr;
             totalRealizedPlIdr += netProceedsIdr;
           } else if (isSellAllTag(tx) || estValAtSell <= 0 || sellNominal >= estValAtSell - 1) {
             const soldCost = h.costIdr;
             const realized = netProceedsIdr - soldCost;
+            txSoldCostIdr = soldCost;
+            txRealizedIdr = realized;
             h.realizedPlIdr += realized;
             totalRealizedPlIdr += realized;
             h.qty = 0;
@@ -2392,6 +2399,8 @@
             const ratio = Math.min(1, sellNominal / estValAtSell);
             const soldCost = h.costIdr * ratio;
             const realized = netProceedsIdr - soldCost;
+            txSoldCostIdr = soldCost;
+            txRealizedIdr = realized;
             h.realizedPlIdr += realized;
             totalRealizedPlIdr += realized;
             h.costIdr = Math.max(0, h.costIdr - soldCost);
@@ -2411,6 +2420,7 @@
           const sellNominal = toNum(tx.total_idr, 0);
           const sellPricePct = getBondSellPricePct(tx);
           if (h.costIdr <= 0) {
+            txRealizedIdr = netProceedsIdr;
             h.realizedPlIdr += netProceedsIdr;
             totalRealizedPlIdr += netProceedsIdr;
           } else if (sellPricePct !== null && sellPricePct > 0) {
@@ -2420,6 +2430,8 @@
             if (isSellAllTag(tx) || parSold >= h.costIdr - 1) {
               const soldCost = h.costIdr;
               const realized = netProceedsIdr - soldCost;
+              txSoldCostIdr = soldCost;
+              txRealizedIdr = realized;
               h.realizedPlIdr += realized;
               totalRealizedPlIdr += realized;
               h.qty = 0;
@@ -2433,6 +2445,8 @@
               const soldCost = Math.min(h.costIdr, parSold);
               const ratio = h.costIdr > 0 ? Math.min(1, soldCost / h.costIdr) : 1;
               const realized = netProceedsIdr - soldCost;
+              txSoldCostIdr = soldCost;
+              txRealizedIdr = realized;
               h.realizedPlIdr += realized;
               totalRealizedPlIdr += realized;
               h.costIdr = Math.max(0, h.costIdr - soldCost);
@@ -2454,6 +2468,8 @@
             if (isSellAllTag(tx) || curMv <= 0 || sellNominal >= curMv - 1) {
               const soldCost = h.costIdr;
               const realized = netProceedsIdr - soldCost;
+              txSoldCostIdr = soldCost;
+              txRealizedIdr = realized;
               h.realizedPlIdr += realized;
               totalRealizedPlIdr += realized;
               h.qty = 0;
@@ -2467,6 +2483,8 @@
               const ratio = Math.min(1, sellNominal / curMv);
               const soldCost = h.costIdr * ratio;
               const realized = netProceedsIdr - soldCost;
+              txSoldCostIdr = soldCost;
+              txRealizedIdr = realized;
               h.realizedPlIdr += realized;
               totalRealizedPlIdr += realized;
               h.costIdr = Math.max(0, h.costIdr - soldCost);
@@ -2488,6 +2506,8 @@
           // Reduce modal proportionally or by sold nominal
           const soldCost = h.costIdr > 0 ? Math.min(h.costIdr, toNum(tx.total_idr, 0)) : 0;
           const realized = netProceedsIdr - soldCost;
+          txSoldCostIdr = soldCost;
+          txRealizedIdr = realized;
           h.realizedPlIdr += realized;
           totalRealizedPlIdr += realized;
           h.costIdr = Math.max(0, h.costIdr - soldCost);
@@ -2504,6 +2524,8 @@
             const soldCostIdr = h.costIdr * ratio;
             const soldCostNative = h.costNative * ratio;
             const realized = netProceedsIdr - soldCostIdr;
+            txSoldCostIdr = soldCostIdr;
+            txRealizedIdr = realized;
             h.realizedPlIdr += realized;
             totalRealizedPlIdr += realized;
             h.qty = Math.max(0, h.qty - sellQty);
@@ -2516,9 +2538,18 @@
             }
           } else {
             // Sold without prior buy record: treat net proceeds as realized
+            txRealizedIdr = netProceedsIdr;
             h.realizedPlIdr += netProceedsIdr;
             totalRealizedPlIdr += netProceedsIdr;
           }
+        }
+        if (tx.id) {
+          txRealizedById[tx.id] = {
+            realizedPnlRp: Math.round(txRealizedIdr),
+            realizedPnlPct: txSoldCostIdr > 0
+              ? Math.round((txRealizedIdr / txSoldCostIdr) * 10000) / 100
+              : null
+          };
         }
       } else if (tx.action_type === 'dividend') {
         const divIdr = toNum(tx.total_idr, 0);
@@ -2750,6 +2781,7 @@
       singleBuyTx: buyTransactions.length === 1 ? buyTransactions[0] : null,
       holdings: activeHoldings,
       transactions: txNewestFirst,
+      txRealizedById,
       pendingCount: pendingQueue.upserts.length + pendingQueue.deletes.length
     };
   }
