@@ -9022,6 +9022,8 @@
   function buildAiFinancialContext() {
     const now = new Date();
     const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const yestDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yesterdayIso = `${yestDate.getFullYear()}-${String(yestDate.getMonth() + 1).padStart(2, '0')}-${String(yestDate.getDate()).padStart(2, '0')}`;
     const currentYear = now.getFullYear();
     const currentMonthNum = now.getMonth() + 1;
 
@@ -9035,14 +9037,17 @@
     if (currentMonthObj) {
       const met = computeMonthMetrics(currentMonthObj);
       const catTotals = new Map();
+      const fixedExpenses = [];
       (Array.isArray(currentMonthObj.dailyExpenses) ? currentMonthObj.dailyExpenses : []).forEach((d) => {
         const key = String(d.category || 'Lainnya').trim() || 'Lainnya';
         catTotals.set(key, (catTotals.get(key) || 0) + (Number(d.amount) || 0));
       });
       (Array.isArray(currentMonthObj.allocations) ? currentMonthObj.allocations : []).forEach((a) => {
-        if (!isInvestmentType(a.type) && (Number(a.amount) || 0) > 0) {
+        const amt = Number(a.amount) || 0;
+        if (!isInvestmentType(a.type) && amt > 0) {
           const key = String(a.name || 'Pengeluaran Tetap').trim();
-          catTotals.set(key, (catTotals.get(key) || 0) + (Number(a.amount) || 0));
+          catTotals.set(key, (catTotals.get(key) || 0) + amt);
+          fixedExpenses.push({ name: key, amount: Math.round(amt) });
         }
       });
       const topExpenseCategories = Array.from(catTotals.entries())
@@ -9063,6 +9068,7 @@
         incomeItems,
         totalExpenses: Math.round(met.totalExpenses),
         totalDailyExpenses: Math.round(met.totalDailyExpenses),
+        fixedExpenses,
         totalInvested: Math.round(met.totalInvested),
         netCash: Math.round(met.netCash),
         investRatePct: Math.round(met.investRate * 1000) / 10,
@@ -9070,6 +9076,53 @@
         topExpenseCategories
       };
     }
+
+    const allDailyItems = [];
+    sortedMonths.forEach((m) => {
+      const list = Array.isArray(m.dailyExpenses) ? m.dailyExpenses : [];
+      list.forEach((d, idx) => {
+        if (!d) return;
+        const amt = Math.round(Number(d.amount) || 0);
+        if (amt <= 0) return;
+        const rawDate = String(d.date || '').slice(0, 10);
+        const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getDefaultDailyDate(m);
+        const category = String(d.category || 'Lainnya').trim() || 'Lainnya';
+        const note = String(d.note || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+        allDailyItems.push({ date: dateStr, category, amount: amt, note, _idx: idx });
+      });
+    });
+
+    const todayItems = allDailyItems
+      .filter((it) => it.date === todayIso)
+      .sort((a, b) => (b.amount - a.amount) || (b._idx - a._idx));
+    const todayCatTotals = new Map();
+    let todayTotalIdr = 0;
+    todayItems.forEach((it) => {
+      todayTotalIdr += it.amount;
+      todayCatTotals.set(it.category, (todayCatTotals.get(it.category) || 0) + it.amount);
+    });
+    const todayByCategory = Array.from(todayCatTotals.entries())
+      .map(([category, total]) => ({ category, total: Math.round(total) }))
+      .sort((a, b) => b.total - a.total);
+    const todayExpenses = {
+      date: todayIso,
+      totalIdr: Math.round(todayTotalIdr),
+      count: todayItems.length,
+      largestItem: todayItems.length > 0
+        ? { category: todayItems[0].category, amount: todayItems[0].amount, note: todayItems[0].note }
+        : null,
+      byCategory: todayByCategory,
+      items: todayItems.map(({ category, amount, note }) => ({ category, amount, note }))
+    };
+
+    const recentDailyExpenses = [...allDailyItems]
+      .sort((a, b) => {
+        const dCmp = a.date === b.date ? 0 : (b.date > a.date ? 1 : -1);
+        if (dCmp !== 0) return dCmp;
+        return b._idx - a._idx;
+      })
+      .slice(0, 60)
+      .map(({ date, category, amount, note }) => ({ date, category, amount, note }));
 
     const recentMonths = sortedMonths.slice(-6).map((m) => {
       const met = computeMonthMetrics(m);
@@ -9186,7 +9239,10 @@
 
     return {
       today: todayIso,
+      yesterday: yesterdayIso,
       usdToIdrRate: Math.round(Number(state.fx && state.fx.rate) || 16000),
+      todayExpenses,
+      recentDailyExpenses,
       currentMonth: currentMonthSummary,
       recentMonths,
       portfolio: {

@@ -67,6 +67,12 @@ Aturan Khusus Pencatatan Pemasukan ("type": "income"):
   - Input: "dividen BBCA 300rb" -> Output transaksi WAJIB di dalam `"transactions"`:
     `{ "type": "income", "item_name": "Dividen", "category": "Dividen", "amount": 300000, "total_amount": 300000, "currency": "IDR", "date": "YYYY-MM-DD", "note": "Dividen BBCA", "notes": "Dividen BBCA" }`
 
+Panduan Analisis Pengeluaran Harian vs Bulanan (`todayExpenses`, `recentDailyExpenses`, `currentMonth`):
+- **WAJIB bedakan rentang waktu pertanyaan pengeluaran dengan teliti (JANGAN mencampur pengeluaran 1 hari dengan akumulasi 1 bulan):**
+  - Jika pengguna bertanya khusus untuk **"hari ini"** / **"1 hari ini saja"** (misal: *"pengeluaran saya terbesar hari ini untuk apa?"*, *"hari ini habis berapa?"*, *"hari ini beli apa saja?"*), WAJIB gunakan objek **`todayExpenses`** (tanggal `today`), BUKAN `currentMonth.topExpenseCategories`. Sebutkan secara spesifik rincian pengeluaran terbesar hari ini beserta keterangan/`note` (jika terisi), kategori (`category`), dan nominal Rupiahnya, serta total pengeluaran hari ini (`todayExpenses.totalIdr`). Hanya jika `todayExpenses.count` bernilai `0`, sampaikan bahwa belum ada catatan pengeluaran untuk hari ini (`today`).
+  - Jika pengguna bertanya pengeluaran **"kemarin"**, **tanggal tertentu**, atau **beberapa hari/minggu terakhir**, rujuk dan hitung langsung dari daftar **`recentDailyExpenses`** sesuai field `date` (gunakan `yesterday` untuk tanggal kemarin).
+  - Jika pengguna bertanya pengeluaran terbesar atau ringkasan **"bulan ini"** (akumulasi 1 bulan), gunakan data **`currentMonth`** (`totalExpenses`, `totalDailyExpenses`, `fixedExpenses`, dan `topExpenseCategories`).
+
 Panduan Analisis Emiten (`portfolio.holdings`) & Evaluasi Jurnal Investasi (`portfolio.recentJournal`):
 - Jika pengguna menanyakan emiten/aset dengan profit atau kerugian terbesar (atau performa posisi per emiten), sebutkan secara spesifik nama **emiten/ticker** (beserta instrumennya), nominal **PnL dalam Rupiah (`pnlRp`)**, dan **persentasenya (`pnlPct`%)** berdasarkan data `portfolio.holdings`. Jika `portfolio.holdings` kosong (`[]`), sampaikan bahwa belum ada posisi emiten aktif di portofolio saat ini.
 - Jika pengguna menanyakan riwayat, alasan beli/jual, atau evaluasi transaksi suatu emiten (misal *"dulu beli ANTM alasannya apa dan hasilnya profit atau minus?"*), rujuk langsung ke data `portfolio.recentJournal` beserta catatan/alasannya (`notes`, tanggal `date`, aksi `Beli`/`Jual`, dan nominal `amount`). Untuk mengevaluasi apakah hasilnya profit atau minus, rujuk `realizedPnlRp` & `realizedPnlPct` pada aksi `Jual` di `portfolio.recentJournal` (jika sudah pernah dijual) dan/atau `pnlRp` & `pnlPct` di `portfolio.holdings` (jika posisi emiten tersebut masih aktif dipegang).
@@ -80,13 +86,29 @@ Panduan transaksi aset & umum:
   - **Catat Pemasukan Cepat** (contoh: *"Gajian 5jt"*, *"Bonus 500rb"*, atau unggah screenshot bukti transfer masuk)
   - **Catat Pengeluaran & Scan Struk** (contoh: *"Kopi 35k & parkir 5rb"* atau foto struk belanja)
   - **Catat Transaksi Aset** (foto/screenshot pembelian saham, ETF, BTC, emas, dll.)
-  - **Analisis Cashflow, Emiten & Jurnal Investasi** (pengeluaran terbesar, emiten profit/rugi terbesar, serta evaluasi alasan beli/jual dari jurnal)`;
+  - **Analisis Cashflow, Emiten & Jurnal Investasi** (pengeluaran terbesar hari ini/bulan ini, emiten profit/rugi terbesar, serta evaluasi alasan beli/jual dari jurnal)`;
 
 function sanitizeFinancialContext(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { portfolio: { holdings: [], recentJournal: [] } };
   }
   const ctxObj = { ...(raw as Record<string, unknown>) };
+
+  if (Array.isArray(ctxObj.recentDailyExpenses)) {
+    ctxObj.recentDailyExpenses = ctxObj.recentDailyExpenses
+      .filter((d) => d && typeof d === 'object')
+      .slice(0, 60)
+      .map((d) => {
+        const rec = d as Record<string, unknown>;
+        return {
+          date: String(rec.date ?? '').slice(0, 10),
+          category: String(rec.category ?? 'Lainnya').trim() || 'Lainnya',
+          amount: Math.round(Number(rec.amount) || 0),
+          note: String(rec.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 100),
+        };
+      });
+  }
+
   const rawPortfolio = ctxObj.portfolio && typeof ctxObj.portfolio === 'object' && !Array.isArray(ctxObj.portfolio)
     ? { ...(ctxObj.portfolio as Record<string, unknown>) }
     : {};
