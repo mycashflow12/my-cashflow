@@ -1806,6 +1806,11 @@ button, input, select {
   border-color: #A7F3D0;
 }
 
+.kpi-box.amber {
+  background: #FFFBEB;
+  border-color: #FDE68A;
+}
+
 .kpi-box.deficit {
   background: var(--danger-bg);
   border-color: #FCA5A5;
@@ -1831,6 +1836,10 @@ button, input, select {
 
 .kpi-box.surplus .kpi-label {
   color: #047857;
+}
+
+.kpi-box.amber .kpi-label {
+  color: #B45309;
 }
 
 .kpi-box.deficit .kpi-label {
@@ -1861,6 +1870,11 @@ button, input, select {
 .kpi-pill.surplus {
   background: rgba(5, 150, 105, 0.14);
   color: var(--success);
+}
+
+.kpi-pill.amber {
+  background: rgba(217, 119, 6, 0.14);
+  color: #B45309;
 }
 
 .kpi-pill.deficit {
@@ -1899,6 +1913,10 @@ button, input, select {
   color: var(--success);
 }
 
+.kpi-box.amber .kpi-val {
+  color: #B45309;
+}
+
 .kpi-box.deficit .kpi-val {
   color: var(--danger);
 }
@@ -1920,6 +1938,10 @@ button, input, select {
 
 .kpi-box.surplus .kpi-sub {
   color: rgba(4, 120, 87, 0.8);
+}
+
+.kpi-box.amber .kpi-sub {
+  color: rgba(146, 64, 14, 0.82);
 }
 
 .kpi-box.deficit .kpi-sub {

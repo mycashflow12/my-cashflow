@@ -4129,9 +4129,9 @@
       ? `1 USD ≈ ${formatRp(state.fx.rate)}`
       : (state.fx.loading ? '1 USD ≈ Memuat...' : '1 USD • Offline');
 
-    const lastDepositVal = lastSeries ? lastSeries.deposit : 0;
+    const lastDepositVal = Math.max(0, Math.round(Number(lastSeries && lastSeries.investedOnly) || 0));
     const lastDepositText = maskOverviewMoney((lastDepositVal > 0 ? '+' : '') + formatRp(lastDepositVal));
-    const lastDepositClass = lastDepositVal < 0 ? 'is-coral' : 'is-emerald';
+    const lastDepositClass = lastDepositVal > 0 ? 'is-emerald' : 'is-dark';
     const dailyText = maskOverviewMoney(formatRp(currentDaily.total));
     const heroAmountText = maskOverviewMoney(formatRp(summary.totalPortfolio));
 
@@ -4476,11 +4476,21 @@
     const met = computeMonthMetrics(month);
     const funds = computeMonthAvailableFunds(month);
     const selSlice = state.selectedSlices[month.id] || null;
-    const netClass = met.netCash > 0 ? 'surplus' : (met.netCash < 0 ? 'deficit' : '');
-    const isDrawingFromCash = met.netCash < 0 && funds.availablePriorCash > 0 && Math.abs(met.netCash) <= funds.availablePriorCash;
-    const netStatus = met.netCash < 0
-      ? (isDrawingFromCash ? 'Ambil dari Kas' : 'Defisit')
-      : (met.netCash === 0 ? 'Seimbang' : 'Surplus');
+    const cumulativeCashThruMonth = funds.accumulatedPriorCash + Math.round(met.netCash || 0);
+    let netClass = '';
+    let netStatus = 'Seimbang';
+    if (met.netCash > 0) {
+      netClass = 'surplus';
+      netStatus = 'Surplus';
+    } else if (met.netCash < 0) {
+      if (cumulativeCashThruMonth >= 0) {
+        netClass = 'amber';
+        netStatus = 'Ambil dari Saldo Kas';
+      } else {
+        netClass = 'deficit';
+        netStatus = 'Defisit Kas';
+      }
+    }
 
     const activeIncomeCount = month.income.filter((it) => (Number(it.amount) || 0) > 0).length;
     const incomeSub = activeIncomeCount > 0 ? `${activeIncomeCount} sumber pemasukan` : 'Belum ada pemasukan';
