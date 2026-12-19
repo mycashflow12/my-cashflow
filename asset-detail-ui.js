@@ -2053,8 +2053,6 @@
           </div>
         </section>
 
-        ${renderComparisonChart(usdData)}
-
         <div class="ad-subtabs" role="tablist" aria-label="Sub-tab USD Cash">
           <button type="button" role="tab" class="ad-subtab-btn ${uiState.subTab === 'portfolio' ? 'active' : ''}"
             aria-selected="${uiState.subTab === 'portfolio' ? 'true' : 'false'}"
@@ -2236,10 +2234,8 @@
     const syncClass = user ? (data.pendingCount > 0 ? 'is-pending' : 'is-cloud') : 'is-local';
 
     if (isEmergencyFund) {
+      uiState.chartCache = null;
       root.innerHTML = renderEmergencyFundView(data, syncBadge, syncClass);
-      if (uiState.emergencyPocket === 'usd') {
-        bindComparisonChartEvents();
-      }
       return;
     }
 
@@ -3713,9 +3709,6 @@
     const lockAction = Boolean(preset && preset.lockAction);
     const keepEditTitle = Boolean(preset && preset.keepEditTitle);
     const showSingleBuyType = Boolean(preset && preset.showSingleBuyType);
-    const buyTxChoices = (preset && Array.isArray(preset.buyTxChoices) && preset.buyTxChoices.length > 1)
-      ? preset.buyTxChoices
-      : null;
     const tickerTitleSuffix = (cfg.hasTicker && initTicker) ? ` ${initTicker}` : '';
     let modalTitle = `${isEdit ? 'Edit Transaksi' : 'Catat Transaksi'} — ${cfg.name}`;
     let submitLabel = isEdit ? 'Simpan Perubahan' : 'Simpan Transaksi';
@@ -3738,18 +3731,6 @@
       }
     }
 
-    const buyPickerHtml = buyTxChoices ? `
-      <div class="form-group">
-        <label class="form-label" for="ad-usd-buy-picker">Riwayat Pembelian (${buyTxChoices.length} transaksi)</label>
-        <select id="ad-usd-buy-picker" class="form-input tabular">
-          ${buyTxChoices.map((t, idx) => {
-            const label = `${formatDateId(t.tx_date)} · ${maskMoney(ctx.formatRp(t.total_idr))} (${maskUsd(formatUsdVal(t.quantity, 2))} @ ${ctx.formatRp(t.fx_rate_idr || t.price_per_unit)})${idx === 0 ? ' — Terbaru' : ''}`;
-            return `<option value="${ctx.escapeHtml(t.id)}" ${editTx && t.id === editTx.id ? 'selected' : ''}>${ctx.escapeHtml(label)}</option>`;
-          }).join('')}
-        </select>
-      </div>
-    ` : '';
-
     ctx.openModal(`
       <div class="sheet-handle"></div>
       <div class="sheet-head">
@@ -3758,7 +3739,6 @@
       </div>
 
       <form id="ad-tx-form" class="ad-form">
-        ${buyPickerHtml}
         ${lockAction ? (showSingleBuyType ? `
           <div class="form-group">
             <label class="form-label">Tipe Transaksi</label>
@@ -3811,22 +3791,6 @@
         </div>
       </form>
     `);
-
-    const usdBuyPicker = document.getElementById('ad-usd-buy-picker');
-    if (usdBuyPicker && buyTxChoices) {
-      usdBuyPicker.addEventListener('change', () => {
-        const picked = buyTxChoices.find((t) => t.id === usdBuyPicker.value);
-        if (picked) {
-          openTransactionModal(picked, {
-            assetName: cfg.name,
-            lockAction: true,
-            keepEditTitle: true,
-            showSingleBuyType: true,
-            buyTxChoices
-          });
-        }
-      });
-    }
 
     const fieldsEl = document.getElementById('ad-adaptive-fields');
     const previewEl = document.getElementById('ad-calc-preview');
@@ -6398,8 +6362,7 @@
             assetName: 'USD Cash',
             lockAction: true,
             keepEditTitle: true,
-            showSingleBuyType: true,
-            buyTxChoices: buyTxs
+            showSingleBuyType: true
           });
         } else {
           openTransactionModal(null, {
