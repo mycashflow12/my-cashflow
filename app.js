@@ -6983,12 +6983,219 @@
   // Bottom Sheet Modals
   // ==========================================================================
 
+  let modalViewportCleanup = null;
+  let modalBaselineViewportHeight = 0;
+  let modalFocusScrollTimer = null;
+  let modalViewportScrollTimer = null;
+  let modalBlurSyncTimers = [];
+
+  function isMobileModalLayout() {
+    return Boolean(window.matchMedia && window.matchMedia('(max-width: 639px)').matches);
+  }
+
+  function isModalFocusableField(el) {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toUpperCase();
+    if (tag === 'TEXTAREA') return true;
+    if (tag !== 'INPUT') return false;
+    const type = (el.getAttribute('type') || 'text').toLowerCase();
+    return !['hidden', 'checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'file', 'color'].includes(type);
+  }
+
+  function clearModalViewportTimers() {
+    if (modalFocusScrollTimer) {
+      clearTimeout(modalFocusScrollTimer);
+      modalFocusScrollTimer = null;
+    }
+    if (modalViewportScrollTimer) {
+      clearTimeout(modalViewportScrollTimer);
+      modalViewportScrollTimer = null;
+    }
+    if (modalBlurSyncTimers.length) {
+      modalBlurSyncTimers.forEach((id) => clearTimeout(id));
+      modalBlurSyncTimers = [];
+    }
+  }
+
+  function resetModalBackdropViewportStyle(backdrop) {
+    if (!backdrop) return;
+    backdrop.style.top = '';
+    backdrop.style.height = '';
+    backdrop.style.bottom = '';
+    backdrop.classList.remove('keyboard-open');
+  }
+
+  function syncModalViewport() {
+    const backdrop = document.getElementById('modal-backdrop');
+    if (!backdrop || !backdrop.classList.contains('open')) return;
+    if (!isMobileModalLayout()) {
+      resetModalBackdropViewportStyle(backdrop);
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) {
+      resetModalBackdropViewportStyle(backdrop);
+      return;
+    }
+    const layoutH = window.innerHeight || document.documentElement.clientHeight || vv.height;
+    const vvHeight = Math.max(0, Math.round(vv.height));
+    const vvOffsetTop = Math.max(0, Math.round(vv.offsetTop));
+
+    if (vvHeight > modalBaselineViewportHeight) {
+      modalBaselineViewportHeight = vvHeight;
+    }
+    if (layoutH > modalBaselineViewportHeight) {
+      modalBaselineViewportHeight = layoutH;
+    }
+
+    const keyboardHeight = Math.max(
+      0,
+      Math.round(Math.max(layoutH, modalBaselineViewportHeight) - vvHeight)
+    );
+    const isKeyboardOpen = keyboardHeight > 80;
+    backdrop.classList.toggle('keyboard-open', isKeyboardOpen);
+
+    if (isKeyboardOpen || vvOffsetTop > 0) {
+      backdrop.style.top = `${vvOffsetTop}px`;
+      backdrop.style.height = `${vvHeight}px`;
+      backdrop.style.bottom = 'auto';
+    } else {
+      backdrop.style.top = '';
+      backdrop.style.height = '';
+      backdrop.style.bottom = '';
+    }
+  }
+
+  function scrollModalFieldIntoView(target, delayMs = 200) {
+    if (!target || !isModalFocusableField(target)) return;
+    if (modalFocusScrollTimer) clearTimeout(modalFocusScrollTimer);
+    modalFocusScrollTimer = setTimeout(() => {
+      modalFocusScrollTimer = null;
+      const content = document.getElementById('modal-content');
+      if (!isModalOpen() || !content || !content.contains(target)) return;
+      if (document.activeElement !== target) return;
+      syncModalViewport();
+      try {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      } catch (_) {
+        target.scrollIntoView(false);
+      }
+    }, delayMs);
+  }
+
+  function detachModalViewportListeners() {
+    clearModalViewportTimers();
+    if (typeof modalViewportCleanup === 'function') {
+      modalViewportCleanup();
+      modalViewportCleanup = null;
+    }
+    modalBaselineViewportHeight = 0;
+  }
+
+  function attachModalViewportListeners() {
+    detachModalViewportListeners();
+    const content = document.getElementById('modal-content');
+    const vv = window.visualViewport;
+    modalBaselineViewportHeight = Math.max(
+      window.innerHeight || 0,
+      vv ? Math.round(vv.height) : 0
+    );
+
+    const onViewportChange = () => {
+      syncModalViewport();
+      if (!isMobileModalLayout() || !content) return;
+      const activeEl = document.activeElement;
+      if (activeEl && content.contains(activeEl) && isModalFocusableField(activeEl)) {
+        if (modalViewportScrollTimer) clearTimeout(modalViewportScrollTimer);
+        modalViewportScrollTimer = setTimeout(() => {
+          modalViewportScrollTimer = null;
+          if (!isModalOpen() || document.activeElement !== activeEl) return;
+          try {
+            activeEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+          } catch (_) {
+            activeEl.scrollIntoView(false);
+          }
+        }, 80);
+      }
+    };
+
+    const onOrientationChange = () => {
+      modalBaselineViewportHeight = 0;
+      const t = setTimeout(() => syncModalViewport(), 120);
+      modalBlurSyncTimers.push(t);
+    };
+
+    const onModalFocusIn = (e) => {
+      if (modalBlurSyncTimers.length) {
+        modalBlurSyncTimers.forEach((id) => clearTimeout(id));
+        modalBlurSyncTimers = [];
+      }
+      if (isModalFocusableField(e.target)) {
+        scrollModalFieldIntoView(e.target, 200);
+      }
+    };
+
+    const onModalFocusOut = () => {
+      const scheduleReset = (delay) => {
+        const id = setTimeout(() => {
+          if (!isModalOpen() || !isMobileModalLayout()) return;
+          const activeEl = document.activeElement;
+          if (activeEl && content && content.contains(activeEl) && isModalFocusableField(activeEl)) {
+            return;
+          }
+          if (window.scrollY > 0 || (window.visualViewport && window.visualViewport.offsetTop > 0)) {
+            window.scrollTo(0, 0);
+          }
+          syncModalViewport();
+        }, delay);
+        modalBlurSyncTimers.push(id);
+      };
+      scheduleReset(80);
+      scheduleReset(280);
+    };
+
+    if (vv) {
+      vv.addEventListener('resize', onViewportChange);
+      vv.addEventListener('scroll', onViewportChange);
+    }
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('orientationchange', onOrientationChange);
+    if (content) {
+      content.addEventListener('focusin', onModalFocusIn);
+      content.addEventListener('focusout', onModalFocusOut);
+    }
+
+    modalViewportCleanup = () => {
+      if (vv) {
+        vv.removeEventListener('resize', onViewportChange);
+        vv.removeEventListener('scroll', onViewportChange);
+      }
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('orientationchange', onOrientationChange);
+      if (content) {
+        content.removeEventListener('focusin', onModalFocusIn);
+        content.removeEventListener('focusout', onModalFocusOut);
+      }
+    };
+
+    syncModalViewport();
+  }
+
   function closeModalDOM() {
     const backdrop = document.getElementById('modal-backdrop');
+    const content = document.getElementById('modal-content');
     const shell = document.querySelector('.app-shell');
+    if (content && document.activeElement && content.contains(document.activeElement)) {
+      try { document.activeElement.blur(); } catch (_) {}
+    }
+    detachModalViewportListeners();
+    resetModalBackdropViewportStyle(backdrop);
     if (backdrop) backdrop.classList.remove('open');
     document.body.style.overflow = '';
     if (shell) shell.style.overflow = '';
+    if (isMobileModalLayout() && (window.scrollY > 0 || (window.visualViewport && window.visualViewport.offsetTop > 0))) {
+      window.scrollTo(0, 0);
+    }
   }
 
   function openModal(html) {
@@ -6997,9 +7204,11 @@
     const shell = document.querySelector('.app-shell');
     const wasOpen = isModalOpen();
     content.innerHTML = html;
+    content.scrollTop = 0;
     backdrop.classList.add('open');
     document.body.style.overflow = 'hidden';
     if (shell) shell.style.overflow = 'hidden';
+    attachModalViewportListeners();
     if (!wasOpen) {
       pushModalHistoryState();
     }
