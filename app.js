@@ -1834,6 +1834,56 @@
     };
   }
 
+  function computeMonthAvailableFunds(month) {
+    const met = computeMonthMetrics(month);
+    const rawMonthIncome = Math.round(met.totalIncome || 0);
+    const monthIncome = Math.max(0, rawMonthIncome);
+    const initialCash = Math.round(Number(state.initialAssets && state.initialAssets.cash) || 0);
+
+    const targetMY = resolveMonthYear(month);
+    const targetYM = targetMY.year * 100 + targetMY.month;
+    const targetIdx = state.months.findIndex((m) => m.id === month.id);
+
+    let prevMonthsNetCash = 0;
+    state.months.forEach((m, idx) => {
+      if (!m || m.id === month.id) return;
+      const my = resolveMonthYear(m);
+      const ym = my.year * 100 + my.month;
+      if (ym < targetYM || (ym === targetYM && targetIdx >= 0 && idx < targetIdx)) {
+        prevMonthsNetCash += Math.round(computeMonthMetrics(m).netCash || 0);
+      }
+    });
+
+    let journalCashIn = 0;
+    if (window.AssetJournalStore && typeof window.AssetJournalStore.computeAssetPortfolio === 'function') {
+      const journalAssets = ['BTC', 'Saham ID', 'US ETF', 'US Stock', 'RDPU', 'Bonds', 'USD Cash', 'Gold'];
+      journalAssets.forEach((assetName) => {
+        const aData = window.AssetJournalStore.computeAssetPortfolio(assetName, state.fx.rate, {
+          allocatedIdr: getAssetTotalAllocation(assetName)
+        });
+        if (aData && Array.isArray(aData.transactions) && aData.transactions.length > 0) {
+          journalCashIn += Math.round((Number(aData.withdrawnToCashIdr) || 0) + (Number(aData.withdrawToCashIdr) || 0));
+        }
+      });
+    }
+
+    const accumulatedPriorCash = initialCash + prevMonthsNetCash + journalCashIn;
+    const availablePriorCash = Math.max(0, accumulatedPriorCash);
+    const totalAvailableFunds = monthIncome + availablePriorCash;
+    const isLocked = rawMonthIncome <= 0 && accumulatedPriorCash <= 0;
+
+    return {
+      monthIncome,
+      initialCash,
+      prevMonthsNetCash,
+      journalCashIn,
+      accumulatedPriorCash,
+      availablePriorCash,
+      totalAvailableFunds,
+      isLocked
+    };
+  }
+
   function getAssetTotalAllocation(assetName) {
     const target = canonicalInstrumentKey(assetName).toLowerCase();
     let total = 0;
@@ -2995,10 +3045,10 @@
 
   function renderDonutSVG(month, metrics) {
     const activeItems = month.allocations
-      .map((item, idx) => ({ ...item, color: getCategoryColor(item, idx) }))
-      .filter((item) => (Number(item.amount) || 0) > 0);
+      .map((item, idx) => ({ ...item, amount: Number(item.amount) || 0, color: getCategoryColor(item, idx) }))
+      .filter((item) => item.amount > 0);
 
-    const total = metrics.totalAllocation;
+    const total = activeItems.reduce((s, it) => s + it.amount, 0);
     const selId = state.selectedSlices[month.id] || null;
     const selectedItem = activeItems.find((i) => i.id === selId) || null;
 
@@ -3016,7 +3066,7 @@
       let accRatio = 0;
       const gapPx = activeItems.length > 1 ? 3 : 0;
       slicesHtml = activeItems.map((item) => {
-        const ratio = item.amount / total;
+        const ratio = total > 0 ? item.amount / total : 0;
         const segLen = Math.max(2, ratio * circumference - gapPx);
         const offset = -accRatio * circumference;
         accRatio += ratio;
@@ -3042,8 +3092,9 @@
 
     const centerLabel = selectedItem ? selectedItem.name : 'TOTAL ALOKASI';
     const centerVal = selectedItem ? formatRp(selectedItem.amount) : formatRp(total);
+    const pctBase = metrics.totalIncome > 0 ? metrics.totalIncome : total;
     const centerSub = selectedItem
-      ? formatPct(metrics.totalIncome > 0 ? selectedItem.amount / metrics.totalIncome : 0)
+      ? (pctBase > 0 ? formatPct(selectedItem.amount / pctBase) : '—')
       : '';
 
     const centerValSizeClass = centerVal.length >= 14 ? 'is-long' : (centerVal.length >= 12 ? 'is-mid' : '');
@@ -4423,9 +4474,13 @@
 
   function renderMonthCard(month) {
     const met = computeMonthMetrics(month);
+    const funds = computeMonthAvailableFunds(month);
     const selSlice = state.selectedSlices[month.id] || null;
     const netClass = met.netCash > 0 ? 'surplus' : (met.netCash < 0 ? 'deficit' : '');
-    const netStatus = met.netCash < 0 ? 'Defisit' : (met.netCash === 0 ? 'Seimbang' : 'Surplus');
+    const isDrawingFromCash = met.netCash < 0 && funds.availablePriorCash > 0 && Math.abs(met.netCash) <= funds.availablePriorCash;
+    const netStatus = met.netCash < 0
+      ? (isDrawingFromCash ? 'Ambil dari Kas' : 'Defisit')
+      : (met.netCash === 0 ? 'Seimbang' : 'Surplus');
 
     const activeIncomeCount = month.income.filter((it) => (Number(it.amount) || 0) > 0).length;
     const incomeSub = activeIncomeCount > 0 ? `${activeIncomeCount} sumber pemasukan` : 'Belum ada pemasukan';
@@ -4448,6 +4503,9 @@
     const expenseFmt = formatRp(met.totalExpenses);
     const investFmt = formatRp(met.totalInvested);
     const netFmt = formatRp(met.netCash);
+    const expensePillText = met.totalIncome > 0 ? formatPct(met.expenseRate) : (met.totalExpenses > 0 ? '—' : '0,0%');
+    const investPillText = met.totalIncome > 0 ? formatPct(met.investRate) : (met.totalInvested > 0 ? '—' : '0,0%');
+    const netCashPillText = met.totalIncome > 0 ? formatPct(met.netCashRate) : (met.netCash !== 0 ? '—' : '0,0%');
 
     return `
       <div class="month-column-wrap">
@@ -4504,7 +4562,7 @@
             <div class="kpi-box expense">
               <div class="kpi-top-row">
                 <span class="kpi-label">Pengeluaran</span>
-                <span class="kpi-pill expense tabular">${escapeHtml(formatPct(met.expenseRate))}</span>
+                <span class="kpi-pill expense tabular">${escapeHtml(expensePillText)}</span>
               </div>
               <span class="kpi-val ${getKpiValSizeClass(expenseFmt)} tabular" title="${escapeHtml(expenseFmt)}">${escapeHtml(expenseFmt)}</span>
               <span class="kpi-sub tabular">${escapeHtml(expenseSub)}</span>
@@ -4512,7 +4570,7 @@
             <div class="kpi-box highlight">
               <div class="kpi-top-row">
                 <span class="kpi-label">Diinvestasikan</span>
-                <span class="kpi-pill highlight tabular">${escapeHtml(formatPct(met.investRate))}</span>
+                <span class="kpi-pill highlight tabular">${escapeHtml(investPillText)}</span>
               </div>
               <span class="kpi-val ${getKpiValSizeClass(investFmt)} tabular" title="${escapeHtml(investFmt)}">${escapeHtml(investFmt)}</span>
               <span class="kpi-sub tabular">${escapeHtml(investSub)}</span>
@@ -4520,7 +4578,7 @@
             <div class="kpi-box ${netClass}">
               <div class="kpi-top-row">
                 <span class="kpi-label">Sisa Kas</span>
-                <span class="kpi-pill ${netClass} tabular">${escapeHtml(formatPct(met.netCashRate))}</span>
+                <span class="kpi-pill ${netClass} tabular">${escapeHtml(netCashPillText)}</span>
               </div>
               <span class="kpi-val ${getKpiValSizeClass(netFmt)} tabular" title="${escapeHtml(netFmt)}">${escapeHtml(netFmt)}</span>
               <span class="kpi-sub tabular">${escapeHtml(netStatus)}</span>
@@ -4572,15 +4630,16 @@
               <div class="ledger-head-right">
                 <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
                 <button class="btn-add-pill is-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="allocations"
-                  ${met.totalIncome <= 0 ? 'disabled aria-disabled="true" title="Isi Income bulan ini terlebih dahulu"' : ''}>+ Tambah</button>
+                  ${funds.isLocked ? 'disabled aria-disabled="true" title="Isi Income bulan ini atau Saldo Cash Awal terlebih dahulu"' : ''}>+ Tambah</button>
               </div>
             </div>
-            ${met.totalIncome <= 0 ? `<div class="alloc-income-lock-hint">Isi <strong>Income</strong> bulan ini terlebih dahulu untuk mengisi Alokasi Dana.</div>` : ''}
+            ${funds.isLocked ? `<div class="alloc-income-lock-hint">Isi <strong>Income</strong> bulan ini atau <strong>Cash Awal</strong> (di Aset Awal) terlebih dahulu untuk mengisi Alokasi Dana.</div>` : ''}
             <div class="ledger-rows">
               ${month.allocations.map((item, idx) => {
                 const amt = Number(item.amount) || 0;
                 const color = getCategoryColor(item, idx);
-                const pct = met.totalIncome > 0 ? amt / met.totalIncome : 0;
+                const allocPctBase = met.totalIncome > 0 ? met.totalIncome : met.totalAllocation;
+                const pct = allocPctBase > 0 ? amt / allocPctBase : 0;
                 const isSelected = selSlice === item.id;
                 return `
                   <div class="ledger-row ${amt === 0 ? 'is-zero' : ''} ${isSelected ? 'active-slice' : ''}"
@@ -6948,14 +7007,17 @@
     const existing = itemId ? targetList.find((i) => i.id === itemId) : null;
 
     let monthTotalIncome = 0;
+    let availablePriorCash = 0;
+    let totalAvailableFunds = 0;
     let otherAllocTotal = 0;
     let maxAllocForItem = Infinity;
     if (isMonthlyAlloc) {
-      monthTotalIncome = Math.round(
-        (Array.isArray(month.income) ? month.income : []).reduce((s, it) => s + Math.max(0, Number(it.amount) || 0), 0)
-      );
-      if (monthTotalIncome <= 0 && (!existing || (Number(existing.amount) || 0) <= 0)) {
-        showToast('Isi Income bulan ini terlebih dahulu sebelum mengisi Alokasi Dana');
+      const funds = computeMonthAvailableFunds(month);
+      monthTotalIncome = funds.monthIncome;
+      availablePriorCash = funds.availablePriorCash;
+      totalAvailableFunds = funds.totalAvailableFunds;
+      if (funds.isLocked && (!existing || (Number(existing.amount) || 0) <= 0)) {
+        showToast('Isi Income bulan ini atau Saldo Kas terlebih dahulu sebelum mengisi Alokasi Dana');
         return;
       }
       otherAllocTotal = Math.round(
@@ -6964,7 +7026,7 @@
           0
         )
       );
-      maxAllocForItem = Math.max(0, monthTotalIncome - otherAllocTotal);
+      maxAllocForItem = Math.max(0, totalAvailableFunds - otherAllocTotal);
     }
 
     const title = isInitialAsset
@@ -7042,8 +7104,8 @@
           </div>
           ${isMonthlyAlloc ? `
             <div class="alloc-limit-hint tabular">
-              Maks. alokasi pos ini: <strong>${escapeHtml(formatRp(maxAllocForItem))}</strong>
-              <span>(Income ${escapeHtml(formatRp(monthTotalIncome))})</span>
+              Maks. alokasi: <strong>${escapeHtml(formatRp(maxAllocForItem))}</strong>
+              <span>(Income ${escapeHtml(formatRp(monthTotalIncome))} + Saldo Kas ${escapeHtml(formatRp(availablePriorCash))})</span>
             </div>
           ` : ''}
           <div class="quick-chips">
@@ -7292,12 +7354,12 @@
         return;
       }
       if (isMonthlyAlloc) {
-        if (monthTotalIncome <= 0 && amount > 0) {
-          showToast('Isi Income bulan ini terlebih dahulu sebelum mengisi Alokasi Dana');
+        if (totalAvailableFunds <= 0 && amount > 0) {
+          showToast('Isi Income bulan ini atau Saldo Kas terlebih dahulu sebelum mengisi Alokasi Dana');
           return;
         }
         if (amount > maxAllocForItem) {
-          showToast(`Nominal melebihi batas Income bulan ini (maks. ${formatRp(maxAllocForItem)})`);
+          showToast(`Nominal melebihi Dana Tersedia (maks. ${formatRp(maxAllocForItem)})`);
           amountInput.focus();
           return;
         }
