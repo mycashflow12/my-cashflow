@@ -42,7 +42,7 @@
         allocations: [
           { id: 's1_al_1', name: 'Tempat Tinggal', amount: 1000000, type: 'expense', note: '' },
           { id: 's1_al_2', name: 'Lifestyle & Hobi', amount: 500000, type: 'expense', note: '' },
-          { id: 's1_al_3', name: 'Dana Darurat', amount: 500000, type: 'emergency', note: '' },
+          { id: 's1_al_3', name: 'Rupiah (IDR)', amount: 500000, type: 'emergency', note: '' },
           { id: 's1_al_4', name: 'USD Cash', amount: 250000, type: 'emergency', note: '' },
           { id: 's1_al_5', name: 'US ETF', amount: 500000, type: 'investment', note: '' },
           { id: 's1_al_6', name: 'Saham ID', amount: 1500000, type: 'investment', note: '' },
@@ -393,7 +393,7 @@
 
   function normalizeLegacyLabel(name) {
     const raw = String(name == null ? '' : name).trim();
-    if (/^dana\s+darurat\s+rupiah$/i.test(raw)) return 'Dana Darurat';
+    if (/^dana\s+darurat(\s+rupiah)?$/i.test(raw)) return 'Rupiah (IDR)';
     if (/^dana\s+darurat\s+doll?ar$/i.test(raw)) return 'USD Cash';
     if (/^hobby\s*\/\s*lifestyle$/i.test(raw)) return 'Lifestyle & Hobi';
     if (/^invest\s+saham\s+lokal$/i.test(raw)) return 'Saham ID';
@@ -7525,7 +7525,7 @@
       let allocations = [
         { id: uid(), name: 'Tempat Tinggal', amount: 0, type: 'expense', note: '' },
         { id: uid(), name: 'Lifestyle & Hobi', amount: 0, type: 'expense', note: '' },
-        { id: uid(), name: 'Dana Darurat', amount: 0, type: 'emergency', note: '' },
+        { id: uid(), name: 'Rupiah (IDR)', amount: 0, type: 'emergency', note: '' },
         { id: uid(), name: 'USD Cash', amount: 0, type: 'emergency', note: '' },
         { id: uid(), name: 'US ETF', amount: 0, type: 'investment', note: '' },
         { id: uid(), name: 'Saham ID', amount: 0, type: 'investment', note: '' },
