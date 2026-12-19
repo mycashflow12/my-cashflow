@@ -678,7 +678,7 @@
     showToast(`Dikembalikan: ${entry.label}`, {
       actionLabel: 'Ulangi',
       onAction: () => performRedo(),
-      duration: 4500
+      duration: 2250
     });
     return true;
   }
@@ -708,7 +708,7 @@
     showToast(`Diulangi: ${entry.label}`, {
       actionLabel: 'Urungkan',
       onAction: () => performUndo(),
-      duration: 4500
+      duration: 2250
     });
     return true;
   }
@@ -1002,7 +1002,7 @@
       showToast(`${title} (${assetName}) dipindahkan ke Sampah`, {
         actionLabel: 'Urungkan',
         onAction: () => restoreTrashItem(trashRec.trashId),
-        duration: 7000
+        duration: 3500
       });
     }
   }
@@ -2431,20 +2431,22 @@
 
     dismissToast();
 
-    const duration = Math.max(1800, Number(opts.duration) || (hasAction ? 7000 : 3000));
+    const duration = Math.max(1000, Number(opts.duration) || (hasAction ? 3500 : 3000));
     const toastEl = document.createElement('div');
     toastEl.id = 'app-undo-toast';
-    toastEl.className = 'app-undo-toast';
+    toastEl.className = hasAction ? 'app-undo-toast app-undo-toast--action-only' : 'app-undo-toast';
     toastEl.setAttribute('role', 'status');
     toastEl.setAttribute('aria-live', 'polite');
 
-    toastEl.innerHTML = `
-      <div class="app-undo-toast-body">
-        <span class="app-undo-toast-msg">${escapeHtml(String(message))}</span>
-        ${hasAction ? `<button type="button" class="app-undo-toast-btn" id="app-undo-toast-action">${escapeHtml(opts.actionLabel)}</button>` : ''}
-      </div>
-      ${hasAction ? `<div class="app-undo-toast-bar"><div class="app-undo-toast-bar-fill" style="animation-duration:${duration}ms"></div></div>` : ''}
-    `;
+    if (hasAction) {
+      toastEl.innerHTML = `<button type="button" class="app-undo-toast-btn app-undo-toast-btn--solo" id="app-undo-toast-action">${escapeHtml(opts.actionLabel)}</button>`;
+    } else {
+      toastEl.innerHTML = `
+        <div class="app-undo-toast-body">
+          <span class="app-undo-toast-msg">${escapeHtml(String(message))}</span>
+        </div>
+      `;
+    }
 
     document.body.appendChild(toastEl);
     requestAnimationFrame(() => {
@@ -7703,7 +7705,7 @@
             if (trashRec) restoreTrashItem(trashRec.trashId);
             else performUndo();
           },
-          duration: 7000
+          duration: 3500
         });
       });
     }
@@ -8174,7 +8176,7 @@
             if (trashRec) restoreTrashItem(trashRec.trashId);
             else performUndo();
           },
-          duration: 7000
+          duration: 3500
         });
       });
     }
@@ -8368,7 +8370,7 @@
         showToast(`Berhasil import ${state.months.length} bulan`, {
           actionLabel: 'Urungkan',
           onAction: () => performUndo(),
-          duration: 7000
+          duration: 3500
         });
       } catch (err) {
         showToast('Gagal import: file JSON tidak valid');
@@ -8572,7 +8574,6 @@
         saveState();
         renderAll();
         scrollCashflowToMonth(copy.id);
-        showToast(`Diduplikasi ke ${dupLabel}`, { force: true, duration: 2800 });
       } else if (action === 'delete-month') {
         closeOpenMonthMenus();
         const mId = actionEl.dataset.monthId;
@@ -8645,7 +8646,7 @@
               if (trashRec) restoreTrashItem(trashRec.trashId);
               else performUndo();
             },
-            duration: 7000
+            duration: 3500
           });
         });
       } else if (action === 'open-trash-view') {
@@ -8741,7 +8742,7 @@
           showToast('Data dikembalikan ke data awal', {
             actionLabel: 'Urungkan',
             onAction: () => performUndo(),
-            duration: 8000
+            duration: 4000
           });
         });
       } else if (action === 'toggle-hide-balance') {

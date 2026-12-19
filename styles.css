@@ -9150,6 +9150,14 @@ button, input, select {
   color: #F8FAFC;
 }
 
+.app-undo-toast.app-undo-toast--action-only {
+  width: auto;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: visible;
+}
+
 .app-undo-toast-btn {
   flex-shrink: 0;
   border: none;
@@ -9162,6 +9170,13 @@ button, input, select {
   border-radius: 8px;
   cursor: pointer;
   transition: background 0.14s ease;
+}
+
+.app-undo-toast-btn--solo {
+  padding: 10px 20px;
+  font-size: 13.5px;
+  border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.32);
 }
 
 .app-undo-toast-btn:hover {
