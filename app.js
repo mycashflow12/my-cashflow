@@ -2815,7 +2815,9 @@
   // ==========================================================================
 
   function getDefaultSimParams(summary) {
-    const initial = Math.max(0, Math.round(summary.totalPortfolio || 0));
+    const investInstruments = (summary.instruments || []).filter((inst) => isPortfolioInvestmentAsset(inst));
+    const investTotal = investInstruments.reduce((sum, inst) => sum + Math.max(0, Number(inst.amount) || 0), 0);
+    const initial = Math.max(0, Math.round(investTotal));
     const series = summary.monthlySeries || [];
     let monthly = 0;
     const monthsWithAlloc = series.filter(
@@ -6231,7 +6233,7 @@
               <input id="sim-initial-input" class="sim-money-input tabular" type="text" inputmode="numeric"
                 value="${escapeHtml(simInitialDisplay)}" aria-label="Modal Awal Rupiah" />
             </div>
-            <span class="sim-control-hint">Otomatis dari total dana saat ini</span>
+            <span class="sim-control-hint">Otomatis dari total investasi saat ini</span>
           </div>
 
           <div class="sim-control-box">
