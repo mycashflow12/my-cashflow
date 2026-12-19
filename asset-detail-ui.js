@@ -3707,16 +3707,12 @@
 
     const hideDividendTab = isBtc || isRdpu;
     const lockAction = Boolean(preset && preset.lockAction);
-    const keepEditTitle = Boolean(preset && preset.keepEditTitle);
-    const showSingleBuyType = Boolean(preset && preset.showSingleBuyType);
     const tickerTitleSuffix = (cfg.hasTicker && initTicker) ? ` ${initTicker}` : '';
     let modalTitle = `${isEdit ? 'Edit Transaksi' : 'Catat Transaksi'} — ${cfg.name}`;
     let submitLabel = isEdit ? 'Simpan Perubahan' : 'Simpan Transaksi';
     if (lockAction) {
       if (isEdit && currentAction === 'buy') {
-        modalTitle = keepEditTitle
-          ? `Edit Transaksi — ${cfg.name}`
-          : `Edit Beli${tickerTitleSuffix} — ${cfg.name}`;
+        modalTitle = `Edit Beli${tickerTitleSuffix} — ${cfg.name}`;
         submitLabel = 'Simpan Perubahan';
       } else if (!isEdit && currentAction === 'sell') {
         modalTitle = isBonds
@@ -3739,14 +3735,7 @@
       </div>
 
       <form id="ad-tx-form" class="ad-form">
-        ${lockAction ? (showSingleBuyType ? `
-          <div class="form-group">
-            <label class="form-label">Tipe Transaksi</label>
-            <div class="ad-type-switch" style="grid-template-columns:1fr">
-              <button type="button" class="ad-type-btn active is-buy" style="cursor:default" aria-current="true">Beli</button>
-            </div>
-          </div>
-        ` : '') : `
+        ${lockAction ? '' : `
           <!-- Transaction Type Segmented Control -->
           <div class="form-group">
             <label class="form-label">Tipe Transaksi</label>
@@ -6360,16 +6349,13 @@
         if (buyTxs.length > 0) {
           openTransactionModal(buyTxs[0], {
             assetName: 'USD Cash',
-            lockAction: true,
-            keepEditTitle: true,
-            showSingleBuyType: true
+            lockAction: true
           });
         } else {
           openTransactionModal(null, {
             assetName: 'USD Cash',
             action: 'buy',
-            lockAction: true,
-            showSingleBuyType: true
+            lockAction: true
           });
         }
       }
