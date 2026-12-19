@@ -5002,10 +5002,6 @@
           <button class="view-mode-btn ${state.cashflowViewMode === 'single' ? 'active' : ''}" data-action="set-cf-mode" data-mode="single">1 Bulan</button>
           <button class="view-mode-btn ${state.cashflowViewMode === 'grid' ? 'active' : ''}" data-action="set-cf-mode" data-mode="grid">Semua</button>
         </div>
-        <button id="btn-add-month" class="btn-primary btn-add-month-inline" data-action="open-add-month">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="12" y1="14" x2="12" y2="18"/><line x1="10" y1="16" x2="14" y2="16"/></svg>
-          <span>+ Bulan Baru</span>
-        </button>
       </div>
 
       <div class="cashflow-grid ${isDesktopGrid ? 'multi-col' : ''}">
@@ -5016,9 +5012,19 @@
     const pillsWrap = root.querySelector('.month-pills-wrap');
     const pillsEl = root.querySelector('.month-pills');
 
+    const scrollPillIntoView = (pillEl) => {
+      if (!pillsEl || !pillEl) return;
+      const targetLeft = pillEl.offsetLeft - (pillsEl.clientWidth - pillEl.offsetWidth) / 2;
+      pillsEl.scrollLeft = Math.max(0, targetLeft);
+    };
+
     if (isDesktopGrid) {
       if (pillsEl && prevPillsScroll !== null) {
         pillsEl.scrollLeft = prevPillsScroll;
+      } else if (pillsEl && state.selectedMonthId) {
+        const targetPill = pillsEl.querySelector(`[data-month-id="${CSS.escape(state.selectedMonthId)}"]`);
+        scrollPillIntoView(targetPill);
+        requestAnimationFrame(() => scrollPillIntoView(targetPill));
       }
       const grid = root.querySelector('.cashflow-grid.multi-col');
       if (grid) {
@@ -5040,9 +5046,8 @@
       }
     } else {
       const activePill = root.querySelector('.month-pill.active');
-      if (activePill && typeof activePill.scrollIntoView === 'function') {
-        activePill.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
-      }
+      scrollPillIntoView(activePill);
+      requestAnimationFrame(() => scrollPillIntoView(activePill));
     }
 
     bindMonthPillsInteraction(pillsEl, pillsWrap);
@@ -7699,97 +7704,6 @@
     };
   }
 
-  function openAddMonthModal() {
-    const last = state.months[state.months.length - 1];
-    const now = new Date();
-    let startM = now.getMonth() + 1;
-    let startY = now.getFullYear();
-    if (last) {
-      const rl = resolveMonthYear(last);
-      startM = rl.month === 12 ? 1 : rl.month + 1;
-      startY = rl.month === 12 ? rl.year + 1 : rl.year;
-    }
-    const suggested = findNextAvailableMonthYear(startM, startY);
-    const years = getCalendarYearsList(suggested.year);
-
-    openModal(`
-      <div class="sheet-handle"></div>
-      <div class="sheet-head">
-        <h3 class="sheet-title">Tambah Bulan Baru</h3>
-        <button class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
-      </div>
-      <form id="add-month-form" class="form-stack">
-        ${renderMonthYearWheelHtml(years)}
-
-        <label class="checkbox-row">
-          <input type="checkbox" id="m-copy-template" checked />
-          <span>Salin daftar pos dari bulan terakhir (${escapeHtml(last ? last.label : 'template')})</span>
-        </label>
-
-        <label class="checkbox-row">
-          <input type="checkbox" id="m-copy-amounts" />
-          <span>Ikut salin nominal angkanya (default Rp 0)</span>
-        </label>
-
-        <div class="sheet-footer">
-          <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
-          <button type="submit" class="btn-primary">+ Buat Bulan</button>
-        </div>
-      </form>
-    `);
-
-    const wheel = setupMonthYearWheel({
-      years,
-      initialMonth: suggested.month,
-      initialYear: suggested.year
-    });
-
-    document.getElementById('add-month-form').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const { month: mNum, year: yNum, label } = wheel.getSelection();
-      if (isMonthYearTaken(mNum, yNum)) {
-        showToast(`${label} sudah tercatat`);
-        return;
-      }
-      const copyTpl = document.getElementById('m-copy-template').checked;
-      const copyAmt = document.getElementById('m-copy-amounts').checked;
-
-      const newId = `${yNum}-${String(mNum).padStart(2, '0')}_${Date.now().toString(36).slice(-3)}`;
-      let income = createDefaultIncomeItems();
-      let allocations = createDefaultAllocationItems();
-
-      if (copyTpl && last) {
-        income = last.income
-          .filter((it) => it.amount >= 0)
-          .map((it) => ({ id: uid(), name: it.name, amount: copyAmt ? it.amount : 0, note: '' }));
-        allocations = last.allocations.map((it) => ({
-          id: uid(),
-          name: normalizeLegacyLabel(it.name),
-          amount: copyAmt ? it.amount : 0,
-          type: it.type,
-          note: ''
-        }));
-      }
-
-      pushUndoSnapshot(`Tambah ${label}`);
-      state.months.push({ id: newId, label, year: yNum, month: mNum, income, allocations, dailyExpenses: [] });
-      sortMonthsChronologically();
-      state.selectedMonthId = newId;
-      const prevTab = state.activeTab;
-      state.activeTab = 'cashflow';
-      saveState();
-      if (prevTab !== 'cashflow') {
-        closeModal({ skipHistoryBack: true });
-        pushNavigationState('cashflow');
-      } else {
-        closeModal();
-      }
-      renderAll();
-      scrollCashflowToMonth(newId);
-      showToast(`${label} ditambahkan`);
-    });
-  }
-
   function openDailyExpenseEditor(monthId, dailyId = null) {
     const month = state.months.find((m) => m.id === monthId);
     if (!month) return;
@@ -8247,8 +8161,6 @@
         performUndo();
       } else if (action === 'redo-state') {
         performRedo();
-      } else if (action === 'open-add-month') {
-        openAddMonthModal();
       } else if (action === 'go-cashflow') {
         navigateToTab('cashflow', { focusMonthId: getDefaultCashflowTargetId() });
       } else if (action === 'skip-initial-assets') {
@@ -8276,6 +8188,17 @@
       } else if (action === 'set-cf-panel') {
         const nextPanel = actionEl.dataset.panel === 'calendar' ? 'calendar' : 'list';
         if (state.cashflowPanel !== nextPanel) {
+          if (nextPanel === 'calendar' && state.selectedMonthId && state.selectedMonthId !== INITIAL_ASSETS_TAB_ID) {
+            const selMonth = state.months.find((m) => m.id === state.selectedMonthId);
+            if (selMonth) {
+              const resolved = resolveMonthYear(selMonth);
+              if (state.analytics.calendarYear !== resolved.year || state.analytics.calendarMonth !== resolved.month) {
+                state.analytics.calendarYear = resolved.year;
+                state.analytics.calendarMonth = resolved.month;
+                state.analytics.calendarSelectedDate = null;
+              }
+            }
+          }
           state.cashflowPanel = nextPanel;
           renderCashflow();
         }
@@ -8549,6 +8472,13 @@
         state.analytics.calendarYear = nextY;
         state.analytics.calendarMonth = nextM;
         state.analytics.calendarSelectedDate = null;
+        const matchedMonth = state.months.find((m) => {
+          const r = resolveMonthYear(m);
+          return r.year === nextY && r.month === nextM;
+        });
+        if (matchedMonth) {
+          state.selectedMonthId = matchedMonth.id;
+        }
         const calCard = document.getElementById('cf-calendar-card');
         if (calCard) {
           calCard.outerHTML = renderCashflowCalendarCard();

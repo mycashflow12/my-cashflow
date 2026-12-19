@@ -1440,19 +1440,14 @@ button, input, select {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  width: 100%;
   margin-bottom: 12px;
-}
-
-.btn-add-month-inline {
-  padding: 7.5px 12px;
-  font-size: 12px;
-  border-radius: var(--radius-full);
-  flex-shrink: 0;
 }
 
 .month-pills-wrap {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   overflow: hidden;
 }
@@ -1501,14 +1496,15 @@ button, input, select {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   white-space: nowrap;
   -webkit-overflow-scrolling: touch;
+  scroll-padding-inline: 12px;
   scrollbar-width: none;
   -ms-overflow-style: none;
-  padding: 2px 0;
-  flex: 1;
+  padding: 2px 2px;
   min-width: 0;
   cursor: grab;
 }
