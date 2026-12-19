@@ -5420,12 +5420,50 @@
       (Array.isArray(m.income) ? m.income : []).forEach((it) => {
         const amt = Math.round(Number(it && it.amount) || 0);
         if (amt <= 0) return;
+        const posTitle = String(it.name || '').trim() || 'Pemasukan';
+        const rawEntries = Array.isArray(it.entries)
+          ? it.entries.filter((e) => e && Math.round(Number(e.amount) || 0) > 0)
+          : [];
+
+        if (rawEntries.length > 0) {
+          let remaining = amt;
+          rawEntries.forEach((entry) => {
+            if (remaining <= 0) return;
+            const entryAmt = Math.min(remaining, Math.round(Number(entry.amount) || 0));
+            if (entryAmt <= 0) return;
+            remaining -= entryAmt;
+            const entryIso = extractCalendarIsoDate(entry.date || it.date || it.tx_date || it.createdAt, fallbackIso);
+            addTx(entryIso, {
+              id: entry.id || uid(),
+              date: entryIso,
+              txType: 'income',
+              title: posTitle,
+              category: 'Pemasukan',
+              note: String(entry.note || '').trim(),
+              amount: entryAmt
+            });
+          });
+          if (remaining > 0) {
+            const baseIso = extractCalendarIsoDate(it.date || it.tx_date || it.createdAt, fallbackIso);
+            addTx(baseIso, {
+              id: it.id || uid(),
+              date: baseIso,
+              txType: 'income',
+              title: posTitle,
+              category: 'Pemasukan',
+              note: String(it.note || '').trim(),
+              amount: remaining
+            });
+          }
+          return;
+        }
+
         const iso = extractCalendarIsoDate(it.date || it.tx_date || it.createdAt, fallbackIso);
         addTx(iso, {
           id: it.id || uid(),
           date: iso,
           txType: 'income',
-          title: String(it.name || '').trim() || 'Pemasukan',
+          title: posTitle,
           category: 'Pemasukan',
           note: String(it.note || '').trim(),
           amount: amt
@@ -8998,11 +9036,17 @@
         .sort((a, b) => b.total - a.total)
         .slice(0, 8);
 
+      const incomeItems = (Array.isArray(currentMonthObj.income) ? currentMonthObj.income : []).map((it) => ({
+        name: String(it.name || '').trim(),
+        amount: Math.round(Number(it.amount) || 0)
+      }));
+
       currentMonthSummary = {
         label: currentMonthObj.label,
         year: currentMonthObj.year,
         month: currentMonthObj.month,
         totalIncome: Math.round(met.totalIncome),
+        incomeItems,
         totalExpenses: Math.round(met.totalExpenses),
         totalDailyExpenses: Math.round(met.totalDailyExpenses),
         totalInvested: Math.round(met.totalInvested),
@@ -9066,13 +9110,27 @@
     };
   }
 
-  async function saveAiExpenseTransaction(tx) {
+  function refreshNonAiViews() {
+    renderHeaderMeta();
+    renderOverview();
+    renderCashflow();
+    renderAnalytics();
+  }
+
+  async function saveAiIncomeTransaction(tx) {
+    const now = new Date();
+    const fallbackDate = toIsoDateString(now.getFullYear(), now.getMonth() + 1, now.getDate());
     const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(tx.date || '').slice(0, 10))
       ? String(tx.date).slice(0, 10)
-      : new Date().toISOString().slice(0, 10);
+      : fallbackDate;
     const [yStr, mStr] = dateStr.split('-');
-    const year = parseInt(yStr, 10) || new Date().getFullYear();
-    const monthNum = parseInt(mStr, 10) || (new Date().getMonth() + 1);
+    const year = parseInt(yStr, 10) || now.getFullYear();
+    const monthNum = parseInt(mStr, 10) || (now.getMonth() + 1);
+
+    const amount = Math.round(Number(tx.totalAmount) || 0);
+    if (amount <= 0) {
+      return { ok: false, error: 'Nominal pemasukan harus lebih dari Rp 0.' };
+    }
 
     let targetMonth = state.months.find((m) => Number(m.year) === year && Number(m.month) === monthNum);
     if (!targetMonth) {
@@ -9082,8 +9140,93 @@
         label,
         year,
         month: monthNum,
-        income: [],
-        allocations: [],
+        income: createDefaultIncomeItems(false),
+        allocations: createDefaultAllocationItems(false),
+        dailyExpenses: []
+      };
+      state.months.push(targetMonth);
+      state.months.sort((a, b) => (a.year - b.year) || (a.month - b.month));
+    }
+    if (!Array.isArray(targetMonth.income)) targetMonth.income = [];
+
+    const posName = String(tx.categoryOrInstrument || tx.itemName || 'Pemasukan').trim() || 'Pemasukan';
+    const note = String(tx.note || '').trim();
+    const normalizedPos = posName.toLowerCase();
+
+    pushUndoSnapshot(`AI Catat Pemasukan ${posName}`);
+
+    const incomeEntry = {
+      id: uid(),
+      date: dateStr,
+      amount,
+      note
+    };
+
+    const existingPos = targetMonth.income.find(
+      (it) => it && String(it.name || '').trim().toLowerCase() === normalizedPos
+    );
+
+    if (existingPos) {
+      const prevAmount = Math.round(Number(existingPos.amount) || 0);
+      existingPos.amount = prevAmount + amount;
+      if (!Array.isArray(existingPos.entries)) existingPos.entries = [];
+      existingPos.entries.push(incomeEntry);
+      if (!existingPos.date) existingPos.date = dateStr;
+      if (note) {
+        const curNote = String(existingPos.note || '').trim();
+        if (!curNote) {
+          existingPos.note = note;
+        } else if (!curNote.includes(note)) {
+          existingPos.note = `${curNote} • ${note}`;
+        }
+      }
+    } else {
+      targetMonth.income.push({
+        id: uid(),
+        name: posName,
+        amount,
+        date: dateStr,
+        note,
+        entries: [incomeEntry]
+      });
+    }
+
+    saveState();
+    refreshNonAiViews();
+
+    let synced = false;
+    if (supabaseClient && state.auth.user) {
+      synced = await pushStateToCloud();
+    }
+    return {
+      ok: true,
+      synced,
+      message: synced
+        ? `Pemasukan (${posName}) ditambahkan ke ${targetMonth.label} & Supabase`
+        : `Pemasukan (${posName}) ditambahkan ke ${targetMonth.label} (Lokal)`
+    };
+  }
+
+  async function saveAiExpenseTransaction(tx) {
+    const now = new Date();
+    const fallbackDate = toIsoDateString(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(tx.date || '').slice(0, 10))
+      ? String(tx.date).slice(0, 10)
+      : fallbackDate;
+    const [yStr, mStr] = dateStr.split('-');
+    const year = parseInt(yStr, 10) || now.getFullYear();
+    const monthNum = parseInt(mStr, 10) || (now.getMonth() + 1);
+
+    let targetMonth = state.months.find((m) => Number(m.year) === year && Number(m.month) === monthNum);
+    if (!targetMonth) {
+      const label = `${MONTH_NAMES[Math.max(0, Math.min(11, monthNum - 1))]} ${year}`;
+      targetMonth = {
+        id: uid(),
+        label,
+        year,
+        month: monthNum,
+        income: createDefaultIncomeItems(false),
+        allocations: createDefaultAllocationItems(false),
         dailyExpenses: []
       };
       state.months.push(targetMonth);
@@ -9108,6 +9251,7 @@
     });
 
     saveState();
+    refreshNonAiViews();
     let synced = false;
     if (supabaseClient && state.auth.user) {
       synced = await pushStateToCloud();
@@ -9242,6 +9386,7 @@
         getSupabase: () => supabaseClient,
         getUser: () => state.auth.user,
         getFinancialContext: buildAiFinancialContext,
+        saveIncomeTransaction: saveAiIncomeTransaction,
         saveExpenseTransaction: saveAiExpenseTransaction,
         saveAssetTransaction: saveAiAssetTransaction,
         formatRp,

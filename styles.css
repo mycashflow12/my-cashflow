@@ -6305,6 +6305,12 @@ button, input, select {
   letter-spacing: 0.01em;
 }
 
+.ai-tx-type-badge.is-income {
+  background: #ECFDF5;
+  color: #047857;
+  border: 1px solid #A7F3D0;
+}
+
 .ai-tx-type-badge.is-expense {
   background: #FEF2F2;
   color: #DC2626;
@@ -6370,6 +6376,10 @@ button, input, select {
   font-size: 15px;
   font-weight: 800;
   color: var(--blue-dark);
+}
+
+.ai-tx-total.is-income {
+  color: #059669;
 }
 
 .ai-tx-note {
@@ -6478,6 +6488,10 @@ button, input, select {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.ai-tx-edit-row.is-single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .ai-tx-edit-group {
