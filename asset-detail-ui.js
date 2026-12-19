@@ -3711,12 +3711,19 @@
 
     const hideDividendTab = isBtc || isRdpu;
     const lockAction = Boolean(preset && preset.lockAction);
+    const keepEditTitle = Boolean(preset && preset.keepEditTitle);
+    const showSingleBuyType = Boolean(preset && preset.showSingleBuyType);
+    const buyTxChoices = (preset && Array.isArray(preset.buyTxChoices) && preset.buyTxChoices.length > 1)
+      ? preset.buyTxChoices
+      : null;
     const tickerTitleSuffix = (cfg.hasTicker && initTicker) ? ` ${initTicker}` : '';
     let modalTitle = `${isEdit ? 'Edit Transaksi' : 'Catat Transaksi'} — ${cfg.name}`;
     let submitLabel = isEdit ? 'Simpan Perubahan' : 'Simpan Transaksi';
     if (lockAction) {
       if (isEdit && currentAction === 'buy') {
-        modalTitle = `Edit Beli${tickerTitleSuffix} — ${cfg.name}`;
+        modalTitle = keepEditTitle
+          ? `Edit Transaksi — ${cfg.name}`
+          : `Edit Beli${tickerTitleSuffix} — ${cfg.name}`;
         submitLabel = 'Simpan Perubahan';
       } else if (!isEdit && currentAction === 'sell') {
         modalTitle = isBonds
@@ -3731,6 +3738,18 @@
       }
     }
 
+    const buyPickerHtml = buyTxChoices ? `
+      <div class="form-group">
+        <label class="form-label" for="ad-usd-buy-picker">Riwayat Pembelian (${buyTxChoices.length} transaksi)</label>
+        <select id="ad-usd-buy-picker" class="form-input tabular">
+          ${buyTxChoices.map((t, idx) => {
+            const label = `${formatDateId(t.tx_date)} · ${maskMoney(ctx.formatRp(t.total_idr))} (${maskUsd(formatUsdVal(t.quantity, 2))} @ ${ctx.formatRp(t.fx_rate_idr || t.price_per_unit)})${idx === 0 ? ' — Terbaru' : ''}`;
+            return `<option value="${ctx.escapeHtml(t.id)}" ${editTx && t.id === editTx.id ? 'selected' : ''}>${ctx.escapeHtml(label)}</option>`;
+          }).join('')}
+        </select>
+      </div>
+    ` : '';
+
     ctx.openModal(`
       <div class="sheet-handle"></div>
       <div class="sheet-head">
@@ -3739,7 +3758,15 @@
       </div>
 
       <form id="ad-tx-form" class="ad-form">
-        ${lockAction ? '' : `
+        ${buyPickerHtml}
+        ${lockAction ? (showSingleBuyType ? `
+          <div class="form-group">
+            <label class="form-label">Tipe Transaksi</label>
+            <div class="ad-type-switch" style="grid-template-columns:1fr">
+              <button type="button" class="ad-type-btn active is-buy" style="cursor:default" aria-current="true">Beli</button>
+            </div>
+          </div>
+        ` : '') : `
           <!-- Transaction Type Segmented Control -->
           <div class="form-group">
             <label class="form-label">Tipe Transaksi</label>
@@ -3784,6 +3811,22 @@
         </div>
       </form>
     `);
+
+    const usdBuyPicker = document.getElementById('ad-usd-buy-picker');
+    if (usdBuyPicker && buyTxChoices) {
+      usdBuyPicker.addEventListener('change', () => {
+        const picked = buyTxChoices.find((t) => t.id === usdBuyPicker.value);
+        if (picked) {
+          openTransactionModal(picked, {
+            assetName: cfg.name,
+            lockAction: true,
+            keepEditTitle: true,
+            showSingleBuyType: true,
+            buyTxChoices
+          });
+        }
+      });
+    }
 
     const fieldsEl = document.getElementById('ad-adaptive-fields');
     const previewEl = document.getElementById('ad-calc-preview');
@@ -6347,12 +6390,24 @@
       } else if (action === 'edit-usd-purchase') {
         const store = global.AssetJournalStore;
         const data = store.computeAssetPortfolio('USD Cash', ctx.getUsdRate());
-        if (data.buyTxCount === 1 && data.singleBuyTx) {
-          openTransactionModal(data.singleBuyTx, { lockAction: true });
+        const buyTxs = (data.transactions || []).filter(
+          (t) => t.action_type === 'buy' && !(store.isWithdrawTx && store.isWithdrawTx(t))
+        );
+        if (buyTxs.length > 0) {
+          openTransactionModal(buyTxs[0], {
+            assetName: 'USD Cash',
+            lockAction: true,
+            keepEditTitle: true,
+            showSingleBuyType: true,
+            buyTxChoices: buyTxs
+          });
         } else {
-          uiState.subTab = 'journal';
-          render();
-          ctx.showToast('Pilih transaksi beli USD Cash yang ingin diedit');
+          openTransactionModal(null, {
+            assetName: 'USD Cash',
+            action: 'buy',
+            lockAction: true,
+            showSingleBuyType: true
+          });
         }
       }
     });
