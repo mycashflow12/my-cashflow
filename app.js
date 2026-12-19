@@ -1448,6 +1448,15 @@
     return inst.type === 'investment';
   }
 
+  function isEmergencyCategoryInstrument(inst) {
+    if (!inst) return false;
+    if (inst.isCash || inst.type === 'cash') return false;
+    if (inst.type === 'emergency') return true;
+    if (inst.isUsdCash || isUsdCashName(inst.name)) return true;
+    if (/^dana\s+darurat/i.test(String(inst.name || '').trim())) return true;
+    return false;
+  }
+
   function computeMonthMetrics(month) {
     const totalIncome = month.income.reduce((s, it) => s + (Number(it.amount) || 0), 0);
     const totalAllocation = month.allocations.reduce((s, it) => s + (Number(it.amount) || 0), 0);
@@ -1879,6 +1888,47 @@
       return String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' });
     });
 
+    // Unified Dana Darurat summary (IDR + USD Cash + Pos Lainnya berkategori Dana Darurat)
+    const idrEmergencyInst = byInstrument.get('Dana Darurat') || null;
+    const usdEmergencyInst = byInstrument.get('USD Cash') || null;
+    const otherEmergencyInsts = instruments.filter((inst) => (
+      isEmergencyCategoryInstrument(inst) &&
+      inst !== idrEmergencyInst &&
+      inst !== usdEmergencyInst &&
+      String(inst.name || '').trim().toLowerCase() !== 'dana darurat' &&
+      !isUsdCashName(inst.name)
+    ));
+    const emIdrAmount = Math.max(0, Math.round(Number(idrEmergencyInst && idrEmergencyInst.amount) || 0));
+    const emUsdAmountIdr = Math.max(0, Math.round(Number(usdEmergencyInst && usdEmergencyInst.amount) || 0));
+    const emOthersAmountIdr = otherEmergencyInsts.reduce((s, it) => s + Math.max(0, Math.round(Number(it.amount) || 0)), 0);
+    const emTotalIdr = emIdrAmount + emUsdAmountIdr + emOthersAmountIdr;
+    const emHasIdr = Boolean(idrEmergencyInst && (emIdrAmount > 0 || idrEmergencyInst.hasEmergencyHistory));
+    const emHasUsd = Boolean(usdEmergencyInst && (emUsdAmountIdr > 0 || (usdEmergencyInst.btcLiveMeta && usdEmergencyInst.btcLiveMeta.hasActivePosition)));
+    const emHasOthers = otherEmergencyInsts.length > 0;
+    const emHasAny = emHasIdr || emHasUsd || emHasOthers;
+    const emSubParts = [];
+    if (emIdrAmount > 0 || (emHasIdr && !emHasUsd && !emHasOthers)) emSubParts.push('IDR');
+    if (emUsdAmountIdr > 0 || (emHasUsd && !emHasIdr && !emHasOthers)) emSubParts.push('USD');
+    if (emHasOthers) emSubParts.push('Lainnya');
+    if (!emSubParts.length && emHasAny) emSubParts.push('IDR');
+    const emergencySummary = {
+      totalIdr: emTotalIdr,
+      idrAmount: emIdrAmount,
+      usdAmountIdr: emUsdAmountIdr,
+      othersAmountIdr: emOthersAmountIdr,
+      otherItems: otherEmergencyInsts.map((it) => ({
+        name: it.name,
+        amount: Math.max(0, Math.round(Number(it.amount) || 0)),
+        color: it.color || getCategoryColor({ name: it.name, type: 'emergency' })
+      })),
+      hasIdr: emHasIdr,
+      hasUsd: emHasUsd,
+      hasOthers: emHasOthers,
+      hasAny: emHasAny,
+      subLabel: emSubParts.join(' + '),
+      color: getCategoryColor({ name: 'Dana Darurat', type: 'emergency' })
+    };
+
     const avgInvestRate = totalIncomeAll > 0 ? totalInvestedAll / totalIncomeAll : 0;
     const avgSaveRate = totalIncomeAll > 0 ? monthlyAccumulated / totalIncomeAll : 0;
     return {
@@ -1897,6 +1947,7 @@
       totalNetCashAll,
       totalCashWithInitial,
       instruments,
+      emergencySummary,
       monthlySeries,
       totalIncomeAll,
       totalExpenseAll,
@@ -1905,6 +1956,49 @@
       portfolioRealizedPlIdr,
       portfolioDividendIdr,
       portfolioIncomeBreakdown: portfolioIncomeBreakdown.sort((a, b) => b.totalIdr - a.totalIdr)
+    };
+  }
+
+  function getEmergencyFundDetailContext() {
+    const summary = computePortfolioSummary();
+    const em = summary.emergencySummary || {
+      totalIdr: 0,
+      idrAmount: 0,
+      usdAmountIdr: 0,
+      othersAmountIdr: 0,
+      otherItems: [],
+      hasIdr: false,
+      hasUsd: false,
+      hasOthers: false,
+      hasAny: false,
+      subLabel: 'IDR',
+      color: getCategoryColor({ name: 'Dana Darurat', type: 'emergency' })
+    };
+    const totalMonths = (summary.monthlySeries || []).length;
+    const avgExpense = totalMonths > 0 ? (summary.totalExpenseAll / totalMonths) : 0;
+    const targetMonths = Math.max(1, Number(state.analytics.runwayTargetMonths) || 6);
+    const hasExpenseData = totalMonths > 0 && avgExpense > 0;
+    const runwayMonths = hasExpenseData ? (em.totalIdr / avgExpense) : 0;
+    const runwayPct = Math.min(100, Math.max(0, (runwayMonths / targetMonths) * 100));
+    const runwayReached = hasExpenseData && runwayMonths >= targetMonths;
+    return {
+      totalIdr: em.totalIdr,
+      idrAmount: em.idrAmount,
+      usdAmountIdr: em.usdAmountIdr,
+      othersAmountIdr: em.othersAmountIdr,
+      subLabel: em.subLabel,
+      otherItems: (em.otherItems || []).map((item) => ({
+        ...item,
+        history: getAssetAllocationHistory(item.name)
+      })),
+      runway: {
+        targetMonths,
+        avgExpense,
+        hasExpenseData,
+        runwayMonths,
+        runwayPct,
+        runwayReached
+      }
     };
   }
 
@@ -3654,25 +3748,45 @@
               Rincian Portofolio &amp; Dana Darurat
             </h2>
           </div>
-          ${summary.instruments.length ? `
+          ${(() => {
+            const homeInstruments = (summary.instruments || []).filter((inst) => !isEmergencyCategoryInstrument(inst));
+            const emSum = summary.emergencySummary;
+            if (emSum && (emSum.hasAny || emSum.totalIdr > 0)) {
+              homeInstruments.push({
+                name: 'Dana Darurat',
+                type: 'emergency',
+                amount: emSum.totalIdr,
+                color: emSum.color,
+                isUnifiedEmergency: true,
+                emergencySubLabel: emSum.subLabel || 'IDR'
+              });
+            }
+            homeInstruments.sort((a, b) => {
+              const getGroup = (inst) => {
+                if (inst && (inst.isCash || inst.type === 'cash')) return 2;
+                if (inst && isPortfolioInvestmentAsset(inst)) return 0;
+                return 1;
+              };
+              const groupA = getGroup(a);
+              const groupB = getGroup(b);
+              if (groupA !== groupB) return groupA - groupB;
+              return String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' });
+            });
+            if (!homeInstruments.length) {
+              return '<div class="empty-state">Belum ada alokasi investasi atau dana darurat.</div>';
+            }
+            return `
             <div class="instrument-grid">
-              ${summary.instruments.map((inst) => {
+              ${homeInstruments.map((inst) => {
                 const ratio = summary.totalPortfolio > 0 ? inst.amount / summary.totalPortfolio : 0;
-                const isUsd = Boolean(inst.isUsdCash || isUsdCashName(inst.name));
+                const isUnifiedEm = Boolean(inst.isUnifiedEmergency);
                 const isInvAsset = isPortfolioInvestmentAsset(inst);
-                const isClickableAsset = isInvAsset || (window.AssetJournalStore && window.AssetJournalStore.isSupportedAssetName(inst.name));
-                const usdStr = isUsd ? formatUsd(inst.amount, state.fx.rate) : null;
+                const isClickableAsset = isUnifiedEm || isInvAsset || (window.AssetJournalStore && window.AssetJournalStore.isSupportedAssetName(inst.name));
                 const cardClass = inst.isCash
                   ? (inst.isDeficit ? 'instrument-card is-cash is-deficit' : 'instrument-card is-cash')
-                  : (isUsd
-                    ? (isClickableAsset ? 'instrument-card is-usd-card is-investment' : 'instrument-card is-usd-card')
-                    : (isClickableAsset ? 'instrument-card is-investment' : 'instrument-card'));
-                const rawPrimaryValStr = isUsd ? (usdStr || formatRp(inst.amount)) : formatRp(inst.amount);
-                const primaryValStr = maskOverviewMoney(rawPrimaryValStr);
+                  : (isClickableAsset ? 'instrument-card is-investment' : 'instrument-card');
+                const primaryValStr = maskOverviewMoney(formatRp(inst.amount));
                 const valLenClass = primaryValStr.length >= 15 ? 'is-xlong' : (primaryValStr.length >= 13 ? 'is-long' : '');
-                const usdSubValHtml = state.hideBalance
-                  ? escapeHtml(MASKED_NOMINAL)
-                  : (usdStr ? `&approx; ${escapeHtml(formatRp(inst.amount))}` : (state.fx.loading ? 'Memuat kurs USD...' : 'Menunggu kurs USD'));
                 const arrowIconHtml = isClickableAsset
                   ? '<span class="instrument-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span>'
                   : '';
@@ -3686,20 +3800,10 @@
                       </div>
                     </div>
                     <div class="instrument-bottom">
-                      ${isUsd ? `
+                      ${isUnifiedEm ? `
                         <div class="instrument-val-stack">
                           <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
-                          <span class="instrument-sub-val tabular">${usdSubValHtml}</span>
-                          ${inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition ? (() => {
-                            const plPct = (inst.btcLiveMeta.unrealizedPlPct || 0) * 100;
-                            const isNeg = inst.btcLiveMeta.unrealizedPlIdr < 0;
-                            const isPos = inst.btcLiveMeta.unrealizedPlIdr > 0;
-                            const arrow = isNeg ? '▼' : '▲';
-                            const sign = isPos ? '+' : (isNeg ? '-' : '');
-                            const cls = isNeg ? 'is-neg' : (isPos ? 'is-pos' : 'is-flat');
-                            const pctStr = Math.abs(plPct).toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-                            return `<span class="instrument-pl-sub ${cls} tabular">${arrow} ${sign}${pctStr}%</span>`;
-                          })() : ''}
+                          <span class="instrument-sub-val">${escapeHtml(inst.emergencySubLabel)}</span>
                         </div>
                       ` : (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition ? `
                         <div class="instrument-val-stack">
@@ -3724,7 +3828,8 @@
                 `;
               }).join('')}
             </div>
-          ` : '<div class="empty-state">Belum ada alokasi investasi atau dana darurat.</div>'}
+            `;
+          })()}
         </section>
 
         <!-- Growth Combo Chart (Total Equity vs Akumulasi Modal + Setoran Bulanan) -->
@@ -4520,6 +4625,9 @@
         saveAnalyticsPrefs();
         closeModal();
         renderAnalytics();
+        if (state.activeTab === 'asset-detail' && window.AssetDetailUI) {
+          window.AssetDetailUI.render();
+        }
       });
     }
   }
@@ -4900,11 +5008,12 @@
     const prevEquity = prevPt ? (prevPt.equity != null ? prevPt.equity : prevPt.cumulative) : null;
     const momAccum = computeMoMIndicator(currEquity, prevEquity, { invertGood: false });
 
-    // Runway Dana Darurat calculation
-    const emergencyInst = (summary.instruments || []).find((inst) => (
-      inst && (inst.type === 'emergency' || /^dana\s+darurat/i.test(String(inst.name || '').trim()))
-    ));
-    const emergencyBalance = Math.max(0, Number(emergencyInst && emergencyInst.amount) || 0);
+    // Runway Dana Darurat calculation (gabungan seluruh sub-kantong: Dana Darurat IDR + USD Cash + Pos Lainnya)
+    const emergencyBalance = summary.emergencySummary
+      ? Math.max(0, Math.round(Number(summary.emergencySummary.totalIdr) || 0))
+      : Math.max(0, Math.round((summary.instruments || [])
+        .filter((inst) => isEmergencyCategoryInstrument(inst))
+        .reduce((s, inst) => s + Math.max(0, Number(inst.amount) || 0), 0)));
     const runwayTarget = Math.max(1, Number(state.analytics.runwayTargetMonths) || 6);
     const hasExpenseData = totalMonths > 0 && avgExpense > 0;
     const runwayMonths = hasExpenseData ? (emergencyBalance / avgExpense) : 0;
@@ -7947,6 +8056,8 @@
         getHideBalance: () => state.hideBalance,
         getAuthUser: () => state.auth.user,
         getAssetAllocationHistory,
+        getEmergencyContext: getEmergencyFundDetailContext,
+        openRunwayTargetModal: () => openAnalyticsTargetModal('runway'),
         onBackToHome: () => {
           navigateBackToHome();
         }

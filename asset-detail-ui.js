@@ -20,12 +20,15 @@
     getHideBalance: () => false,
     getAuthUser: () => null,
     getAssetAllocationHistory: () => [],
+    getEmergencyContext: () => null,
+    openRunwayTargetModal: () => {},
     onBackToHome: () => {}
   };
 
   const uiState = {
     assetName: null,
     subTab: 'portfolio', // 'portfolio' | 'journal'
+    emergencyPocket: 'idr', // 'idr' | 'usd' | 'other'
     chartSelectedIdx: null,
     chartTooltipOpen: false,
     chartCache: null
@@ -37,6 +40,18 @@
 
   function maskMoney(str) {
     return ctx.getHideBalance() ? 'Rp •••••••' : str;
+  }
+
+  function maskUsd(str) {
+    return ctx.getHideBalance() ? '$ •••••' : str;
+  }
+
+  function getEffectiveAssetName(explicitName) {
+    if (explicitName) return String(explicitName).trim();
+    if (uiState.assetName === 'Dana Darurat' && uiState.emergencyPocket === 'usd') {
+      return 'USD Cash';
+    }
+    return uiState.assetName;
   }
 
   function formatUsdVal(val, maxDec = 2) {
@@ -1744,119 +1759,338 @@
   }
 
   // --------------------------------------------------------------------------
-  // Dedicated Emergency Fund ("Kas Siaga") View Render
+  // Dedicated Unified Emergency Fund ("Dana Darurat") View Render
   // --------------------------------------------------------------------------
 
   function renderEmergencyFundView(data, syncBadge, syncClass) {
     const store = global.AssetJournalStore;
     const cfg = data.config;
-    const currentBal = Math.round(Number(data.currentBalanceIdr) || 0);
-    const totalIn = Math.round(Number(data.allocatedIdr) || 0);
-    const totalUsed = Math.round(Number(data.totalUsedIdr) || 0);
+    const usdData = store.computeAssetPortfolio('USD Cash', ctx.getUsdRate());
+    const emCtx = (typeof ctx.getEmergencyContext === 'function') ? ctx.getEmergencyContext() : null;
 
-    const allocHistory = (typeof ctx.getAssetAllocationHistory === 'function')
-      ? (ctx.getAssetAllocationHistory(data.assetName) || [])
-      : [];
+    const currentBalIdr = Math.max(0, Math.round(Number(data.currentBalanceIdr) || 0));
+    const totalInIdr = Math.max(0, Math.round(Number(data.allocatedIdr) || 0));
+    const totalUsedIdr = Math.max(0, Math.round(Number(data.totalUsedIdr) || 0));
 
-    const mutations = [];
-    allocHistory.forEach((item) => {
-      mutations.push({
-        kind: 'in',
-        id: item.id,
-        label: item.label,
-        subLabel: item.subLabel,
-        dateIso: item.dateIso || '0000-00-00',
-        dateText: item.dateText || '-',
-        amount: Math.round(Number(item.amount) || 0),
-        createdAt: ''
+    const usdHeroEquityVal = Math.max(0, Math.round((usdData.availableBalanceIdr || 0) + (usdData.totalEquityIdr || 0)));
+    const usdHolding = (usdData.holdings && usdData.holdings[0]) || null;
+    const usdQty = usdHolding ? (Number(usdHolding.qty) || 0) : 0;
+
+    const otherItems = (emCtx && Array.isArray(emCtx.otherItems)) ? emCtx.otherItems : [];
+    const othersTotalIdr = otherItems.reduce((s, it) => s + Math.max(0, Math.round(Number(it.amount) || 0)), 0);
+    const hasOthers = otherItems.length > 0;
+
+    const totalCombinedIdr = currentBalIdr + usdHeroEquityVal + othersTotalIdr;
+
+    // Combined sync status across Dana Darurat IDR + USD Cash
+    const user = ctx.getAuthUser();
+    const totalPending = (Number(data.pendingCount) || 0) + (Number(usdData.pendingCount) || 0);
+    const combinedSyncBadge = user ? (totalPending > 0 ? 'Menunggu Sync' : 'Cloud Sync') : syncBadge;
+    const combinedSyncClass = user ? (totalPending > 0 ? 'is-pending' : 'is-cloud') : syncClass;
+
+    if (uiState.emergencyPocket === 'other' && !hasOthers) {
+      uiState.emergencyPocket = 'idr';
+    }
+    const activePocket = ['idr', 'usd', 'other'].includes(uiState.emergencyPocket)
+      ? uiState.emergencyPocket
+      : 'idr';
+
+    // Runway progress calculation
+    const runway = (emCtx && emCtx.runway) ? emCtx.runway : null;
+    const runwayTarget = Math.max(1, Number(runway && runway.targetMonths) || 6);
+    const hasExpenseData = Boolean(runway && runway.hasExpenseData);
+    const avgExpense = Number(runway && runway.avgExpense) || 0;
+    const runwayMonths = hasExpenseData && avgExpense > 0 ? (totalCombinedIdr / avgExpense) : 0;
+    const runwayPct = Math.min(100, Math.max(0, (runwayMonths / runwayTarget) * 100));
+    const runwayReached = hasExpenseData && runwayMonths >= runwayTarget;
+    const runwayMonthsText = runwayMonths.toLocaleString('id-ID', {
+      minimumFractionDigits: runwayMonths > 0 && runwayMonths < 10 ? 1 : 0,
+      maximumFractionDigits: 1
+    });
+    const runwayTargetText = runwayTarget.toLocaleString('id-ID', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 1
+    });
+    const runwayBarColor = runwayReached
+      ? '#059669'
+      : (runwayPct >= 50 ? '#2563EB' : '#F59E0B');
+    const runwayStatusText = runwayReached
+      ? '✓ Target Tercapai'
+      : (hasExpenseData ? `${Math.round(runwayPct)}% dari target` : 'Belum ada data pengeluaran');
+
+    // Quick action button states in Header Ringkasan
+    const isUsdPocket = activePocket === 'usd';
+    const quickWithdrawDisabled = isUsdPocket && (usdData.availableBalanceIdr || 0) <= 0;
+
+    // --- Sub-Pocket 1: Rupiah (IDR) ---
+    const renderIdrPocketPanel = () => {
+      const allocHistory = (typeof ctx.getAssetAllocationHistory === 'function')
+        ? (ctx.getAssetAllocationHistory('Dana Darurat') || [])
+        : [];
+
+      const mutations = [];
+      allocHistory.forEach((item) => {
+        mutations.push({
+          kind: 'in',
+          id: item.id,
+          label: item.label,
+          subLabel: item.subLabel,
+          dateIso: item.dateIso || '0000-00-00',
+          dateText: item.dateText || '-',
+          amount: Math.round(Number(item.amount) || 0),
+          createdAt: ''
+        });
       });
-    });
 
-    (data.incomingWithdrawTransfers || []).forEach((w) => {
-      mutations.push({
-        kind: 'in',
-        id: `wd_em_${w.id}`,
-        label: `Transfer dari Withdraw ${w.assetName}`,
-        subLabel: w.note ? `Withdraw ${w.assetName} · ${w.note}` : `Otomatis dari Withdraw ${w.assetName}`,
-        dateIso: w.txDate || '0000-00-00',
-        dateText: formatDateId(w.txDate),
-        amount: Math.round(Number(w.amountIdr) || 0),
-        createdAt: w.createdAt || ''
+      (data.incomingWithdrawTransfers || []).forEach((w) => {
+        mutations.push({
+          kind: 'in',
+          id: `wd_em_${w.id}`,
+          label: `Transfer dari Withdraw ${w.assetName}`,
+          subLabel: w.note ? `Withdraw ${w.assetName} · ${w.note}` : `Otomatis dari Withdraw ${w.assetName}`,
+          dateIso: w.txDate || '0000-00-00',
+          dateText: formatDateId(w.txDate),
+          amount: Math.round(Number(w.amountIdr) || 0),
+          createdAt: w.createdAt || ''
+        });
       });
-    });
 
-    (data.transactions || []).forEach((tx) => {
-      const cleanNote = (store && store.stripInternalTags) ? store.stripInternalTags(tx.note) : (tx.note || '');
-      mutations.push({
-        kind: 'out',
-        id: tx.id,
-        label: cleanNote || 'Penggunaan Dana Darurat',
-        subLabel: 'Penggunaan kas siaga',
-        dateIso: tx.tx_date || '0000-00-00',
-        dateText: formatDateId(tx.tx_date),
-        amount: Math.round(Number(tx.total_idr) || 0),
-        createdAt: tx.created_at || ''
+      (data.transactions || []).forEach((tx) => {
+        const cleanNote = (store && store.stripInternalTags) ? store.stripInternalTags(tx.note) : (tx.note || '');
+        mutations.push({
+          kind: 'out',
+          id: tx.id,
+          label: cleanNote || 'Penggunaan Dana Darurat',
+          subLabel: 'Penggunaan kas siaga (IDR)',
+          dateIso: tx.tx_date || '0000-00-00',
+          dateText: formatDateId(tx.tx_date),
+          amount: Math.round(Number(tx.total_idr) || 0),
+          createdAt: tx.created_at || ''
+        });
       });
-    });
 
-    mutations.sort((a, b) => {
-      const d = String(b.dateIso).localeCompare(String(a.dateIso));
-      if (d !== 0) return d;
-      if (a.kind !== b.kind) return a.kind === 'out' ? -1 : 1;
-      return String(b.createdAt).localeCompare(String(a.createdAt));
-    });
+      mutations.sort((a, b) => {
+        const d = String(b.dateIso).localeCompare(String(a.dateIso));
+        if (d !== 0) return d;
+        if (a.kind !== b.kind) return a.kind === 'out' ? -1 : 1;
+        return String(b.createdAt).localeCompare(String(a.createdAt));
+      });
 
-    const listHtml = mutations.length
-      ? `<div class="ad-tx-list">${mutations.map((m) => {
-          const isOut = m.kind === 'out';
-          const badgeClass = isOut ? 'is-sell' : 'is-buy';
-          const badgeText = isOut ? 'KELUAR' : 'MASUK';
-          const amountClass = isOut ? 'is-neg' : 'is-pos';
-          const amountSign = isOut ? '-' : '+';
-          const amountDisplay = `${amountSign}${maskMoney(ctx.formatRp(m.amount))}`;
+      const listHtml = mutations.length
+        ? `<div class="ad-tx-list">${mutations.map((m) => {
+            const isOut = m.kind === 'out';
+            const badgeClass = isOut ? 'is-sell' : 'is-buy';
+            const badgeText = isOut ? 'KELUAR' : 'MASUK';
+            const amountClass = isOut ? 'is-neg' : 'is-pos';
+            const amountSign = isOut ? '-' : '+';
+            const amountDisplay = `${amountSign}${maskMoney(ctx.formatRp(m.amount))}`;
 
-          return `
-            <article class="ad-tx-card">
-              <div class="ad-tx-main">
-                <div class="ad-tx-top">
-                  <div class="ad-tx-badges">
-                    <span class="ad-action-pill ${badgeClass}">${badgeText}</span>
-                    <span class="ad-tx-ticker">${ctx.escapeHtml(m.label)}</span>
+            return `
+              <article class="ad-tx-card">
+                <div class="ad-tx-main">
+                  <div class="ad-tx-top">
+                    <div class="ad-tx-badges">
+                      <span class="ad-action-pill ${badgeClass}">${badgeText}</span>
+                      <span class="ad-tx-ticker">${ctx.escapeHtml(m.label)}</span>
+                    </div>
+                    <span class="ad-tx-date tabular">${ctx.escapeHtml(m.dateText)}</span>
                   </div>
-                  <span class="ad-tx-date tabular">${ctx.escapeHtml(m.dateText)}</span>
-                </div>
-                <div class="ad-tx-mid">
-                  <div class="ad-tx-info">
-                    <span class="ad-tx-detail">${ctx.escapeHtml(m.subLabel)}</span>
+                  <div class="ad-tx-mid">
+                    <div class="ad-tx-info">
+                      <span class="ad-tx-detail">${ctx.escapeHtml(m.subLabel)}</span>
+                    </div>
+                    <div class="ad-tx-amount-col tabular">
+                      <span class="ad-tx-total ${amountClass}">${ctx.escapeHtml(amountDisplay)}</span>
+                    </div>
                   </div>
-                  <div class="ad-tx-amount-col tabular">
-                    <span class="ad-tx-total ${amountClass}">${ctx.escapeHtml(amountDisplay)}</span>
+                </div>
+                ${isOut ? `
+                  <div class="ad-tx-actions">
+                    <button type="button" class="ad-tx-btn" data-ad-action="edit-tx" data-tx-id="${ctx.escapeHtml(m.id)}" data-asset-name="Dana Darurat">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                      Edit
+                    </button>
+                    <button type="button" class="ad-tx-btn is-danger" data-ad-action="delete-tx" data-tx-id="${ctx.escapeHtml(m.id)}" data-asset-name="Dana Darurat">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                      Hapus
+                    </button>
                   </div>
-                </div>
-              </div>
-              ${isOut ? `
-                <div class="ad-tx-actions">
-                  <button type="button" class="ad-tx-btn" data-ad-action="edit-tx" data-tx-id="${ctx.escapeHtml(m.id)}">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-                    Edit
-                  </button>
-                  <button type="button" class="ad-tx-btn is-danger" data-ad-action="delete-tx" data-tx-id="${ctx.escapeHtml(m.id)}">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-                    Hapus
-                  </button>
-                </div>
-              ` : ''}
-            </article>
-          `;
-        }).join('')}</div>`
-      : `
-        <div class="ad-empty-card card">
-          <h4 class="ad-empty-title">Belum Ada Riwayat Mutasi</h4>
-          <p class="ad-empty-desc">
-            Saldo Dana Darurat akan masuk otomatis setiap kali Anda mengalokasikan dana di menu Cashflow/Alokasi. Gunakan tombol <strong>Gunakan</strong> untuk mencatat pemakaian dana darurat.
-          </p>
-        </div>
+                ` : ''}
+              </article>
+            `;
+          }).join('')}</div>`
+        : `
+          <div class="ad-empty-card card">
+            <h4 class="ad-empty-title">Belum Ada Riwayat Mutasi IDR</h4>
+            <p class="ad-empty-desc">
+              Saldo Dana Darurat Rupiah masuk otomatis dari alokasi di menu Cashflow/Alokasi. Gunakan tombol <strong>Gunakan / Withdraw</strong> untuk mencatat pemakaian dana darurat.
+            </p>
+          </div>
+        `;
+
+      return `
+        <section class="ad-em-pocket-card card">
+          <div class="ad-summary-head">
+            <span class="ad-group-chip">Sub-Kantong Rupiah (IDR)</span>
+            <button type="button" class="ad-quick-add-btn" data-ad-action="add-tx" data-asset-name="Dana Darurat">Gunakan / Withdraw</button>
+          </div>
+
+          <div class="ad-em-pocket-hero">
+            <span class="ad-hero-label">Saldo Dana Darurat (IDR)</span>
+            <div class="ad-em-pocket-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(currentBalIdr)))}</div>
+          </div>
+
+          <div class="ad-summary-grid">
+            <div class="ad-stat-box">
+              <span class="ad-stat-label">Total Masuk (Alokasi)</span>
+              <span class="ad-stat-val is-pos tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(totalInIdr)))}</span>
+            </div>
+
+            <div class="ad-stat-box">
+              <span class="ad-stat-label">Total Digunakan</span>
+              <span class="ad-stat-val ${totalUsedIdr > 0 ? 'is-neg' : 'is-flat'} tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(totalUsedIdr)))}</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="ad-subtab-panel">
+          <div class="ad-journal-bar">
+            <span class="ad-journal-count">Riwayat Setor &amp; Tarik IDR (${mutations.length})</span>
+          </div>
+          ${listHtml}
+        </section>
       `;
+    };
+
+    // --- Sub-Pocket 2: USD Cash (preserving all USD Cash features) ---
+    const renderUsdPocketPanel = () => {
+      const fx = ctx.getFxState ? ctx.getFxState() : {};
+      const fxLiveText = fx.loading
+        ? 'Memuat kurs USD...'
+        : `1 USD ≈ ${ctx.formatRp(usdData.effectiveUsdRate)}`;
+
+      const unPlClass = usdData.unrealizedPlIdr > 0 ? 'is-pos' : (usdData.unrealizedPlIdr < 0 ? 'is-neg' : 'is-flat');
+      const rdnAllocBase = (usdData.totalModalIdr || 0) + (usdData.availableBalanceIdr || 0);
+      const summaryUnrealizedPlPct = rdnAllocBase > 0 ? (usdData.unrealizedPlIdr || 0) / rdnAllocBase : 0;
+      const realizedDisplayVal = usdData.totalRealizedAndDivIdr;
+      const rePlClass = realizedDisplayVal > 0 ? 'is-pos' : (realizedDisplayVal < 0 ? 'is-neg' : 'is-flat');
+
+      const equityUsdSub = usdData.totalEquityUsd !== null
+        ? `<span class="ad-hero-usd tabular">${ctx.escapeHtml(maskUsd(formatUsdVal(usdData.totalEquityUsd, 2)))} &middot; Kurs ${ctx.escapeHtml(ctx.formatRp(usdData.effectiveUsdRate))}</span>`
+        : '';
+
+      const realizedBreakdown = (usdData.realizedPlIdr !== 0 || usdData.dividendIdr !== 0)
+        ? `<span class="ad-stat-sub tabular">Jual ${ctx.escapeHtml(maskMoney(formatSignedRp(usdData.realizedPlIdr)))} &middot; ${ctx.escapeHtml(usdData.config.dividendLabel)} ${ctx.escapeHtml(maskMoney(ctx.formatRp(usdData.dividendIdr)))}</span>`
+        : '';
+
+      return `
+        <section class="ad-em-pocket-card card">
+          <div class="ad-summary-head">
+            <span class="ad-group-chip">Sub-Kantong USD Cash</span>
+            <button type="button" class="ad-btc-live-pill tabular" data-ad-action="refresh-usd-fx" title="Ketuk untuk perbarui kurs USD/IDR">
+              <span class="ad-live-dot"></span>
+              <span>${ctx.escapeHtml(fxLiveText)}</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+          </div>
+
+          <div class="ad-em-pocket-hero">
+            <span class="ad-hero-label">Total Equity USD Cash (Nilai Saat Ini)</span>
+            <div class="ad-em-pocket-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(usdHeroEquityVal)))}</div>
+            ${equityUsdSub}
+          </div>
+
+          <div class="ad-summary-grid is-btc-grid">
+            <div class="ad-stat-box is-rdn">
+              <div class="ad-rdn-head">
+                <span class="ad-stat-label">Saldo Tersedia (USD Cash)</span>
+                <button type="button" class="ad-withdraw-btn" data-ad-action="open-withdraw" data-asset-name="USD Cash" ${usdData.availableBalanceIdr <= 0 ? 'disabled aria-disabled="true"' : ''} title="${usdData.availableBalanceIdr <= 0 ? 'Saldo tersedia kosong' : 'Tarik saldo tersedia USD Cash'}">Withdraw</button>
+              </div>
+              <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(usdData.availableBalanceIdr)))}</span>
+              <span class="ad-stat-sub tabular">Alokasi: ${ctx.escapeHtml(maskMoney(ctx.formatRp(usdData.allocatedIdr)))}</span>
+            </div>
+
+            <div class="ad-stat-box">
+              <span class="ad-stat-label">Total Modal</span>
+              <span class="ad-stat-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(usdData.totalModalIdr)))}</span>
+            </div>
+
+            <div class="ad-stat-box">
+              <span class="ad-stat-label">Selisih Kurs (Unrealized)</span>
+              <span class="ad-stat-val ${unPlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(usdData.unrealizedPlIdr)))}</span>
+              <span class="ad-stat-pill ${unPlClass} tabular">${ctx.escapeHtml(formatSignedPct(summaryUnrealizedPlPct))}</span>
+            </div>
+
+            <div class="ad-stat-box">
+              <span class="ad-stat-label">Realized P/L + ${ctx.escapeHtml(usdData.config.dividendLabel)}</span>
+              <span class="ad-stat-val ${rePlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(realizedDisplayVal)))}</span>
+              ${realizedBreakdown}
+            </div>
+          </div>
+        </section>
+
+        ${renderComparisonChart(usdData)}
+
+        <div class="ad-subtabs" role="tablist" aria-label="Sub-tab USD Cash">
+          <button type="button" role="tab" class="ad-subtab-btn ${uiState.subTab === 'portfolio' ? 'active' : ''}"
+            aria-selected="${uiState.subTab === 'portfolio' ? 'true' : 'false'}"
+            data-ad-action="switch-subtab" data-subtab="portfolio">
+            Portofolio Aktif
+            <span class="ad-subtab-badge">${usdData.holdings.length}</span>
+          </button>
+          <button type="button" role="tab" class="ad-subtab-btn ${uiState.subTab === 'journal' ? 'active' : ''}"
+            aria-selected="${uiState.subTab === 'journal' ? 'true' : 'false'}"
+            data-ad-action="switch-subtab" data-subtab="journal">
+            Jurnal Transaksi
+            <span class="ad-subtab-badge">${usdData.transactions.length}</span>
+          </button>
+        </div>
+
+        <section class="ad-subtab-panel">
+          ${uiState.subTab === 'portfolio' ? renderPortfolioSubTab(usdData) : renderJournalSubTab(usdData)}
+        </section>
+      `;
+    };
+
+    // --- Sub-Pocket 3: Pos Lainnya (auto-shown if custom emergency items exist) ---
+    const renderOtherPocketPanel = () => {
+      return `
+        <section class="ad-em-pocket-card card">
+          <div class="ad-summary-head">
+            <span class="ad-group-chip">Pos Lainnya (${otherItems.length})</span>
+            <span class="ad-em-other-total tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(othersTotalIdr)))}</span>
+          </div>
+          <p class="ad-em-other-hint">Pos kustom di bawah kategori <strong>Dana Darurat</strong> dari menu Cashflow &amp; Aset Awal.</p>
+
+          <div class="ad-em-other-list">
+            ${otherItems.map((item) => {
+              const hist = Array.isArray(item.history) ? item.history.slice().reverse() : [];
+              return `
+                <article class="ad-em-other-item">
+                  <div class="ad-em-other-top">
+                    <div class="ad-em-other-name-wrap">
+                      <span class="ad-asset-dot" style="background:${ctx.escapeHtml(item.color || '#06B6D4')}"></span>
+                      <span class="ad-em-other-name">${ctx.escapeHtml(item.name)}</span>
+                    </div>
+                    <strong class="ad-em-other-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(item.amount)))}</strong>
+                  </div>
+                  ${hist.length ? `
+                    <div class="ad-em-other-hist">
+                      ${hist.map((h) => `
+                        <div class="ad-em-other-hist-row">
+                          <span class="ad-em-other-hist-lbl">${ctx.escapeHtml(h.label)}</span>
+                          <span class="ad-em-other-hist-amt is-pos tabular">+${ctx.escapeHtml(maskMoney(ctx.formatRp(h.amount)))}</span>
+                        </div>
+                      `).join('')}
+                    </div>
+                  ` : ''}
+                </article>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      `;
+    };
 
     return `
       <div class="stack-md ad-page">
@@ -1868,42 +2102,87 @@
 
           <div class="ad-title-center">
             <span class="ad-asset-dot" style="background:${cfg.accentColor}"></span>
-            <h1 class="ad-asset-title">${ctx.escapeHtml(data.assetName)}</h1>
+            <h1 class="ad-asset-title">Dana Darurat</h1>
           </div>
 
-          <span class="ad-sync-pill ${syncClass}">${ctx.escapeHtml(syncBadge)}</span>
+          <span class="ad-sync-pill ${combinedSyncClass}">${ctx.escapeHtml(combinedSyncBadge)}</span>
         </div>
 
+        <!-- Unified Header Ringkasan -->
         <section class="ad-summary-card">
           <div class="ad-summary-head">
-            <span class="ad-group-chip">${ctx.escapeHtml(cfg.groupLabel || 'Kas Siaga')}</span>
-            <button type="button" class="ad-quick-add-btn" data-ad-action="add-tx">Gunakan</button>
+            <span class="ad-group-chip">Kas Siaga Terpadu</span>
+            <div class="ad-em-quick-actions">
+              <button type="button" class="ad-quick-add-btn" data-ad-action="em-quick-tx">+ Transaksi</button>
+              <button type="button" class="ad-withdraw-btn ad-em-hdr-wd" data-ad-action="em-quick-withdraw" ${quickWithdrawDisabled ? 'disabled aria-disabled="true"' : ''}>Withdraw</button>
+            </div>
           </div>
 
           <div class="ad-hero-equity">
-            <span class="ad-hero-label">Saldo Saat Ini</span>
-            <div class="ad-hero-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(currentBal)))}</div>
+            <span class="ad-hero-label">Total Dana Darurat Gabungan</span>
+            <div class="ad-hero-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(totalCombinedIdr)))}</div>
           </div>
 
-          <div class="ad-summary-grid">
-            <div class="ad-stat-box">
-              <span class="ad-stat-label">Total Masuk (Alokasi)</span>
-              <span class="ad-stat-val is-pos tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(totalIn)))}</span>
+          <div class="ad-em-breakdown-strip">
+            <div class="ad-em-mini-box">
+              <span class="ad-em-mini-lbl">Rupiah (IDR)</span>
+              <strong class="ad-em-mini-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(currentBalIdr)))}</strong>
             </div>
+            <div class="ad-em-mini-box">
+              <span class="ad-em-mini-lbl">USD Cash</span>
+              <strong class="ad-em-mini-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(usdHeroEquityVal)))}</strong>
+              ${usdQty > 0 ? `<span class="ad-em-mini-sub tabular">${ctx.escapeHtml(maskUsd(formatUsdVal(usdQty, 2)))}</span>` : ''}
+            </div>
+            ${hasOthers ? `
+              <div class="ad-em-mini-box">
+                <span class="ad-em-mini-lbl">Pos Lainnya</span>
+                <strong class="ad-em-mini-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(othersTotalIdr)))}</strong>
+              </div>
+            ` : ''}
+          </div>
 
-            <div class="ad-stat-box">
-              <span class="ad-stat-label">Total Digunakan</span>
-              <span class="ad-stat-val ${totalUsed > 0 ? 'is-neg' : 'is-flat'} tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(totalUsed)))}</span>
+          <div class="ad-em-runway-box">
+            <div class="ad-em-runway-top">
+              <div class="ad-em-runway-left">
+                <span class="ad-em-runway-title">Runway</span>
+                <strong class="ad-em-runway-val tabular ${runwayReached ? 'is-reached' : ''}">${ctx.escapeHtml(hasExpenseData ? `${runwayMonthsText} bln` : '0 bln')}</strong>
+                <span class="ad-em-runway-pill ${runwayReached ? 'is-pos' : (runwayPct >= 50 ? 'is-blue' : 'is-warn')} tabular">${ctx.escapeHtml(runwayStatusText)}</span>
+              </div>
+              <button type="button" class="ad-em-target-btn tabular" data-ad-action="edit-runway-target" title="Ubah target runway dana darurat">
+                Target ${ctx.escapeHtml(runwayTargetText)} bln <span aria-hidden="true">✎</span>
+              </button>
+            </div>
+            <div class="progress-track ad-em-runway-track">
+              <div class="progress-fill" style="width:${runwayPct.toFixed(1)}%;background:${runwayBarColor}"></div>
             </div>
           </div>
         </section>
 
-        <section class="ad-subtab-panel">
-          <div class="ad-journal-bar">
-            <span class="ad-journal-count">Riwayat Mutasi (${mutations.length})</span>
-          </div>
-          ${listHtml}
-        </section>
+        <!-- Sub-Kantong Tabs -->
+        <div class="ad-pocket-tabs ${hasOthers ? 'has-three' : ''}" role="tablist" aria-label="Sub-Kantong Dana Darurat">
+          <button type="button" role="tab" class="ad-pocket-tab-btn ${activePocket === 'idr' ? 'active' : ''}"
+            aria-selected="${activePocket === 'idr' ? 'true' : 'false'}"
+            data-ad-action="switch-em-pocket" data-pocket="idr">
+            Rupiah (IDR)
+          </button>
+          <button type="button" role="tab" class="ad-pocket-tab-btn ${activePocket === 'usd' ? 'active' : ''}"
+            aria-selected="${activePocket === 'usd' ? 'true' : 'false'}"
+            data-ad-action="switch-em-pocket" data-pocket="usd">
+            USD Cash
+          </button>
+          ${hasOthers ? `
+            <button type="button" role="tab" class="ad-pocket-tab-btn ${activePocket === 'other' ? 'active' : ''}"
+              aria-selected="${activePocket === 'other' ? 'true' : 'false'}"
+              data-ad-action="switch-em-pocket" data-pocket="other">
+              Pos Lainnya
+              <span class="ad-subtab-badge">${otherItems.length}</span>
+            </button>
+          ` : ''}
+        </div>
+
+        ${activePocket === 'idr'
+          ? renderIdrPocketPanel()
+          : (activePocket === 'usd' ? renderUsdPocketPanel() : renderOtherPocketPanel())}
       </div>
     `;
   }
@@ -1938,6 +2217,9 @@
 
     if (isEmergencyFund) {
       root.innerHTML = renderEmergencyFundView(data, syncBadge, syncClass);
+      if (uiState.emergencyPocket === 'usd') {
+        bindComparisonChartEvents();
+      }
       return;
     }
 
@@ -2143,9 +2425,9 @@
   // Modal: Edit Manual Current Price / Valuation
   // --------------------------------------------------------------------------
 
-  function openEditPriceModal(ticker) {
+  function openEditPriceModal(ticker, targetAssetName = null) {
     const store = global.AssetJournalStore;
-    const data = store.computeAssetPortfolio(uiState.assetName, ctx.getUsdRate());
+    const data = store.computeAssetPortfolio(getEffectiveAssetName(targetAssetName), ctx.getUsdRate());
     const cfg = data.config;
     const holding = data.holdings.find((h) => h.ticker.toUpperCase() === String(ticker || '').toUpperCase());
     if (!holding) return;
@@ -2898,7 +3180,7 @@
 
   function openEmergencyUsageModal(editTx = null) {
     const store = global.AssetJournalStore;
-    const cfg = store.getAssetConfig(uiState.assetName);
+    const cfg = store.getAssetConfig('Dana Darurat');
     const isEdit = Boolean(editTx);
     const liveFx = Math.round(ctx.getUsdRate() || 16000);
     const currentData = store.computeAssetPortfolio(cfg.name, liveFx);
@@ -3039,10 +3321,11 @@
   // Modal: Withdraw Saldo Tersedia (RDN / Cash Balance)
   // --------------------------------------------------------------------------
 
-  function openWithdrawModal(editTx = null) {
+  function openWithdrawModal(editTx = null, targetAssetName = null) {
     const store = global.AssetJournalStore;
-    if (!store || !uiState.assetName) return;
-    const cfg = store.getAssetConfig(uiState.assetName);
+    const targetAsset = (editTx && editTx.asset_name) || getEffectiveAssetName(targetAssetName);
+    if (!store || !targetAsset) return;
+    const cfg = store.getAssetConfig(targetAsset);
     const isEdit = Boolean(editTx);
     const liveFx = Math.round(ctx.getUsdRate() || 16000);
     const currentData = store.computeAssetPortfolio(cfg.name, liveFx);
@@ -3237,7 +3520,8 @@
 
   function openTransactionModal(editTx = null, preset = null) {
     const store = global.AssetJournalStore;
-    const cfg = store.getAssetConfig(uiState.assetName);
+    const targetAsset = (editTx && editTx.asset_name) || (preset && preset.assetName) || getEffectiveAssetName();
+    const cfg = store.getAssetConfig(targetAsset);
     if (cfg.name === 'Dana Darurat' || cfg.subGroup === 'emergency_cash') {
       openEmergencyUsageModal(editTx);
       return;
@@ -5639,13 +5923,14 @@
   // Modal: Confirm Delete Transaction
   // --------------------------------------------------------------------------
 
-  function openDeleteConfirmModal(txId) {
+  function openDeleteConfirmModal(txId, targetAssetName = null) {
     const store = global.AssetJournalStore;
-    const list = store.getTransactionsForAsset(uiState.assetName);
+    const effectiveAsset = getEffectiveAssetName(targetAssetName);
+    const list = store.getTransactionsForAsset(effectiveAsset);
     const tx = list.find((t) => t.id === txId);
     if (!tx) return;
 
-    const isEmergency = uiState.assetName === 'Dana Darurat';
+    const isEmergency = effectiveAsset === 'Dana Darurat';
     const isWithdraw = Boolean(store && store.isWithdrawTx && store.isWithdrawTx(tx));
     const actionText = isEmergency
       ? 'Digunakan'
@@ -5661,7 +5946,7 @@
         ${isEmergency
           ? `Hapus catatan <strong>Digunakan</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Saldo Dana Darurat akan otomatis dikembalikan.`
           : (isWithdraw
-            ? `Hapus catatan <strong>Withdraw</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Saldo Tersedia dan Alokasi ${ctx.escapeHtml(uiState.assetName)} akan otomatis dikembalikan.`
+            ? `Hapus catatan <strong>Withdraw</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Saldo Tersedia dan Alokasi ${ctx.escapeHtml(effectiveAsset)} akan otomatis dikembalikan.`
             : `Hapus catatan <strong>${ctx.escapeHtml(actionText)} ${ctx.escapeHtml(tx.ticker)}</strong> tanggal <strong>${ctx.escapeHtml(formatDateId(tx.tx_date))}</strong> senilai <strong>${ctx.escapeHtml(ctx.formatRp(tx.total_idr))}</strong>? Portofolio Aktif akan otomatis dihitung ulang.`)}
       </p>
       <div class="sheet-footer">
@@ -5709,9 +5994,35 @@
       const target = e.target.closest('[data-ad-action]');
       if (!target) return;
       const action = target.dataset.adAction;
+      const explicitAsset = target.dataset.assetName || null;
 
       if (action === 'back-home') {
         ctx.onBackToHome();
+      } else if (action === 'switch-em-pocket') {
+        const nextPocket = target.dataset.pocket;
+        if (['idr', 'usd', 'other'].includes(nextPocket) && nextPocket !== uiState.emergencyPocket) {
+          uiState.emergencyPocket = nextPocket;
+          uiState.chartSelectedIdx = null;
+          uiState.chartTooltipOpen = false;
+          render();
+        }
+      } else if (action === 'em-quick-tx') {
+        if (uiState.emergencyPocket === 'usd') {
+          openTransactionModal(null, { assetName: 'USD Cash' });
+        } else {
+          openEmergencyUsageModal(null);
+        }
+      } else if (action === 'em-quick-withdraw') {
+        if (target.disabled) return;
+        if (uiState.emergencyPocket === 'usd') {
+          openWithdrawModal(null, 'USD Cash');
+        } else {
+          openEmergencyUsageModal(null);
+        }
+      } else if (action === 'edit-runway-target') {
+        if (typeof ctx.openRunwayTargetModal === 'function') {
+          ctx.openRunwayTargetModal();
+        }
       } else if (action === 'switch-subtab') {
         const nextTab = target.dataset.subtab;
         if (nextTab === 'portfolio' || nextTab === 'journal') {
@@ -5719,32 +6030,32 @@
           render();
         }
       } else if (action === 'add-tx') {
-        openTransactionModal(null);
+        openTransactionModal(null, explicitAsset ? { assetName: explicitAsset } : null);
       } else if (action === 'sell-holding') {
         const ticker = String(target.dataset.ticker || '').trim();
-        openTransactionModal(null, { action: 'sell', ticker, lockAction: true });
+        openTransactionModal(null, { action: 'sell', ticker, lockAction: true, assetName: explicitAsset || undefined });
       } else if (action === 'dividend-holding') {
         const ticker = String(target.dataset.ticker || '').trim();
-        openTransactionModal(null, { action: 'dividend', ticker, lockAction: true });
+        openTransactionModal(null, { action: 'dividend', ticker, lockAction: true, assetName: explicitAsset || undefined });
       } else if (action === 'open-withdraw') {
         if (target.disabled) return;
-        openWithdrawModal(null);
+        openWithdrawModal(null, explicitAsset);
       } else if (action === 'edit-tx') {
         const txId = target.dataset.txId;
         const store = global.AssetJournalStore;
-        const list = store.getTransactionsForAsset(uiState.assetName);
+        const list = store.getTransactionsForAsset(getEffectiveAssetName(explicitAsset));
         const tx = list.find((t) => t.id === txId);
         if (tx) {
           if (store && store.isWithdrawTx && store.isWithdrawTx(tx)) {
-            openWithdrawModal(tx);
+            openWithdrawModal(tx, tx.asset_name);
           } else {
             openTransactionModal(tx);
           }
         }
       } else if (action === 'delete-tx') {
-        openDeleteConfirmModal(target.dataset.txId);
+        openDeleteConfirmModal(target.dataset.txId, explicitAsset);
       } else if (action === 'edit-price') {
-        openEditPriceModal(target.dataset.ticker);
+        openEditPriceModal(target.dataset.ticker, explicitAsset);
       } else if (action === 'refresh-btc-price') {
         const store = global.AssetJournalStore;
         if (store && store.fetchBtcIdrPrice) {
@@ -5898,12 +6209,25 @@
   }
 
   function open(assetName, opts = {}) {
-    const nextAsset = String(assetName || '').trim();
-    if (nextAsset !== uiState.assetName) {
+    let nextAsset = String(assetName || '').trim();
+    let requestedPocket = opts.pocket || null;
+    if (nextAsset === 'USD Cash') {
+      nextAsset = 'Dana Darurat';
+      requestedPocket = 'usd';
+    }
+    const isNewAsset = nextAsset !== uiState.assetName;
+    if (isNewAsset) {
       uiState.chartSelectedIdx = null;
       uiState.chartTooltipOpen = false;
     }
     uiState.assetName = nextAsset;
+    if (nextAsset === 'Dana Darurat') {
+      if (requestedPocket && ['idr', 'usd', 'other'].includes(requestedPocket)) {
+        uiState.emergencyPocket = requestedPocket;
+      } else if (isNewAsset) {
+        uiState.emergencyPocket = 'idr';
+      }
+    }
     if (opts.subTab) {
       uiState.subTab = opts.subTab;
     } else if (!opts.keepSubTab) {

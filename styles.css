@@ -7896,3 +7896,290 @@ button, input, select {
 }
 
 
+
+/* ==========================================================================
+   Unified Emergency Fund ("Dana Darurat") Detail View Styles
+   ========================================================================== */
+
+.ad-em-quick-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ad-em-hdr-wd {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: 999px;
+}
+
+.ad-em-breakdown-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.ad-em-mini-box {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ad-em-mini-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.ad-em-mini-val {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad-em-mini-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: #0284C7;
+}
+
+.ad-em-runway-box {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #EEF2F7;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ad-em-runway-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ad-em-runway-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.ad-em-runway-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.ad-em-runway-val {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.ad-em-runway-val.is-reached {
+  color: #059669;
+}
+
+.ad-em-runway-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.ad-em-runway-pill.is-pos {
+  background: #ECFDF5;
+  color: #047857;
+}
+
+.ad-em-runway-pill.is-blue {
+  background: #EFF6FF;
+  color: #1D4ED8;
+}
+
+.ad-em-runway-pill.is-warn {
+  background: #FFFBEB;
+  color: #B45309;
+}
+
+.ad-em-target-btn {
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  color: var(--ink-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.ad-em-target-btn:hover {
+  background: #F8FAFC;
+  border-color: #CBD5E1;
+  color: var(--ink-primary);
+}
+
+.ad-em-runway-track {
+  height: 7px;
+  border-radius: 999px;
+}
+
+.ad-pocket-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  background: #EEF2F7;
+  padding: 4px;
+  border-radius: 14px;
+}
+
+.ad-pocket-tabs.has-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ad-pocket-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.ad-pocket-tab-btn.active {
+  background: #FFFFFF;
+  color: var(--blue-primary);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.ad-em-pocket-card {
+  background: #FFFFFF;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: 16px;
+  box-shadow: var(--shadow-card);
+}
+
+.ad-em-pocket-hero {
+  margin: 10px 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ad-em-pocket-val {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  line-height: 1.18;
+}
+
+.ad-em-other-total {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.ad-em-other-hint {
+  margin: 8px 0 12px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+
+.ad-em-other-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ad-em-other-item {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ad-em-other-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ad-em-other-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ad-em-other-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ad-em-other-val {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  flex-shrink: 0;
+}
+
+.ad-em-other-hist {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px dashed #E2E8F0;
+}
+
+.ad-em-other-hist-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ad-em-other-hist-lbl {
+  color: var(--ink-secondary);
+}
+
+.ad-em-other-hist-amt {
+  font-weight: 700;
+}
+
+.ad-em-other-hist-amt.is-pos {
+  color: var(--success);
+}
