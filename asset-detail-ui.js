@@ -3512,7 +3512,9 @@
         formatIdrLive(amountEl);
         showErr('');
       });
-      setTimeout(() => { amountEl.focus(); }, 60);
+      setTimeout(() => {
+        try { amountEl.focus({ preventScroll: true }); } catch (_) { amountEl.focus(); }
+      }, 60);
     }
 
     if (allBtn && amountEl) {
@@ -3520,7 +3522,7 @@
         if (maxWithdrawIdr <= 0) return;
         amountEl.value = Math.round(maxWithdrawIdr).toLocaleString('id-ID');
         showErr('');
-        amountEl.focus();
+        try { amountEl.focus({ preventScroll: true }); } catch (_) { amountEl.focus(); }
       });
     }
 

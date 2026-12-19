@@ -7105,6 +7105,9 @@
 
   let modalViewportCleanup = null;
   let modalBaselineViewportHeight = 0;
+  let modalLastViewportHeight = 0;
+  let modalViewportRafId = 0;
+  let modalSavedScrollY = 0;
   let modalFocusScrollTimer = null;
   let modalViewportScrollTimer = null;
   let modalBlurSyncTimers = [];
@@ -7123,6 +7126,10 @@
   }
 
   function clearModalViewportTimers() {
+    if (modalViewportRafId) {
+      cancelAnimationFrame(modalViewportRafId);
+      modalViewportRafId = 0;
+    }
     if (modalFocusScrollTimer) {
       clearTimeout(modalFocusScrollTimer);
       modalFocusScrollTimer = null;
@@ -7139,9 +7146,9 @@
 
   function resetModalBackdropViewportStyle(backdrop) {
     if (!backdrop) return;
-    backdrop.style.top = '';
-    backdrop.style.height = '';
-    backdrop.style.bottom = '';
+    if (backdrop.style.top !== '') backdrop.style.top = '';
+    if (backdrop.style.height !== '') backdrop.style.height = '';
+    if (backdrop.style.bottom !== '') backdrop.style.bottom = '';
     backdrop.classList.remove('keyboard-open');
   }
 
@@ -7173,20 +7180,56 @@
       Math.round(Math.max(layoutH, modalBaselineViewportHeight) - vvHeight)
     );
     const isKeyboardOpen = keyboardHeight > 80;
-    backdrop.classList.toggle('keyboard-open', isKeyboardOpen);
+    if (backdrop.classList.contains('keyboard-open') !== isKeyboardOpen) {
+      backdrop.classList.toggle('keyboard-open', isKeyboardOpen);
+    }
 
-    if (isKeyboardOpen || vvOffsetTop > 0) {
-      backdrop.style.top = `${vvOffsetTop}px`;
-      backdrop.style.height = `${vvHeight}px`;
-      backdrop.style.bottom = 'auto';
-    } else {
-      backdrop.style.top = '';
-      backdrop.style.height = '';
-      backdrop.style.bottom = '';
+    const nextTop = (isKeyboardOpen || vvOffsetTop > 0) ? `${vvOffsetTop}px` : '';
+    const nextHeight = (isKeyboardOpen || vvOffsetTop > 0) ? `${vvHeight}px` : '';
+    const nextBottom = (isKeyboardOpen || vvOffsetTop > 0) ? 'auto' : '';
+
+    if (backdrop.style.top !== nextTop) backdrop.style.top = nextTop;
+    if (backdrop.style.height !== nextHeight) backdrop.style.height = nextHeight;
+    if (backdrop.style.bottom !== nextBottom) backdrop.style.bottom = nextBottom;
+  }
+
+  // Scroll only inside #modal-content (.sheet) so we never trigger outer-page or
+  // visualViewport scrolling (which would fight with backdrop top/height syncing).
+  function scrollFieldIntoModalSheet(content, target) {
+    if (!content || !target || !content.contains(target)) return;
+    if (content.scrollHeight <= content.clientHeight + 2) return;
+
+    const contentRect = content.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const footer = content.querySelector('.sheet-footer');
+    const footerHeight = (footer && getComputedStyle(footer).position === 'sticky')
+      ? footer.getBoundingClientRect().height
+      : 0;
+
+    const topSafe = contentRect.top + 16;
+    const bottomSafe = contentRect.bottom - footerHeight - 16;
+    if (targetRect.top >= topSafe && targetRect.bottom <= bottomSafe) return;
+
+    const visibleHeight = Math.max(0, bottomSafe - topSafe);
+    const targetTopInContent = (targetRect.top - contentRect.top) + content.scrollTop;
+    const maxScrollTop = Math.max(0, content.scrollHeight - content.clientHeight);
+    const desiredScrollTop = Math.max(
+      0,
+      Math.min(
+        maxScrollTop,
+        Math.round(targetTopInContent - Math.max(16, (visibleHeight - targetRect.height) / 2))
+      )
+    );
+
+    if (Math.abs(desiredScrollTop - content.scrollTop) < 4) return;
+    try {
+      content.scrollTo({ top: desiredScrollTop, behavior: 'smooth' });
+    } catch (_) {
+      content.scrollTop = desiredScrollTop;
     }
   }
 
-  function scrollModalFieldIntoView(target, delayMs = 200) {
+  function scrollModalFieldIntoView(target, delayMs = 220) {
     if (!target || !isModalFocusableField(target)) return;
     if (modalFocusScrollTimer) clearTimeout(modalFocusScrollTimer);
     modalFocusScrollTimer = setTimeout(() => {
@@ -7195,11 +7238,7 @@
       if (!isModalOpen() || !content || !content.contains(target)) return;
       if (document.activeElement !== target) return;
       syncModalViewport();
-      try {
-        target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-      } catch (_) {
-        target.scrollIntoView(false);
-      }
+      scrollFieldIntoModalSheet(content, target);
     }, delayMs);
   }
 
@@ -7210,6 +7249,7 @@
       modalViewportCleanup = null;
     }
     modalBaselineViewportHeight = 0;
+    modalLastViewportHeight = 0;
   }
 
   function attachModalViewportListeners() {
@@ -7220,27 +7260,45 @@
       window.innerHeight || 0,
       vv ? Math.round(vv.height) : 0
     );
+    modalLastViewportHeight = vv ? Math.round(vv.height) : (window.innerHeight || 0);
 
-    const onViewportChange = () => {
-      syncModalViewport();
+    const scheduleViewportSync = () => {
+      if (modalViewportRafId) return;
+      modalViewportRafId = requestAnimationFrame(() => {
+        modalViewportRafId = 0;
+        syncModalViewport();
+      });
+    };
+
+    const onViewportScroll = () => {
+      // Only sync backdrop position on visualViewport scroll; never trigger
+      // auto-scrolling here or it can create a self-sustaining bounce loop.
+      scheduleViewportSync();
+    };
+
+    const onViewportResize = () => {
+      scheduleViewportSync();
       if (!isMobileModalLayout() || !content) return;
+      const nextH = vv ? Math.round(vv.height) : (window.innerHeight || 0);
+      const shrunk = modalLastViewportHeight > 0 && (modalLastViewportHeight - nextH) > 20;
+      modalLastViewportHeight = nextH;
+      if (!shrunk) return;
+
       const activeEl = document.activeElement;
       if (activeEl && content.contains(activeEl) && isModalFocusableField(activeEl)) {
         if (modalViewportScrollTimer) clearTimeout(modalViewportScrollTimer);
         modalViewportScrollTimer = setTimeout(() => {
           modalViewportScrollTimer = null;
           if (!isModalOpen() || document.activeElement !== activeEl) return;
-          try {
-            activeEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-          } catch (_) {
-            activeEl.scrollIntoView(false);
-          }
-        }, 80);
+          syncModalViewport();
+          scrollFieldIntoModalSheet(content, activeEl);
+        }, 120);
       }
     };
 
     const onOrientationChange = () => {
       modalBaselineViewportHeight = 0;
+      modalLastViewportHeight = 0;
       const t = setTimeout(() => syncModalViewport(), 120);
       modalBlurSyncTimers.push(t);
     };
@@ -7251,7 +7309,7 @@
         modalBlurSyncTimers = [];
       }
       if (isModalFocusableField(e.target)) {
-        scrollModalFieldIntoView(e.target, 200);
+        scrollModalFieldIntoView(e.target, 220);
       }
     };
 
@@ -7263,8 +7321,8 @@
           if (activeEl && content && content.contains(activeEl) && isModalFocusableField(activeEl)) {
             return;
           }
-          if (window.scrollY > 0 || (window.visualViewport && window.visualViewport.offsetTop > 0)) {
-            window.scrollTo(0, 0);
+          if (window.visualViewport && window.visualViewport.offsetTop > 0) {
+            window.scrollTo(0, modalSavedScrollY);
           }
           syncModalViewport();
         }, delay);
@@ -7275,10 +7333,10 @@
     };
 
     if (vv) {
-      vv.addEventListener('resize', onViewportChange);
-      vv.addEventListener('scroll', onViewportChange);
+      vv.addEventListener('resize', onViewportResize);
+      vv.addEventListener('scroll', onViewportScroll);
     }
-    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('resize', onViewportResize);
     window.addEventListener('orientationchange', onOrientationChange);
     if (content) {
       content.addEventListener('focusin', onModalFocusIn);
@@ -7287,10 +7345,10 @@
 
     modalViewportCleanup = () => {
       if (vv) {
-        vv.removeEventListener('resize', onViewportChange);
-        vv.removeEventListener('scroll', onViewportChange);
+        vv.removeEventListener('resize', onViewportResize);
+        vv.removeEventListener('scroll', onViewportScroll);
       }
-      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('resize', onViewportResize);
       window.removeEventListener('orientationchange', onOrientationChange);
       if (content) {
         content.removeEventListener('focusin', onModalFocusIn);
@@ -7313,8 +7371,8 @@
     if (backdrop) backdrop.classList.remove('open');
     document.body.style.overflow = '';
     if (shell) shell.style.overflow = '';
-    if (isMobileModalLayout() && (window.scrollY > 0 || (window.visualViewport && window.visualViewport.offsetTop > 0))) {
-      window.scrollTo(0, 0);
+    if (isMobileModalLayout() && window.visualViewport && window.visualViewport.offsetTop > 0) {
+      window.scrollTo(0, modalSavedScrollY);
     }
   }
 
@@ -7323,6 +7381,9 @@
     const content = document.getElementById('modal-content');
     const shell = document.querySelector('.app-shell');
     const wasOpen = isModalOpen();
+    if (!wasOpen) {
+      modalSavedScrollY = window.scrollY || 0;
+    }
     content.innerHTML = html;
     content.scrollTop = 0;
     backdrop.classList.add('open');

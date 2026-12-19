@@ -1,12 +1,12 @@
-const CACHE_NAME = 'my-cashflow-pwa-v111';
+const CACHE_NAME = 'my-cashflow-pwa-v112';
 const ASSETS = [
   './',
   './index.html',
   './styles.css?v=109',
   './asset-journal-store.js?v=110',
-  './asset-detail-ui.js?v=103',
+  './asset-detail-ui.js?v=112',
   './chat-ai.js?v=108',
-  './app.js?v=111',
+  './app.js?v=112',
   './manifest.webmanifest?v=4',
   './icons/icon-192.png?v=2',
   './icons/icon-512.png?v=2',
