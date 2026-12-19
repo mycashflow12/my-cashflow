@@ -7099,6 +7099,7 @@
         scheduleCloudSync();
         renderOverview();
         if (state.activeTab === 'analytics') renderAnalytics();
+        if (state.activeTab === 'asset-detail' && window.AssetDetailUI) window.AssetDetailUI.render();
       } else if (action === 'set-analytics-subtab') {
         const nextSub = actionEl.dataset.subtab === 'portfolio' ? 'portfolio' : 'cashflow';
         if (state.analytics.subTab !== nextSub) {
