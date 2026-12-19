@@ -278,10 +278,28 @@
   // Rendering
   // --------------------------------------------------------------------------
 
-  function renderTransactionCard(msgId, tx) {
+  function getMsgTransactions(msg) {
+    if (!msg) return [];
+    if (Array.isArray(msg.transactions)) return msg.transactions;
+    if (msg.transaction) return [msg.transaction];
+    return [];
+  }
+
+  function findMsgTransaction(msgId, txId) {
+    const msg = chatState.messages.find((m) => m.id === msgId);
+    if (!msg) return null;
+    const list = getMsgTransactions(msg);
+    if (txId) {
+      return list.find((t) => t.id === txId) || null;
+    }
+    return list[0] || null;
+  }
+
+  function renderTransactionCard(msgId, tx, index, totalCount) {
     const esc = hooks.escapeHtml;
     const isAsset = tx.type === 'asset_buy';
-    const typeLabel = isAsset ? 'Beli Aset' : 'Pengeluaran';
+    const baseLabel = isAsset ? 'Beli Aset' : 'Pengeluaran';
+    const typeLabel = totalCount > 1 ? `${baseLabel} #${index + 1}` : baseLabel;
     const badgeClass = isAsset ? 'is-asset' : 'is-expense';
 
     if (tx.isEditing && !tx.saved) {
@@ -295,16 +313,16 @@
            </datalist>`;
 
       return `
-        <div class="ai-tx-card" data-msg-id="${esc(msgId)}">
+        <div class="ai-tx-card" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
           <div class="ai-tx-card-head">
-            <span class="ai-tx-type-badge ${badgeClass}">Edit Transaksi</span>
+            <span class="ai-tx-type-badge ${badgeClass}">Edit Transaksi${totalCount > 1 ? ` #${index + 1}` : ''}</span>
             <span class="ai-tx-date-tag">${esc(formatDateId(tx.date))}</span>
           </div>
-          <form class="ai-tx-edit-form" data-ai-tx-form="${esc(msgId)}">
+          <form class="ai-tx-edit-form" data-ai-tx-form="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
             <div class="ai-tx-edit-row">
               <div class="ai-tx-edit-group">
                 <label>Tipe</label>
-                <select name="type" data-ai-tx-type-select="${esc(msgId)}">
+                <select name="type" data-ai-tx-type-select="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
                   <option value="expense" ${!isAsset ? 'selected' : ''}>Pengeluaran</option>
                   <option value="asset_buy" ${isAsset ? 'selected' : ''}>Beli Aset</option>
                 </select>
@@ -346,7 +364,7 @@
             </div>
             <div class="ai-tx-actions">
               <button type="submit" class="ai-tx-btn-save">Terapkan Perubahan</button>
-              <button type="button" class="ai-tx-btn-edit" data-ai-action="cancel-edit" data-msg-id="${esc(msgId)}">Batal</button>
+              <button type="button" class="ai-tx-btn-edit" data-ai-action="cancel-edit" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}">Batal</button>
             </div>
           </form>
         </div>
@@ -354,7 +372,7 @@
     }
 
     return `
-      <div class="ai-tx-card ${tx.saved ? 'is-saved' : ''}" data-msg-id="${esc(msgId)}">
+      <div class="ai-tx-card ${tx.saved ? 'is-saved' : ''}" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
         <div class="ai-tx-card-head">
           <span class="ai-tx-type-badge ${badgeClass}">${esc(typeLabel)}</span>
           <span class="ai-tx-date-tag">${esc(formatDateId(tx.date))}</span>
@@ -392,10 +410,10 @@
               <span>${esc(tx.savedMessage || 'Berhasil disimpan ke Jurnal')}</span>
             </div>`
           : `<div class="ai-tx-actions">
-              <button type="button" class="ai-tx-btn-save" data-ai-action="save-tx" data-msg-id="${esc(msgId)}" ${tx.isSaving ? 'disabled' : ''}>
+              <button type="button" class="ai-tx-btn-save" data-ai-action="save-tx" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}" ${tx.isSaving ? 'disabled' : ''}>
                 ${tx.isSaving ? 'Menyimpan...' : 'Simpan ke Jurnal'}
               </button>
-              <button type="button" class="ai-tx-btn-edit" data-ai-action="edit-tx" data-msg-id="${esc(msgId)}" ${tx.isSaving ? 'disabled' : ''}>
+              <button type="button" class="ai-tx-btn-edit" data-ai-action="edit-tx" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}" ${tx.isSaving ? 'disabled' : ''}>
                 Edit
               </button>
             </div>`
@@ -445,7 +463,15 @@
         ? `<img class="ai-msg-image" src="${esc(msg.imageDataUrl)}" alt="Lampiran transaksi" />`
         : '';
       const textHtml = msg.text ? `<div class="ai-msg-text">${renderMarkdownLite(msg.text)}</div>` : '';
-      const txHtml = msg.transaction ? renderTransactionCard(msg.id, msg.transaction) : '';
+      const txList = getMsgTransactions(msg);
+      const txHtml = txList.map((tx, idx) => renderTransactionCard(msg.id, tx, idx, txList.length)).join('');
+      const unsavedTxs = txList.filter((t) => !t.saved && !t.isEditing);
+      const anySaving = txList.some((t) => t.isSaving);
+      const saveAllHtml = unsavedTxs.length > 1
+        ? `<button type="button" class="ai-tx-btn-save ai-tx-save-all-btn" data-ai-action="save-all-tx" data-msg-id="${esc(msg.id)}" ${anySaving ? 'disabled' : ''}>
+             ${anySaving ? 'Menyimpan...' : `Simpan Semua (${unsavedTxs.length} Transaksi)`}
+           </button>`
+        : '';
 
       return `
         <div class="ai-msg-row ${roleClass} ${errClass}">
@@ -453,6 +479,7 @@
             ${imgHtml}
             ${textHtml}
             ${txHtml}
+            ${saveAllHtml}
           </div>
           <span class="ai-msg-time">${esc(msg.timestamp || '')}</span>
         </div>
@@ -646,14 +673,20 @@
       const replyText = (data && typeof data.reply === 'string' && data.reply.trim())
         ? data.reply.trim()
         : 'Berikut hasil analisis dari pesanmu.';
-      const rawTx = data && data.transaction ? data.transaction : null;
-      const normalizedTx = rawTx ? normalizeTransaction(rawTx) : null;
+
+      const rawList = (data && Array.isArray(data.transactions))
+        ? data.transactions
+        : (data && data.transaction ? [data.transaction] : []);
+      const normalizedTxs = rawList
+        .map((item) => normalizeTransaction(item))
+        .filter(Boolean);
 
       chatState.messages.push({
         id: uid(),
         role: 'assistant',
         text: replyText,
-        transaction: normalizedTx,
+        transactions: normalizedTxs,
+        transaction: normalizedTxs[0] || null,
         timestamp: formatTimeNow()
       });
     } catch (err) {
@@ -674,11 +707,10 @@
     }
   }
 
-  async function handleSaveTransaction(msgId) {
-    const msg = chatState.messages.find((m) => m.id === msgId);
-    if (!msg || !msg.transaction || msg.transaction.saved || msg.transaction.isSaving) return;
+  async function handleSaveTransaction(msgId, txId) {
+    const tx = findMsgTransaction(msgId, txId);
+    if (!tx || tx.saved || tx.isSaving) return;
 
-    const tx = msg.transaction;
     if (!tx.totalAmount || tx.totalAmount <= 0) {
       tx.errorMessage = 'Total nominal harus lebih besar dari Rp 0. Klik Edit untuk melengkapi.';
       render();
@@ -711,6 +743,15 @@
     } finally {
       tx.isSaving = false;
       render();
+    }
+  }
+
+  async function handleSaveAllTransactions(msgId) {
+    const msg = chatState.messages.find((m) => m.id === msgId);
+    if (!msg) return;
+    const list = getMsgTransactions(msg).filter((t) => !t.saved && !t.isSaving && !t.isEditing);
+    for (const tx of list) {
+      await handleSaveTransaction(msgId, tx.id);
     }
   }
 
@@ -770,6 +811,7 @@
       btn.addEventListener('click', () => {
         const action = btn.getAttribute('data-ai-action');
         const msgId = btn.getAttribute('data-msg-id');
+        const txId = btn.getAttribute('data-tx-id');
 
         if (action === 'pick-image' && fileInput) {
           fileInput.click();
@@ -786,18 +828,20 @@
         } else if (action === 'go-account') {
           hooks.onGoToAccount();
         } else if (action === 'save-tx' && msgId) {
-          handleSaveTransaction(msgId);
+          handleSaveTransaction(msgId, txId);
+        } else if (action === 'save-all-tx' && msgId) {
+          handleSaveAllTransactions(msgId);
         } else if (action === 'edit-tx' && msgId) {
-          const msg = chatState.messages.find((m) => m.id === msgId);
-          if (msg && msg.transaction && !msg.transaction.saved) {
-            msg.transaction.isEditing = true;
-            msg.transaction.errorMessage = '';
+          const tx = findMsgTransaction(msgId, txId);
+          if (tx && !tx.saved) {
+            tx.isEditing = true;
+            tx.errorMessage = '';
             render();
           }
         } else if (action === 'cancel-edit' && msgId) {
-          const msg = chatState.messages.find((m) => m.id === msgId);
-          if (msg && msg.transaction) {
-            msg.transaction.isEditing = false;
+          const tx = findMsgTransaction(msgId, txId);
+          if (tx) {
+            tx.isEditing = false;
             render();
           }
         }
@@ -807,18 +851,19 @@
     root.querySelectorAll('[data-ai-tx-type-select]').forEach((sel) => {
       sel.addEventListener('change', () => {
         const msgId = sel.getAttribute('data-ai-tx-type-select');
-        const msg = chatState.messages.find((m) => m.id === msgId);
-        if (!msg || !msg.transaction) return;
+        const txId = sel.getAttribute('data-tx-id');
+        const tx = findMsgTransaction(msgId, txId);
+        if (!tx) return;
         const nextType = sel.value === 'asset_buy' ? 'asset_buy' : 'expense';
-        msg.transaction.type = nextType;
+        tx.type = nextType;
         if (nextType === 'asset_buy') {
-          msg.transaction.categoryOrInstrument = normalizeInstrument(msg.transaction.categoryOrInstrument);
-          msg.transaction.unit = defaultUnitForInstrument(msg.transaction.categoryOrInstrument);
+          tx.categoryOrInstrument = normalizeInstrument(tx.categoryOrInstrument);
+          tx.unit = defaultUnitForInstrument(tx.categoryOrInstrument);
         } else {
-          if (ASSET_INSTRUMENTS.includes(msg.transaction.categoryOrInstrument)) {
-            msg.transaction.categoryOrInstrument = 'Lainnya';
+          if (ASSET_INSTRUMENTS.includes(tx.categoryOrInstrument)) {
+            tx.categoryOrInstrument = 'Lainnya';
           }
-          msg.transaction.unit = 'item';
+          tx.unit = 'item';
         }
         render();
       });
@@ -828,8 +873,9 @@
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const msgId = form.getAttribute('data-ai-tx-form');
-        const msg = chatState.messages.find((m) => m.id === msgId);
-        if (!msg || !msg.transaction) return;
+        const txId = form.getAttribute('data-tx-id');
+        const tx = findMsgTransaction(msgId, txId);
+        if (!tx) return;
 
         const fd = new FormData(form);
         const nextType = fd.get('type') === 'asset_buy' ? 'asset_buy' : 'expense';
@@ -841,18 +887,18 @@
         const nextTotal = Math.round(Number(fd.get('totalAmount') || 0));
         const nextNote = String(fd.get('note') || '').trim();
 
-        msg.transaction.type = nextType;
-        msg.transaction.date = /^\d{4}-\d{2}-\d{2}$/.test(nextDate) ? nextDate : todayIso();
-        msg.transaction.itemName = nextItem || msg.transaction.itemName;
-        msg.transaction.categoryOrInstrument = nextType === 'asset_buy'
+        tx.type = nextType;
+        tx.date = /^\d{4}-\d{2}-\d{2}$/.test(nextDate) ? nextDate : todayIso();
+        tx.itemName = nextItem || tx.itemName;
+        tx.categoryOrInstrument = nextType === 'asset_buy'
           ? normalizeInstrument(nextCat)
           : (nextCat || 'Lainnya');
-        msg.transaction.quantity = isFinite(nextQty) && nextQty > 0 ? nextQty : 1;
-        msg.transaction.unit = nextUnit || (nextType === 'asset_buy' ? defaultUnitForInstrument(msg.transaction.categoryOrInstrument) : 'item');
-        msg.transaction.totalAmount = isFinite(nextTotal) && nextTotal > 0 ? nextTotal : 0;
-        msg.transaction.note = nextNote;
-        msg.transaction.isEditing = false;
-        msg.transaction.errorMessage = '';
+        tx.quantity = isFinite(nextQty) && nextQty > 0 ? nextQty : 1;
+        tx.unit = nextUnit || (nextType === 'asset_buy' ? defaultUnitForInstrument(tx.categoryOrInstrument) : 'item');
+        tx.totalAmount = isFinite(nextTotal) && nextTotal > 0 ? nextTotal : 0;
+        tx.note = nextNote;
+        tx.isEditing = false;
+        tx.errorMessage = '';
         render();
       });
     });

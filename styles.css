@@ -6173,6 +6173,11 @@ button, input, select {
   cursor: not-allowed;
 }
 
+.ai-tx-save-all-btn {
+  width: 100%;
+  margin-top: 10px;
+}
+
 .ai-tx-btn-edit {
   border: 1px solid var(--border-strong);
   background: #FFFFFF;

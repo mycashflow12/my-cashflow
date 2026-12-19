@@ -1,5 +1,5 @@
 // Supabase Edge Function: chat-assistant
-// Deploy with:
+// Deploy via Supabase Dashboard -> Edge Functions -> chat-assistant, or CLI:
 //   supabase secrets set GEMINI_API_KEY="your-key-here"
 //   supabase functions deploy chat-assistant
 
@@ -11,43 +11,66 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const SYSTEM_INSTRUCTION = `Kamu adalah "Asisten My Cashflow", asisten keuangan pribadi berbahasa Indonesia yang ramah, ringkas, dan akurat.
+const DEFAULT_MODEL_CANDIDATES = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-2.5-flash-lite',
+];
+
+const BASE_SYSTEM_INSTRUCTION = `Kamu adalah "Asisten My Cashflow", asisten keuangan pribadi berbahasa Indonesia yang ramah, ringkas, dan akurat.
 Tugas utamamu:
 1. Menjawab pertanyaan analisis cashflow, pengeluaran, alokasi dana, dan portofolio investasi berdasarkan ringkasan data keuangan user yang diberikan.
-2. Membaca foto struk belanja atau screenshot transaksi investasi (saham Indonesia/IDX, US Stock, US ETF, BTC/kripto, emas, RDPU, obligasi/SBN) dan mengekstrak data transaksi secara terstruktur.
+2. Membaca pesan teks pencatatan cepat, foto struk belanja, atau screenshot transaksi investasi (saham Indonesia/IDX, US Stock, US ETF, BTC/kripto, emas, RDPU, obligasi/SBN) dan mengekstrak data transaksi secara terstruktur.
 
 Aturan Output JSON (WAJIB dipatuhi):
 Balas SELALU dengan JSON valid berbentuk:
 {
   "reply": "Penjelasan singkat dan jelas dalam Bahasa Indonesia (boleh pakai **tebal** dan bullet - ).",
-  "transaction": null atau {
-    "type": "expense" | "asset_buy",
-    "date": "YYYY-MM-DD",
-    "item_name": "Nama merchant/item (untuk expense) atau kode ticker/produk (untuk asset_buy, cth: BBCA, VOO, BTC)",
-    "category": "Kategori pengeluaran (cth: Makan & Minum, Transportasi, Belanja Harian, Tagihan & Utilitas, Kesehatan, Hiburan, Lainnya)",
-    "instrument": "Hanya untuk asset_buy, pilih persis salah satu: Saham ID | US Stock | US ETF | BTC | Gold | RDPU | Bonds | USD Cash | Dana Darurat",
-    "quantity": 1,
-    "unit": "item | Lot | Shares | BTC | Gram | Unit | USD",
-    "price_per_unit": 0,
-    "fee_idr": 0,
-    "currency": "IDR" | "USD",
-    "total_amount": 0,
-    "note": "Catatan singkat opsional"
-  }
+  "transactions": [
+    {
+      "type": "expense" | "asset_buy",
+      "date": "YYYY-MM-DD",
+      "item_name": "Nama merchant/item (untuk expense) atau kode ticker/produk (untuk asset_buy, cth: BBCA, VOO, BTC)",
+      "category": "Kategori pengeluaran (cth: Makan & Minum, Transportasi, Belanja Harian, Tagihan & Utilitas, Kesehatan, Hiburan, Pendidikan, Lainnya)",
+      "instrument": "Hanya untuk asset_buy, pilih persis salah satu: Saham ID | US Stock | US ETF | BTC | Gold | RDPU | Bonds | USD Cash | Dana Darurat",
+      "quantity": 1,
+      "unit": "item | Lot | Shares | BTC | Gram | Unit | USD",
+      "price_per_unit": 0,
+      "fee_idr": 0,
+      "currency": "IDR" | "USD",
+      "total_amount": 0,
+      "note": "Catatan singkat opsional"
+    }
+  ]
 }
 
 Panduan ekstraksi transaksi:
-- Isi field "transaction" HANYA jika user mengirim foto struk/screenshot transaksi ATAU secara eksplisit meminta mencatat transaksi pengeluaran/pembelian aset.
-- Jika user hanya bertanya analisis (seperti pengeluaran terbesar, aset paling stabil, ringkasan arus kas), set "transaction": null.
+- Isi array "transactions" HANYA jika user mengirim foto struk/screenshot transaksi ATAU menuliskan catatan pengeluaran/pembelian aset (misalnya: "Nonton bioskop 39k & parkir motor 3.5k" -> pecah menjadi 2 objek transaksi terpisah di dalam "transactions").
+- Pahami singkatan nominal Rupiah umum: k / rb / ribu = x1.000 (cth: 39k = 39000, 3.5k atau 3,5rb = 3500), jt / juta = x1.000.000 (cth: 1.5jt = 1500000).
+- Jika user hanya bertanya analisis (seperti pengeluaran terbesar, aset paling stabil, ringkasan arus kas), set "transactions": [].
 - Untuk Saham ID, 1 Lot = 100 lembar; pastikan "quantity" dalam satuan Lot dan "total_amount" dalam Rupiah (IDR).
-- Jika tanggal tidak terlihat di gambar, gunakan tanggal hari ini dari context.
-- Jangan pernah mengarang angka yang tidak ada di context atau gambar.`;
+- Jika tanggal tidak disebutkan atau tidak terlihat di gambar, gunakan tanggal hari ini dari context.
+- Jangan pernah mengarang angka yang tidak ada di context, teks pesan, atau gambar.`;
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
+}
+
+function buildModelCandidates(): string[] {
+  const configured = (Deno.env.get('GEMINI_MODEL') || '').trim();
+  const list: string[] = [];
+  // Skip deprecated gemini-2.5-flash so old secret values don't cause failures
+  if (configured && configured !== 'gemini-2.5-flash') {
+    list.push(configured);
+  }
+  for (const m of DEFAULT_MODEL_CANDIDATES) {
+    if (!list.includes(m)) list.push(m);
+  }
+  return list;
 }
 
 Deno.serve(async (req: Request) => {
@@ -73,13 +96,13 @@ Deno.serve(async (req: Request) => {
 
     const { data: userData, error: authError } = await supabase.auth.getUser();
     if (authError || !userData?.user) {
-      return jsonResponse({ error: 'Sesi login tidak valid atau sudah berakhir.' }, 401);
+      return jsonResponse({ error: 'Sesi login tidak valid atau sudah berakhir. Silakan login ulang di tab Akun.' }, 401);
     }
 
-    const geminiApiKey = Deno.env.get('GEMINI_API_KEY');
+    const geminiApiKey = (Deno.env.get('GEMINI_API_KEY') || '').trim();
     if (!geminiApiKey) {
       return jsonResponse(
-        { error: 'GEMINI_API_KEY belum dikonfigurasi pada Supabase Edge Function secrets.' },
+        { error: 'GEMINI_API_KEY belum diisi pada Supabase Edge Functions -> Secrets.' },
         500
       );
     }
@@ -97,21 +120,14 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Pesan atau gambar tidak boleh kosong.' }, 400);
     }
 
-    const model = Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite';
-    const contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
-
-    // Inject financial context as initial grounded turn
     const contextJson = JSON.stringify(context);
-    contents.push({
-      role: 'user',
-      parts: [{ text: `Ringkasan data cashflow & portofolio user saat ini (JSON):\n${contextJson}` }],
-    });
-    contents.push({
-      role: 'model',
-      parts: [{ text: JSON.stringify({ reply: 'Siap, data keuangan sudah saya terima.', transaction: null }) }],
-    });
+    const systemText = `${BASE_SYSTEM_INSTRUCTION}\n\nRingkasan data cashflow & portofolio user saat ini (JSON):\n${contextJson}`;
 
+    const contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
     const pushTurn = (role: string, parts: Array<Record<string, unknown>>) => {
+      if (contents.length === 0 && role !== 'user') {
+        return; // Gemini requires contents to begin with a 'user' turn
+      }
       const last = contents[contents.length - 1];
       if (last && last.role === role) {
         last.parts.push(...parts);
@@ -141,30 +157,28 @@ Deno.serve(async (req: Request) => {
     });
     pushTurn('user', currentParts);
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const reqBody = JSON.stringify({
       systemInstruction: {
-        parts: [{ text: SYSTEM_INSTRUCTION }],
+        parts: [{ text: systemText }],
       },
       contents,
       generationConfig: {
-        temperature: 0.3,
         responseMimeType: 'application/json',
       },
     });
 
-    let geminiRes = await fetch(geminiUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': geminiApiKey,
-      },
-      body: reqBody,
-    });
+    const models = buildModelCandidates();
+    let geminiRes: Response | null = null;
+    let lastStatus = 503;
+    let lastErrText = '';
+    let usedModel = models[0];
 
-    if (geminiRes.status === 429 || geminiRes.status === 503) {
-      await new Promise((r) => setTimeout(r, 1200));
-      geminiRes = await fetch(geminiUrl, {
+    for (let i = 0; i < models.length; i++) {
+      const candidateModel = models[i];
+      usedModel = candidateModel;
+      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidateModel)}:generateContent`;
+
+      const res = await fetch(geminiUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -172,26 +186,81 @@ Deno.serve(async (req: Request) => {
         },
         body: reqBody,
       });
+
+      if (res.ok) {
+        geminiRes = res;
+        break;
+      }
+
+      lastStatus = res.status;
+      lastErrText = await res.text();
+      console.error(`[chat-assistant] Model ${candidateModel} failed (${res.status}):`, lastErrText);
+
+      const isInvalidKey =
+        res.status === 401 ||
+        res.status === 403 ||
+        (res.status === 400 && /API_KEY_INVALID|API key not valid|API key expired/i.test(lastErrText));
+
+      if (isInvalidKey) {
+        break; // API key issue won't succeed on fallback models
+      }
+
+      const shouldFallback =
+        res.status === 429 ||
+        res.status === 503 ||
+        res.status === 404 ||
+        res.status === 500 ||
+        res.status === 502 ||
+        res.status === 504;
+
+      if (!shouldFallback) {
+        break;
+      }
+
+      if (i < models.length - 1) {
+        await new Promise((r) => setTimeout(r, 650));
+      }
     }
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
-      console.error('[chat-assistant] Gemini API error:', geminiRes.status, errText);
-      let friendly = `Layanan AI sedang sibuk (HTTP ${geminiRes.status}). Coba beberapa saat lagi.`;
-      if (geminiRes.status === 429) {
-        friendly = 'Batas permintaan sementara Gemini tercapai (HTTP 429). Tunggu 30–60 detik lalu coba lagi.';
-      } else if (geminiRes.status === 400) {
+    if (!geminiRes) {
+      let friendly = `Layanan AI sedang sibuk (HTTP ${lastStatus}). Coba beberapa saat lagi.`;
+      if (
+        lastStatus === 401 ||
+        lastStatus === 403 ||
+        /API_KEY_INVALID|API key not valid|API key expired|leaked/i.test(lastErrText)
+      ) {
+        friendly = `API Key Gemini tidak valid atau ditolak (HTTP ${lastStatus}). Buat API Key baru di Google AI Studio lalu perbarui GEMINI_API_KEY di Supabase Edge Functions -> Secrets.`;
+      } else if (lastStatus === 429) {
+        friendly = 'Batas kuota Gemini API tercapai (HTTP 429). Tunggu sekitar 30-60 detik lalu coba lagi, atau cek kuota API Key di Google AI Studio.';
+      } else if (lastStatus === 404) {
+        friendly = `Model AI (${usedModel}) tidak ditemukan (HTTP 404). Hapus secret GEMINI_MODEL di Supabase jika pernah diatur manual.`;
+      } else if (lastStatus === 400) {
         friendly = 'Permintaan atau gambar tidak dapat diproses oleh AI (HTTP 400). Coba ulangi atau unggah gambar yang lebih jelas.';
-      } else if (geminiRes.status === 401 || geminiRes.status === 403) {
-        friendly = `API Key Gemini ditolak (HTTP ${geminiRes.status}). Periksa GEMINI_API_KEY di Supabase Secrets.`;
       }
       return jsonResponse({ error: friendly }, 502);
     }
 
     const geminiData = await geminiRes.json();
-    const rawText = geminiData?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+    const parts = geminiData?.candidates?.[0]?.content?.parts;
+    let rawText = '';
+    if (Array.isArray(parts)) {
+      for (const p of parts) {
+        if (p && !p.thought && typeof p.text === 'string' && p.text.trim()) {
+          rawText = p.text;
+          break;
+        }
+      }
+      if (!rawText && typeof parts[0]?.text === 'string') {
+        rawText = parts[0].text;
+      }
+    }
 
-    let parsed: { reply?: string; transaction?: Record<string, unknown> | null } = {};
+    let parsed: {
+      reply?: string;
+      transaction?: Record<string, unknown> | null;
+      transactions?: Array<Record<string, unknown>>;
+    } = {};
+
     try {
       parsed = JSON.parse(rawText);
     } catch {
@@ -200,18 +269,29 @@ Deno.serve(async (req: Request) => {
         try {
           parsed = JSON.parse(jsonMatch[0]);
         } catch {
-          parsed = { reply: rawText || 'Maaf, saya belum bisa memproses respons AI.', transaction: null };
+          parsed = { reply: rawText || 'Maaf, saya belum bisa memproses respons AI.', transactions: [] };
         }
       } else {
-        parsed = { reply: rawText || 'Maaf, saya belum bisa memproses respons AI.', transaction: null };
+        parsed = { reply: rawText || 'Maaf, saya belum bisa memproses respons AI.', transactions: [] };
       }
+    }
+
+    const txList: Array<Record<string, unknown>> = [];
+    if (Array.isArray(parsed.transactions)) {
+      for (const item of parsed.transactions) {
+        if (item && typeof item === 'object') txList.push(item);
+      }
+    } else if (parsed.transaction && typeof parsed.transaction === 'object') {
+      txList.push(parsed.transaction);
     }
 
     return jsonResponse({
       reply: typeof parsed.reply === 'string' && parsed.reply.trim()
         ? parsed.reply.trim()
         : 'Berikut hasil analisis dari pesanmu.',
-      transaction: parsed.transaction && typeof parsed.transaction === 'object' ? parsed.transaction : null,
+      transactions: txList,
+      transaction: txList[0] ?? null,
+      model: usedModel,
     });
   } catch (err) {
     console.error('[chat-assistant] Unexpected error:', err);
