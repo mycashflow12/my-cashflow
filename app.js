@@ -406,6 +406,18 @@
     return /^usd\s*cash$/i.test(raw) || /^dana\s+darurat\s+doll?ar$/i.test(raw);
   }
 
+  function isEmergencyIdrName(name) {
+    const raw = String(name == null ? '' : name).trim();
+    return /^rupiah\s*\(\s*idr\s*\)$/i.test(raw)
+      || /^dana\s+darurat(\s+rupiah)?$/i.test(raw);
+  }
+
+  function canonicalInstrumentKey(name) {
+    const normalized = normalizeLegacyLabel(name);
+    if (isEmergencyIdrName(normalized)) return 'Dana Darurat';
+    return normalized;
+  }
+
   function cleanLegacySeedNotes(months) {
     let changed = false;
     (months || []).forEach((m) => {
@@ -1750,7 +1762,7 @@
     if (!inst) return false;
     if (inst.isCash || inst.type === 'cash') return false;
     if (inst.isUsdCash || isUsdCashName(inst.name)) return false;
-    if (inst.type === 'emergency' || /^dana\s+darurat/i.test(String(inst.name || '').trim())) return false;
+    if (inst.type === 'emergency' || isEmergencyIdrName(inst.name) || /^dana\s+darurat/i.test(String(inst.name || '').trim())) return false;
     return inst.type === 'investment';
   }
 
@@ -1759,7 +1771,7 @@
     if (inst.isCash || inst.type === 'cash') return false;
     if (inst.type === 'emergency') return true;
     if (inst.isUsdCash || isUsdCashName(inst.name)) return true;
-    if (/^dana\s+darurat/i.test(String(inst.name || '').trim())) return true;
+    if (isEmergencyIdrName(inst.name) || /^dana\s+darurat/i.test(String(inst.name || '').trim())) return true;
     return false;
   }
 
@@ -1795,7 +1807,7 @@
   }
 
   function getAssetTotalAllocation(assetName) {
-    const target = normalizeLegacyLabel(assetName).toLowerCase();
+    const target = canonicalInstrumentKey(assetName).toLowerCase();
     let total = 0;
     const initAssetsList = Array.isArray(state.initialAssets && state.initialAssets.assets)
       ? state.initialAssets.assets
@@ -1803,7 +1815,7 @@
     initAssetsList.forEach((item) => {
       if (!item) return;
       if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
-      if (normalizeLegacyLabel(item.name).toLowerCase() === target) {
+      if (canonicalInstrumentKey(item.name).toLowerCase() === target) {
         total += Number(item.amount) || 0;
       }
     });
@@ -1811,7 +1823,7 @@
       (Array.isArray(m.allocations) ? m.allocations : []).forEach((item) => {
         if (!item) return;
         if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
-        if (normalizeLegacyLabel(item.name).toLowerCase() === target) {
+        if (canonicalInstrumentKey(item.name).toLowerCase() === target) {
           total += Number(item.amount) || 0;
         }
       });
@@ -1820,7 +1832,7 @@
   }
 
   function getAssetAllocationHistory(assetName) {
-    const target = normalizeLegacyLabel(assetName).toLowerCase();
+    const target = canonicalInstrumentKey(assetName).toLowerCase();
     const history = [];
     const initAssetsList = Array.isArray(state.initialAssets && state.initialAssets.assets)
       ? state.initialAssets.assets
@@ -1828,7 +1840,7 @@
     initAssetsList.forEach((item, idx) => {
       if (!item) return;
       if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
-      if (normalizeLegacyLabel(item.name).toLowerCase() !== target) return;
+      if (canonicalInstrumentKey(item.name).toLowerCase() !== target) return;
       const amt = Math.round(Number(item.amount) || 0);
       if (amt <= 0) return;
       const noteText = typeof item.note === 'string' ? item.note.trim() : '';
@@ -1847,7 +1859,7 @@
       (Array.isArray(m.allocations) ? m.allocations : []).forEach((item, idx) => {
         if (!item) return;
         if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
-        if (normalizeLegacyLabel(item.name).toLowerCase() !== target) return;
+        if (canonicalInstrumentKey(item.name).toLowerCase() !== target) return;
         const amt = Math.round(Number(item.amount) || 0);
         if (amt <= 0) return;
         const yyyy = String(m.year || 0).padStart(4, '0');
@@ -1921,7 +1933,7 @@
       const amt = Number(item.amount) || 0;
       if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
       initialInvestedTotal += amt;
-      const key = normalizeLegacyLabel(item.name);
+      const key = canonicalInstrumentKey(item.name);
       const prev = byInstrument.get(key) || {
         name: key,
         type: item.type,
@@ -1970,7 +1982,7 @@
 
       m.allocations.forEach((item) => {
         if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
-        const key = normalizeLegacyLabel(item.name);
+        const key = canonicalInstrumentKey(item.name);
         const prev = byInstrument.get(key) || {
           name: key,
           type: item.type,
@@ -2201,7 +2213,7 @@
       isEmergencyCategoryInstrument(inst) &&
       inst !== idrEmergencyInst &&
       inst !== usdEmergencyInst &&
-      String(inst.name || '').trim().toLowerCase() !== 'dana darurat' &&
+      !isEmergencyIdrName(inst.name) &&
       !isUsdCashName(inst.name)
     ));
     const emIdrAmount = Math.max(0, Math.round(Number(idrEmergencyInst && idrEmergencyInst.amount) || 0));
@@ -6770,7 +6782,7 @@
 
   const ALLOC_NAME_PRESETS = {
     investment: ['Bonds', 'BTC', 'Gold', 'RDPU', 'Saham ID', 'US ETF', 'US Stock'],
-    emergency: ['Dana Darurat', 'USD Cash']
+    emergency: ['Rupiah (IDR)', 'USD Cash']
   };
   const ALL_ALLOC_PRESET_NAMES = Object.values(ALLOC_NAME_PRESETS).flat();
 
@@ -6960,6 +6972,10 @@
       });
     };
 
+    const isKnownPresetName = (val) => (
+      ALL_ALLOC_PRESET_NAMES.some((p) => p.toLowerCase() === val.toLowerCase()) || isEmergencyIdrName(val)
+    );
+
     const renderPresetChipsForType = (type) => {
       if (!presetsWrap) return;
       const presets = ALLOC_NAME_PRESETS[type] || [];
@@ -6976,7 +6992,7 @@
           syncPresetChipsUi();
           if (val === '__other__') {
             const curTrim = nameInput.value.trim();
-            if (ALL_ALLOC_PRESET_NAMES.some((p) => p.toLowerCase() === curTrim.toLowerCase())) {
+            if (isKnownPresetName(curTrim)) {
               nameInput.value = '';
             }
             nameInput.hidden = false;
@@ -7000,8 +7016,9 @@
         if (presetsWrap) presetsWrap.hidden = false;
         nameInput.classList.add('preset-custom-input');
         const trimmed = nameInput.value.trim();
-        const matched = presets.find((p) => p.toLowerCase() === trimmed.toLowerCase());
-        const isOtherCatPreset = ALL_ALLOC_PRESET_NAMES.some((p) => p.toLowerCase() === trimmed.toLowerCase());
+        const matched = presets.find((p) => p.toLowerCase() === trimmed.toLowerCase())
+          || (type === 'emergency' && isEmergencyIdrName(trimmed) ? 'Rupiah (IDR)' : null);
+        const isOtherCatPreset = isKnownPresetName(trimmed);
         if (matched) {
           selectedPreset = matched;
           nameInput.value = matched;
