@@ -1097,6 +1097,15 @@
           saveTrashLocal();
         }
         state.hideBalance = Boolean(remoteSettings.hide_balance);
+        // "Sembunyikan Rp 0": follow the account's last saved choice. If the account has no
+        // saved choice yet, keep the current value (defaults to false = show all instruments).
+        const remoteInit = remoteSettings.initial_assets;
+        if (remoteInit && typeof remoteInit.hideZeroInstruments === 'boolean') {
+          state.hideZeroInstruments = remoteInit.hideZeroInstruments;
+        }
+        try {
+          localStorage.setItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY, state.hideZeroInstruments ? '1' : '0');
+        } catch (err) {}
         const yr = parseInt(remoteSettings.sim_years, 10);
         if (isFinite(yr)) state.sim.years = Math.min(SIM_MAX_YEARS, Math.max(1, yr));
         const cg = parseFloat(remoteSettings.sim_cagr);
@@ -1179,6 +1188,7 @@
         runwayTargetMonths: state.analytics.runwayTargetMonths
       });
       normalizedInitForCloud.trashBin = normalizeTrashList(state.trash);
+      normalizedInitForCloud.hideZeroInstruments = Boolean(state.hideZeroInstruments);
       const settingsPayload = {
         user_id: userId,
         initial_assets: normalizedInitForCloud,
@@ -1454,10 +1464,12 @@
     try {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(HIDE_BALANCE_STORAGE_KEY);
+      localStorage.removeItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY);
       localStorage.removeItem(SIM_PREFS_STORAGE_KEY);
       localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
     } catch (err) {}
     state.hideBalance = false;
+    state.hideZeroInstruments = false;
     state.equitySnapshots = {};
     state.sim.years = 10;
     state.sim.cagr = 10;
@@ -8759,6 +8771,7 @@
         try {
           localStorage.setItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY, state.hideZeroInstruments ? '1' : '0');
         } catch (err) {}
+        scheduleCloudSync();
         renderOverview();
       } else if (action === 'set-analytics-subtab') {
         const nextSub = actionEl.dataset.subtab === 'portfolio' ? 'portfolio' : 'cashflow';
