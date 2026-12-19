@@ -7340,7 +7340,99 @@ button, input, select {
 }
 
 /* ==========================================================================
-   Cashflow Calendar Card (Statistik -> Arus Kas)
+   Cashflow View Switch (Daftar / Kalender)
+   ========================================================================== */
+
+.cf-view-seg {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  width: 100%;
+  max-width: 360px;
+  margin: 0 0 14px;
+  padding: 4px;
+  background: #EFF6FF;
+  border: 1px solid var(--border-blue);
+  border-radius: var(--radius-full);
+  isolation: isolate;
+}
+
+.cf-view-seg-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 2);
+  border-radius: var(--radius-full);
+  background: var(--blue-primary);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.24);
+  transform: translateX(0);
+  transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  z-index: 0;
+}
+
+.cf-view-seg[data-panel="calendar"] .cf-view-seg-thumb {
+  transform: translateX(100%);
+}
+
+.cf-view-seg-btn {
+  position: relative;
+  z-index: 1;
+  appearance: none;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: var(--radius-full);
+  color: var(--ink-secondary);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.2s ease;
+}
+
+.cf-view-seg-btn:hover {
+  color: var(--blue-dark);
+}
+
+.cf-view-seg-btn.active,
+.cf-view-seg-btn.active:hover {
+  color: #FFFFFF;
+}
+
+.cf-view-seg-btn:focus-visible {
+  outline: 2px solid var(--blue-primary);
+  outline-offset: 2px;
+}
+
+.cf-view-body.is-entering {
+  animation: fadeSlideIn 0.26s ease;
+}
+
+@media (max-width: 899px) {
+  .cf-view-seg {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-view-seg-thumb,
+  .cf-view-seg-btn {
+    transition: none;
+  }
+  .cf-view-body.is-entering {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
+   Cashflow Calendar Card (Cashflow -> Kalender)
    ========================================================================== */
 
 .cf-calendar-card {

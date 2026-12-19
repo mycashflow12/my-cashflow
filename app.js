@@ -83,6 +83,7 @@
     hideBalance: false,
     selectedMonthId: null,
     cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
+    cashflowPanel: 'list',    // 'list' (Daftar) | 'calendar' (Kalender Arus Kas)
     selectedChartIdx: null,
     selectedAnalyticsChartIdx: null,
     selectedSlices: {},         // monthId -> itemId
@@ -4922,6 +4923,48 @@
         || (state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID);
     }
 
+    // Persistent shell: the segmented control is kept across re-renders so its
+    // sliding thumb can animate; only the panel body below it is replaced.
+    const panel = state.cashflowPanel === 'calendar' ? 'calendar' : 'list';
+    let seg = root.querySelector(':scope > .cf-view-seg');
+    let body = root.querySelector(':scope > .cf-view-body');
+    if (!seg || !body) {
+      root.innerHTML = `
+        <div class="cf-view-seg" role="tablist" aria-label="Tampilan Cashflow">
+          <span class="cf-view-seg-thumb" aria-hidden="true"></span>
+          <button type="button" class="cf-view-seg-btn" role="tab" data-action="set-cf-panel" data-panel="list">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+            <span>Daftar</span>
+          </button>
+          <button type="button" class="cf-view-seg-btn" role="tab" data-action="set-cf-panel" data-panel="calendar">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <span>Kalender</span>
+          </button>
+        </div>
+        <div class="cf-view-body"></div>
+      `;
+      seg = root.querySelector(':scope > .cf-view-seg');
+      body = root.querySelector(':scope > .cf-view-body');
+    }
+    seg.dataset.panel = panel;
+    seg.querySelectorAll('.cf-view-seg-btn').forEach((btn) => {
+      const isActive = btn.dataset.panel === panel;
+      btn.classList.toggle('active', isActive);
+      btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+    const panelChanged = body.dataset.panel !== undefined && body.dataset.panel !== panel;
+    body.dataset.panel = panel;
+    if (panelChanged) {
+      body.classList.remove('is-entering');
+      void body.offsetWidth; // restart the enter animation
+      body.classList.add('is-entering');
+    }
+
+    if (panel === 'calendar') {
+      body.innerHTML = renderCashflowCalendarCard();
+      return;
+    }
+
     const isDesktopGrid = state.cashflowViewMode === 'grid' && window.innerWidth >= 900;
 
     const prevGrid = root.querySelector('.cashflow-grid.multi-col');
@@ -4939,7 +4982,7 @@
       cardsHtml = selMonth ? renderMonthCard(selMonth) : renderInitialAssetsCard();
     }
 
-    root.innerHTML = `
+    body.innerHTML = `
       <div class="month-toolbar">
         <div class="month-pills-wrap">
           <div class="month-pills scrollbar-hide" role="tablist" aria-label="Pilih Bulan">
@@ -5782,8 +5825,6 @@
           </div>
         `}
       </section>
-
-      ${renderCashflowCalendarCard()}
 
       <section class="card">
         <div class="section-head">
@@ -6834,6 +6875,8 @@
     state.activeTab = targetTab;
     let renderOpts = {};
     if (targetTab === 'cashflow') {
+      // Opening a specific month always lands on the transaction list view.
+      if (opts.focusMonthId) state.cashflowPanel = 'list';
       const targetId = opts.focusMonthId || getDefaultCashflowTargetId();
       state.selectedMonthId = targetId;
       renderOpts = { focusMonthId: targetId };
@@ -8230,6 +8273,12 @@
       } else if (action === 'set-cf-mode') {
         state.cashflowViewMode = actionEl.dataset.mode;
         renderCashflow();
+      } else if (action === 'set-cf-panel') {
+        const nextPanel = actionEl.dataset.panel === 'calendar' ? 'calendar' : 'list';
+        if (state.cashflowPanel !== nextPanel) {
+          state.cashflowPanel = nextPanel;
+          renderCashflow();
+        }
       } else if (action === 'add-item') {
         openItemEditor(actionEl.dataset.monthId, actionEl.dataset.section, null);
       } else if (action === 'edit-item') {
@@ -8504,7 +8553,7 @@
         if (calCard) {
           calCard.outerHTML = renderCashflowCalendarCard();
         } else {
-          renderAnalytics();
+          renderCashflow();
         }
       } else if (action === 'cf-cal-select-date') {
         const pickedDate = actionEl.dataset.date;
@@ -8514,7 +8563,7 @@
           if (calCard) {
             calCard.outerHTML = renderCashflowCalendarCard();
           } else {
-            renderAnalytics();
+            renderCashflow();
           }
         }
       } else if (action === 'google-login') {
