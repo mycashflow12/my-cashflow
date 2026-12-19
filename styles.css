@@ -7309,3 +7309,590 @@ button, input, select {
   }
 }
 
+/* ==========================================================================
+   Cashflow Calendar Card (Statistik -> Arus Kas)
+   ========================================================================== */
+
+.cf-calendar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cf-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cf-cal-title-wrap {
+  min-width: 0;
+}
+
+.cf-cal-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  padding: 3px;
+}
+
+.cf-cal-nav-btn {
+  appearance: none;
+  border: none;
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.cf-cal-nav-btn:hover {
+  background: var(--bg-blue-wash);
+  color: var(--blue-primary);
+}
+
+.cf-cal-nav-btn:active {
+  transform: scale(0.94);
+}
+
+.cf-cal-month-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  min-width: 118px;
+  text-align: center;
+  padding: 0 4px;
+  user-select: none;
+}
+
+.cf-cal-month-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cf-cal-sum-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  min-width: 0;
+}
+
+.cf-cal-sum-pill.is-income {
+  background: var(--success-bg);
+  border-color: rgba(16, 185, 129, 0.22);
+}
+
+.cf-cal-sum-pill.is-expense {
+  background: var(--danger-bg);
+  border-color: rgba(220, 38, 38, 0.18);
+}
+
+.cf-cal-sum-pill.is-invest {
+  background: var(--bg-blue-wash);
+  border-color: var(--border-blue);
+}
+
+.cf-cal-sum-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-cal-sum-val {
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-cal-sum-pill.is-income .cf-cal-sum-val {
+  color: var(--success);
+}
+
+.cf-cal-sum-pill.is-expense .cf-cal-sum-val {
+  color: var(--danger);
+}
+
+.cf-cal-sum-pill.is-invest .cf-cal-sum-val {
+  color: var(--blue-primary);
+}
+
+.cf-cal-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cf-cal-main {
+  min-width: 0;
+}
+
+.cf-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.cf-cal-weekday {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-tertiary);
+  padding: 2px 0;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.cf-cal-weekday.is-weekend {
+  color: var(--ink-muted);
+}
+
+.cf-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cf-cal-cell {
+  appearance: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  min-height: 46px;
+  padding: 6px 3px 5px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  cursor: pointer;
+  text-align: center;
+  min-width: 0;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cf-cal-cell.is-empty {
+  border-color: transparent;
+  background: transparent;
+  cursor: default;
+  pointer-events: none;
+}
+
+.cf-cal-cell:not(.is-empty):hover {
+  border-color: var(--border-blue);
+  background: #F8FAFF;
+}
+
+.cf-cal-cell.has-tx:not(.is-selected) {
+  background: #FCFDFE;
+}
+
+.cf-cal-cell.is-today:not(.is-selected) {
+  border-color: var(--blue-bright);
+  background: var(--bg-blue-wash);
+}
+
+.cf-cal-cell.is-today:not(.is-selected) .cf-cal-day-num {
+  color: var(--blue-dark);
+  font-weight: 800;
+}
+
+.cf-cal-cell.is-selected {
+  border-color: var(--blue-primary);
+  background: var(--bg-blue-wash);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+}
+
+.cf-cal-cell.is-selected .cf-cal-day-num {
+  background: var(--blue-primary);
+  color: #FFFFFF;
+  font-weight: 800;
+}
+
+.cf-cal-day-top {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+}
+
+.cf-cal-day-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1;
+}
+
+.cf-cal-today-tag {
+  display: none;
+}
+
+/* Mobile: show compact colored dots, hide mini amounts */
+.cf-cal-amounts {
+  display: none;
+}
+
+.cf-cal-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 6px;
+}
+
+.cf-cal-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.cf-cal-dot.is-income {
+  background: var(--emerald-primary);
+}
+
+.cf-cal-dot.is-expense {
+  background: var(--danger);
+}
+
+.cf-cal-dot.is-invest {
+  background: var(--blue-primary);
+}
+
+/* Daily Detail Panel */
+.cf-cal-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  min-width: 0;
+}
+
+.cf-cal-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cf-cal-detail-date {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  line-height: 1.3;
+}
+
+.cf-cal-detail-count {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-tertiary);
+}
+
+.cf-cal-detail-today-pill {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--blue-dark);
+  background: var(--bg-blue-tint);
+  border-radius: var(--radius-full);
+  padding: 3px 9px;
+}
+
+.cf-cal-day-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cf-cal-day-tot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.cf-cal-day-tot-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-tertiary);
+}
+
+.cf-cal-day-tot-val {
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-cal-day-tot.is-income .cf-cal-day-tot-val {
+  color: var(--success);
+}
+
+.cf-cal-day-tot.is-expense .cf-cal-day-tot-val {
+  color: var(--danger);
+}
+
+.cf-cal-day-tot.is-invest .cf-cal-day-tot-val {
+  color: var(--blue-primary);
+}
+
+.cf-cal-tx-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 310px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.cf-cal-tx-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.cf-cal-tx-ico {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cf-cal-tx-ico.is-income {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.cf-cal-tx-ico.is-expense {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.cf-cal-tx-ico.is-invest {
+  background: var(--bg-blue-wash);
+  color: var(--blue-primary);
+}
+
+.cf-cal-tx-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cf-cal-tx-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-cal-tx-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.cf-cal-tx-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+}
+
+.cf-cal-tx-badge.is-income {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.cf-cal-tx-badge.is-expense {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.cf-cal-tx-badge.is-invest {
+  background: var(--bg-blue-wash);
+  color: var(--blue-primary);
+}
+
+.cf-cal-tx-cat,
+.cf-cal-tx-note {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.cf-cal-tx-amt {
+  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cf-cal-tx-amt.is-income {
+  color: var(--success);
+}
+
+.cf-cal-tx-amt.is-expense {
+  color: var(--danger);
+}
+
+.cf-cal-tx-amt.is-invest {
+  color: var(--blue-primary);
+}
+
+.cf-cal-empty {
+  padding: 22px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  background: var(--bg-surface);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+/* Desktop: show mini colored amounts inside cells instead of dots */
+@media (min-width: 720px) {
+  .cf-cal-sum-val {
+    font-size: 14px;
+  }
+
+  .cf-cal-grid {
+    gap: 6px;
+  }
+
+  .cf-cal-cell {
+    align-items: stretch;
+    min-height: 76px;
+    padding: 6px 6px 5px;
+    text-align: left;
+    gap: 3px;
+  }
+
+  .cf-cal-day-top {
+    justify-content: space-between;
+  }
+
+  .cf-cal-today-tag {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--blue-primary);
+  }
+
+  .cf-cal-dots {
+    display: none;
+  }
+
+  .cf-cal-amounts {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .cf-cal-amt {
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.25;
+    padding: 1px 4px;
+    border-radius: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .cf-cal-amt.is-income {
+    color: var(--success);
+    background: rgba(16, 185, 129, 0.1);
+  }
+
+  .cf-cal-amt.is-expense {
+    color: var(--danger);
+    background: rgba(220, 38, 38, 0.08);
+  }
+
+  .cf-cal-amt.is-invest {
+    color: var(--blue-primary);
+    background: rgba(37, 99, 235, 0.09);
+  }
+}
+
+/* Wide desktop: side-by-side calendar + daily transaction panel */
+@media (min-width: 960px) {
+  .cf-cal-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr);
+    align-items: start;
+    gap: 16px;
+  }
+
+  .cf-cal-tx-list {
+    max-height: 360px;
+  }
+}
+
+

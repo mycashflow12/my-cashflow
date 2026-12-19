@@ -105,7 +105,10 @@
       saveRateTargetPct: 20,       // editable target % (1-100)
       runwayTargetMonths: 6,       // editable runway target in months (1-36)
       selectedExpenseSlice: null,
-      selectedPortfolioSlice: null
+      selectedPortfolioSlice: null,
+      calendarYear: new Date().getFullYear(),
+      calendarMonth: new Date().getMonth() + 1,
+      calendarSelectedDate: null
     },
     equitySnapshots: {}        // 'YYYY-MM' -> number (frozen end-of-month Total Equity)
   };
@@ -4541,6 +4544,342 @@
     return { isAggressive, isUsdGlobal };
   }
 
+  const CALENDAR_MONTH_NAMES_TITLE = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  ];
+
+  const CALENDAR_WEEKDAYS_MON = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+
+  function toIsoDateString(year, month, day) {
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  function extractCalendarIsoDate(raw, fallbackIso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(raw || '').trim());
+    if (!m) return fallbackIso;
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return fallbackIso;
+    return toIsoDateString(y, mo, d);
+  }
+
+  function formatCalendarFullDateId(isoDate) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || ''));
+    if (!m) return '';
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const dt = new Date(y, mo - 1, d);
+    const weekday = WEEKDAY_NAMES[dt.getDay()] || '';
+    const monthName = CALENDAR_MONTH_NAMES_TITLE[mo - 1] || '';
+    return `${weekday}, ${d} ${monthName} ${y}`;
+  }
+
+  function formatCalendarCellNominal(amount, prefix) {
+    if (state.hideBalance) return MASKED_ANALYTICS_NOMINAL;
+    return `${prefix || ''}${formatRpCompact(amount)}`;
+  }
+
+  function collectCashflowCalendarMonthData(targetYear, targetMonth) {
+    const targetPrefix = `${targetYear}-${String(targetMonth).padStart(2, '0')}-`;
+    const daysMap = new Map();
+    let monthIncome = 0;
+    let monthExpense = 0;
+    let monthInvestment = 0;
+
+    const addTx = (isoDate, tx) => {
+      if (!isoDate || !isoDate.startsWith(targetPrefix)) return;
+      if (!daysMap.has(isoDate)) {
+        daysMap.set(isoDate, { income: 0, expense: 0, investment: 0, items: [] });
+      }
+      const bucket = daysMap.get(isoDate);
+      bucket.items.push(tx);
+      if (tx.txType === 'income') {
+        bucket.income += tx.amount;
+        monthIncome += tx.amount;
+      } else if (tx.txType === 'investment') {
+        bucket.investment += tx.amount;
+        monthInvestment += tx.amount;
+      } else {
+        bucket.expense += tx.amount;
+        monthExpense += tx.amount;
+      }
+    };
+
+    (Array.isArray(state.months) ? state.months : []).forEach((m) => {
+      const { year: mYear, month: mMonth } = resolveMonthYear(m);
+      const fallbackIso = toIsoDateString(mYear, mMonth, 1);
+
+      (Array.isArray(m.income) ? m.income : []).forEach((it) => {
+        const amt = Math.round(Number(it && it.amount) || 0);
+        if (amt <= 0) return;
+        const iso = extractCalendarIsoDate(it.date || it.tx_date || it.createdAt, fallbackIso);
+        addTx(iso, {
+          id: it.id || uid(),
+          date: iso,
+          txType: 'income',
+          title: String(it.name || '').trim() || 'Pemasukan',
+          category: 'Pemasukan',
+          note: String(it.note || '').trim(),
+          amount: amt
+        });
+      });
+
+      (Array.isArray(m.allocations) ? m.allocations : []).forEach((it) => {
+        const amt = Math.round(Number(it && it.amount) || 0);
+        if (amt <= 0) return;
+        const iso = extractCalendarIsoDate(it.date || it.tx_date || it.createdAt, fallbackIso);
+        const isInv = isInvestmentType(it.type);
+        const isEmergency = it.type === 'emergency';
+        addTx(iso, {
+          id: it.id || uid(),
+          date: iso,
+          txType: isInv ? 'investment' : 'expense',
+          title: String(it.name || '').trim() || (isEmergency ? 'Dana Darurat' : (isInv ? 'Investasi' : 'Pengeluaran')),
+          category: isEmergency ? 'Dana Darurat' : (isInv ? 'Investasi' : 'Alokasi Pengeluaran'),
+          note: String(it.note || '').trim(),
+          amount: amt
+        });
+      });
+
+      (Array.isArray(m.dailyExpenses) ? m.dailyExpenses : []).forEach((d) => {
+        const amt = Math.round(Number(d && d.amount) || 0);
+        if (amt <= 0) return;
+        const iso = extractCalendarIsoDate(d.date, fallbackIso);
+        const cat = String(d.category || 'Lainnya').trim() || 'Lainnya';
+        const rawNote = String(d.note || '').trim();
+        addTx(iso, {
+          id: d.id || uid(),
+          date: iso,
+          txType: 'expense',
+          title: rawNote || cat,
+          category: cat,
+          note: '',
+          amount: amt
+        });
+      });
+    });
+
+    const typeOrder = { income: 0, investment: 1, expense: 2 };
+    daysMap.forEach((bucket) => {
+      bucket.items.sort((a, b) => {
+        const diff = (typeOrder[a.txType] ?? 9) - (typeOrder[b.txType] ?? 9);
+        if (diff !== 0) return diff;
+        return b.amount - a.amount;
+      });
+    });
+
+    return {
+      daysMap,
+      monthIncome,
+      monthExpense,
+      monthInvestment
+    };
+  }
+
+  function renderCashflowCalendarCard() {
+    const now = new Date();
+    const todayYear = now.getFullYear();
+    const todayMonth = now.getMonth() + 1;
+    const todayDay = now.getDate();
+    const todayIso = toIsoDateString(todayYear, todayMonth, todayDay);
+
+    let calYear = Number(state.analytics.calendarYear);
+    let calMonth = Number(state.analytics.calendarMonth);
+    if (!isFinite(calYear) || calYear < 2000 || calYear > 2100) calYear = todayYear;
+    if (!isFinite(calMonth) || calMonth < 1 || calMonth > 12) calMonth = todayMonth;
+    state.analytics.calendarYear = calYear;
+    state.analytics.calendarMonth = calMonth;
+
+    const monthPrefix = `${calYear}-${String(calMonth).padStart(2, '0')}-`;
+    const calData = collectCashflowCalendarMonthData(calYear, calMonth);
+
+    // Ensure selected date belongs to the active calendar month
+    let selectedIso = state.analytics.calendarSelectedDate;
+    if (!selectedIso || !String(selectedIso).startsWith(monthPrefix)) {
+      if (calYear === todayYear && calMonth === todayMonth) {
+        selectedIso = todayIso;
+      } else {
+        const sortedDates = Array.from(calData.daysMap.keys()).sort();
+        selectedIso = sortedDates.length > 0 ? sortedDates[0] : toIsoDateString(calYear, calMonth, 1);
+      }
+      state.analytics.calendarSelectedDate = selectedIso;
+    }
+
+    const monthLabel = `${CALENDAR_MONTH_NAMES_TITLE[calMonth - 1]} ${calYear}`;
+    const firstOfMonth = new Date(calYear, calMonth - 1, 1);
+    const leadingEmpty = (firstOfMonth.getDay() + 6) % 7; // Monday = 0 ... Sunday = 6
+    const daysInMonth = new Date(calYear, calMonth, 0).getDate();
+    const totalCells = Math.ceil((leadingEmpty + daysInMonth) / 7) * 7;
+    const trailingEmpty = totalCells - leadingEmpty - daysInMonth;
+
+    const cellsHtml = [];
+    for (let i = 0; i < leadingEmpty; i++) {
+      cellsHtml.push('<div class="cf-cal-cell is-empty" aria-hidden="true"></div>');
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = toIsoDateString(calYear, calMonth, day);
+      const bucket = calData.daysMap.get(iso) || null;
+      const isToday = iso === todayIso;
+      const isSelected = iso === selectedIso;
+      const hasTx = Boolean(bucket && bucket.items.length > 0);
+      const hasInc = Boolean(bucket && bucket.income > 0);
+      const hasExp = Boolean(bucket && bucket.expense > 0);
+      const hasInv = Boolean(bucket && bucket.investment > 0);
+      const fullDateAria = formatCalendarFullDateId(iso);
+
+      cellsHtml.push(`
+        <button
+          type="button"
+          class="cf-cal-cell ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''} ${hasTx ? 'has-tx' : ''}"
+          data-action="cf-cal-select-date"
+          data-date="${iso}"
+          aria-pressed="${isSelected ? 'true' : 'false'}"
+          aria-label="${escapeHtml(fullDateAria)}"
+        >
+          <span class="cf-cal-day-top">
+            <span class="cf-cal-day-num tabular">${day}</span>
+            ${isToday ? '<span class="cf-cal-today-tag" aria-hidden="true"></span>' : ''}
+          </span>
+          ${hasTx ? `
+            <span class="cf-cal-amounts" aria-hidden="true">
+              ${hasInc ? `<span class="cf-cal-amt is-income tabular">${escapeHtml(formatCalendarCellNominal(bucket.income, '+'))}</span>` : ''}
+              ${hasExp ? `<span class="cf-cal-amt is-expense tabular">${escapeHtml(formatCalendarCellNominal(bucket.expense, '-'))}</span>` : ''}
+              ${hasInv ? `<span class="cf-cal-amt is-invest tabular">${escapeHtml(formatCalendarCellNominal(bucket.investment, ''))}</span>` : ''}
+            </span>
+            <span class="cf-cal-dots" aria-hidden="true">
+              ${hasInc ? '<span class="cf-cal-dot is-income"></span>' : ''}
+              ${hasExp ? '<span class="cf-cal-dot is-expense"></span>' : ''}
+              ${hasInv ? '<span class="cf-cal-dot is-invest"></span>' : ''}
+            </span>
+          ` : ''}
+        </button>
+      `);
+    }
+
+    for (let i = 0; i < trailingEmpty; i++) {
+      cellsHtml.push('<div class="cf-cal-cell is-empty" aria-hidden="true"></div>');
+    }
+
+    const selectedBucket = calData.daysMap.get(selectedIso) || { income: 0, expense: 0, investment: 0, items: [] };
+    const selectedFullDate = formatCalendarFullDateId(selectedIso);
+    const txCount = selectedBucket.items.length;
+
+    const detailItemsHtml = txCount > 0
+      ? `
+        <div class="cf-cal-tx-list">
+          ${selectedBucket.items.map((tx) => {
+            const typeClass = tx.txType === 'income' ? 'is-income' : (tx.txType === 'investment' ? 'is-invest' : 'is-expense');
+            const typeLabel = tx.txType === 'income' ? 'Masuk' : (tx.txType === 'investment' ? 'Investasi' : 'Keluar');
+            const typeIcon = tx.txType === 'income'
+              ? '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>'
+              : (tx.txType === 'investment'
+                ? '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>'
+                : '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>');
+            const formattedAmt = state.hideBalance
+              ? MASKED_ANALYTICS_NOMINAL
+              : `${tx.txType === 'income' ? '+' : (tx.txType === 'expense' ? '-' : '')}${formatRp(tx.amount)}`;
+
+            return `
+              <div class="cf-cal-tx-item">
+                <div class="cf-cal-tx-ico ${typeClass}" title="${typeLabel}">${typeIcon}</div>
+                <div class="cf-cal-tx-body">
+                  <div class="cf-cal-tx-title">${escapeHtml(tx.title)}</div>
+                  <div class="cf-cal-tx-meta">
+                    <span class="cf-cal-tx-badge ${typeClass}">${typeLabel}</span>
+                    <span class="cf-cal-tx-cat">${escapeHtml(tx.category)}</span>
+                    ${tx.note ? `<span class="cf-cal-tx-note">• ${escapeHtml(tx.note)}</span>` : ''}
+                  </div>
+                </div>
+                <div class="cf-cal-tx-amt ${typeClass} tabular">${escapeHtml(formattedAmt)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `
+      : `
+        <div class="cf-cal-empty">
+          Tidak ada transaksi pada tanggal ini
+        </div>
+      `;
+
+    return `
+      <section class="card cf-calendar-card" id="cf-calendar-card">
+        <div class="cf-cal-head">
+          <div class="cf-cal-title-wrap">
+            <h2 class="section-title">Kalender Arus Kas</h2>
+            <p class="analytics-card-sub">Ringkasan transaksi harian &amp; bulanan</p>
+          </div>
+          <div class="cf-cal-nav" role="group" aria-label="Navigasi bulan kalender">
+            <button type="button" class="cf-cal-nav-btn" data-action="cf-cal-prev" aria-label="Bulan sebelumnya">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <span class="cf-cal-month-label">${escapeHtml(monthLabel)}</span>
+            <button type="button" class="cf-cal-nav-btn" data-action="cf-cal-next" aria-label="Bulan berikutnya">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="cf-cal-month-summary">
+          <div class="cf-cal-sum-pill is-income">
+            <span class="cf-cal-sum-lbl"><span class="cf-cal-dot is-income"></span>Pemasukan</span>
+            <strong class="cf-cal-sum-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(calData.monthIncome)))}</strong>
+          </div>
+          <div class="cf-cal-sum-pill is-expense">
+            <span class="cf-cal-sum-lbl"><span class="cf-cal-dot is-expense"></span>Pengeluaran</span>
+            <strong class="cf-cal-sum-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(calData.monthExpense)))}</strong>
+          </div>
+          <div class="cf-cal-sum-pill is-invest">
+            <span class="cf-cal-sum-lbl"><span class="cf-cal-dot is-invest"></span>Investasi</span>
+            <strong class="cf-cal-sum-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(calData.monthInvestment)))}</strong>
+          </div>
+        </div>
+
+        <div class="cf-cal-layout">
+          <div class="cf-cal-main">
+            <div class="cf-cal-weekdays" aria-hidden="true">
+              ${CALENDAR_WEEKDAYS_MON.map((w, idx) => `<div class="cf-cal-weekday ${idx >= 5 ? 'is-weekend' : ''}">${w}</div>`).join('')}
+            </div>
+            <div class="cf-cal-grid" role="grid" aria-label="Kalender Arus Kas ${escapeHtml(monthLabel)}">
+              ${cellsHtml.join('')}
+            </div>
+          </div>
+
+          <aside class="cf-cal-detail" aria-live="polite">
+            <div class="cf-cal-detail-head">
+              <div>
+                <h3 class="cf-cal-detail-date">${escapeHtml(selectedFullDate)}</h3>
+                <span class="cf-cal-detail-count">${txCount > 0 ? `${txCount} transaksi tercatat` : 'Belum ada catatan'}</span>
+              </div>
+              ${selectedIso === todayIso ? '<span class="cf-cal-detail-today-pill">Hari Ini</span>' : ''}
+            </div>
+
+            <div class="cf-cal-day-totals">
+              <div class="cf-cal-day-tot is-income">
+                <span class="cf-cal-day-tot-lbl">Masuk</span>
+                <strong class="cf-cal-day-tot-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(selectedBucket.income)))}</strong>
+              </div>
+              <div class="cf-cal-day-tot is-expense">
+                <span class="cf-cal-day-tot-lbl">Keluar</span>
+                <strong class="cf-cal-day-tot-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(selectedBucket.expense)))}</strong>
+              </div>
+              <div class="cf-cal-day-tot is-invest">
+                <span class="cf-cal-day-tot-lbl">Investasi</span>
+                <strong class="cf-cal-day-tot-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(selectedBucket.investment)))}</strong>
+              </div>
+            </div>
+
+            ${detailItemsHtml}
+          </aside>
+        </div>
+      </section>
+    `;
+  }
+
   function renderAnalyticsCashflowSubtab(summary) {
     const allSeries = summary.monthlySeries || [];
     const filteredSeries = getFilteredAnalyticsSeries(summary);
@@ -4753,6 +5092,8 @@
           </div>
         `}
       </section>
+
+      ${renderCashflowCalendarCard()}
 
       <section class="card">
         <div class="section-head">
@@ -7134,6 +7475,33 @@
         openAnalyticsTargetModal('runway');
       } else if (action === 'edit-save-target') {
         openAnalyticsTargetModal('save-rate');
+      } else if (action === 'cf-cal-prev' || action === 'cf-cal-next') {
+        const delta = action === 'cf-cal-prev' ? -1 : 1;
+        const curY = Number(state.analytics.calendarYear) || new Date().getFullYear();
+        const curM = Number(state.analytics.calendarMonth) || (new Date().getMonth() + 1);
+        const dt = new Date(curY, curM - 1 + delta, 1);
+        const nextY = Math.min(2100, Math.max(2000, dt.getFullYear()));
+        const nextM = dt.getMonth() + 1;
+        state.analytics.calendarYear = nextY;
+        state.analytics.calendarMonth = nextM;
+        state.analytics.calendarSelectedDate = null;
+        const calCard = document.getElementById('cf-calendar-card');
+        if (calCard) {
+          calCard.outerHTML = renderCashflowCalendarCard();
+        } else {
+          renderAnalytics();
+        }
+      } else if (action === 'cf-cal-select-date') {
+        const pickedDate = actionEl.dataset.date;
+        if (pickedDate && /^\d{4}-\d{2}-\d{2}$/.test(pickedDate) && state.analytics.calendarSelectedDate !== pickedDate) {
+          state.analytics.calendarSelectedDate = pickedDate;
+          const calCard = document.getElementById('cf-calendar-card');
+          if (calCard) {
+            calCard.outerHTML = renderCashflowCalendarCard();
+          } else {
+            renderAnalytics();
+          }
+        }
       } else if (action === 'google-login') {
         signInWithGoogle();
       } else if (action === 'open-asset-detail') {
