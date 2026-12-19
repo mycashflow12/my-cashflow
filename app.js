@@ -2639,7 +2639,7 @@
     const maxVal = Math.max(1000000, ...series.map((d) => {
       const eq = Number(d.equity != null ? d.equity : d.cumulative) || 0;
       const mod = Number(d.modal != null ? d.modal : d.cumulative) || 0;
-      const dep = Number(d.deposit) || 0;
+      const dep = Math.max(0, Math.round(Number(d.investedOnly) || 0));
       return Math.max(eq, mod, dep);
     }));
     const { yMax, ticks } = niceScale(maxVal * 1.06, 4);
@@ -2654,6 +2654,7 @@
         d.equity != null ? d.equity : d.cumulative,
         d.modal != null ? d.modal : d.cumulative
       );
+      const depVal = Math.max(0, Math.round(Number(d.investedOnly) || 0));
       return {
         ...d,
         i,
@@ -2662,11 +2663,12 @@
         pnl: pnlInfo.pnlIdr,
         pnlPctVal: pnlInfo.pnlPct,
         pnlInfo,
+        depositVal: depVal,
         x: getX(i),
         yEquity: getY(pnlInfo.totalEquity),
         yModal: getY(pnlInfo.totalModal),
-        yDep: getY(d.deposit),
-        barH: d.deposit > 0 ? Math.max(4.5, baseY - getY(d.deposit)) : 2.5
+        yDep: getY(depVal),
+        barH: depVal > 0 ? Math.max(4.5, baseY - getY(depVal)) : 2.5
       };
     });
 
@@ -2799,7 +2801,7 @@
           return `
             <rect class="chart-hit chart-hit-emerald" data-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
               width="${slot.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
-              <title>${escapeHtml(chartAxisLabel(p, true))} — Equity ${escapeHtml(maskOverviewMoney(formatRp(p.equity)))} | Modal ${escapeHtml(maskOverviewMoney(formatRp(p.modal)))} | PnL ${escapeHtml(pnlNom)} (${escapeHtml(pnlPct)}) | Setoran ${escapeHtml(maskOverviewMoney(formatRp(p.deposit)))}</title>
+              <title>${escapeHtml(chartAxisLabel(p, true))} — Equity ${escapeHtml(maskOverviewMoney(formatRp(p.equity)))} | Modal ${escapeHtml(maskOverviewMoney(formatRp(p.modal)))} | PnL ${escapeHtml(pnlNom)} (${escapeHtml(pnlPct)}) | Setoran ${escapeHtml(maskOverviewMoney(formatRp(p.depositVal)))}</title>
             </rect>
           `;
         }).join('')}
@@ -3358,7 +3360,7 @@
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
         <span class="chart-metric-item"><span class="chart-metric-lbl">PnL</span><strong class="${pnlClass}" data-ro="pnl">${escapeHtml(pnlNominalText)} (${escapeHtml(pnlPctText)})</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep" data-ro="deposit">${escapeHtml(maskOverviewMoney(formatRp(pt.deposit)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep" data-ro="deposit">${escapeHtml(maskOverviewMoney(formatRp(Math.max(0, Math.round(Number(pt.investedOnly) || 0)))))}</strong></span>
       </div>
     `;
   }
@@ -3375,6 +3377,7 @@
       pt.modal != null ? pt.modal : pt.cumulative
     );
     const pnlNominalText = state.hideBalance ? 'Rp •••••••' : pnlInfo.nominalText;
+    const depVal = Math.max(0, Math.round(Number(pt.investedOnly) || 0));
     elMonth.textContent = chartAxisLabel(pt, true);
     const elEq = elReadout.querySelector('[data-ro="equity"]');
     const elMod = elReadout.querySelector('[data-ro="modal"]');
@@ -3386,7 +3389,7 @@
       elPnl.textContent = `${pnlNominalText} (${pnlInfo.pctText})`;
       elPnl.className = pnlInfo.isProfit ? 'is-emerald' : 'is-loss';
     }
-    if (elDep) elDep.textContent = maskOverviewMoney(formatRp(pt.deposit));
+    if (elDep) elDep.textContent = maskOverviewMoney(formatRp(depVal));
   }
 
   function updateGrowthChartDOM(summary) {
