@@ -595,6 +595,36 @@
     return m ? String(m[1]).trim() : '';
   }
 
+  function getBondSellPricePct(tx) {
+    const m = /\[SELL_PCT:([0-9]+(?:\.[0-9]+)?)\]/i.exec(String((tx && tx.note) || ''));
+    if (m) {
+      const val = Number(m[1]);
+      if (isFinite(val) && val > 0) return val;
+    }
+    return null;
+  }
+
+  function isBondMaturityRedeem(tx) {
+    return Boolean(tx && tx.action_type === 'sell' && /\[MATURITY_REDEEM\]/i.test(String(tx.note || '')));
+  }
+
+  function computeMonthsBetweenDates(startIso, endIso) {
+    const s = String(startIso || '').slice(0, 10);
+    const e = String(endIso || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !/^\d{4}-\d{2}-\d{2}$/.test(e)) return 0;
+    if (e <= s) return 0;
+    const [sy, sm, sd] = s.split('-').map(Number);
+    const [ey, em, ed] = e.split('-').map(Number);
+    let months = (ey - sy) * 12 + (em - sm);
+    if (ed < sd) {
+      const lastDayOfEndMonth = new Date(ey, em, 0).getDate();
+      if (!(ed === lastDayOfEndMonth && sd >= lastDayOfEndMonth)) {
+        months -= 1;
+      }
+    }
+    return Math.max(0, months);
+  }
+
   const WITHDRAW_TAG_RE = /\[WITHDRAW:(cash|emergency|external)\]/i;
 
   function isWithdrawTx(tx) {
@@ -610,6 +640,8 @@
     return String(note || '')
       .replace(/\[SISA_KAS\]\s*/g, '')
       .replace(/\[SELL_ALL\]\s*/g, '')
+      .replace(/\[MATURITY_REDEEM\]\s*/gi, '')
+      .replace(/\[SELL_PCT:[0-9]+(?:\.[0-9]+)?\]\s*/gi, '')
       .replace(/\[WITHDRAW:(?:cash|emergency|external)\]\s*/gi, '')
       .replace(/\[CAGR:[0-9]+(?:\.[0-9]+)?\]\s*/gi, '')
       .replace(/\[COUPON:[0-9]+(?:\.[0-9]+)?\]\s*/gi, '')
@@ -662,6 +694,10 @@
     const tags = [];
     if (opts.destination === 'cash') tags.push(SELL_TO_CASH_TAG);
     if (opts.sellAll) tags.push(SELL_ALL_TAG);
+    if (opts.maturityRedeem) tags.push('[MATURITY_REDEEM]');
+    if (typeof opts.sellPricePct === 'number' && isFinite(opts.sellPricePct) && opts.sellPricePct > 0) {
+      tags.push(`[SELL_PCT:${Math.round(opts.sellPricePct * 1000) / 1000}]`);
+    }
     if (typeof opts.couponPct === 'number' && isFinite(opts.couponPct) && opts.couponPct > 0 && opts.couponPct <= 50) {
       tags.push(`[COUPON:${Math.round(opts.couponPct * 100) / 100}]`);
     }
@@ -2237,7 +2273,9 @@
           rdpuLots: [],
           bondCouponWeightedSum: 0,
           bondCouponModalSum: 0,
-          bondMaturity: ''
+          bondMaturity: '',
+          bondFirstBuyDate: '',
+          bondCycleDividendIdr: 0
         });
       }
       const h = holdingsMap.get(mapKey);
@@ -2267,6 +2305,9 @@
             }
             const mat = getBondMaturity(tx);
             if (mat) h.bondMaturity = mat;
+            if (tx.tx_date && (!h.bondFirstBuyDate || tx.tx_date < h.bondFirstBuyDate)) {
+              h.bondFirstBuyDate = tx.tx_date;
+            }
           }
         } else {
           h.qty += tx.quantity;
@@ -2325,36 +2366,79 @@
           }
         } else if (isBonds) {
           const sellNominal = toNum(tx.total_idr, 0);
-          const curMv = h.costIdr * (getBondPricePct(h.ticker) / 100);
+          const sellPricePct = getBondSellPricePct(tx);
           if (h.costIdr <= 0) {
             h.realizedPlIdr += netProceedsIdr;
             totalRealizedPlIdr += netProceedsIdr;
-          } else if (isSellAllTag(tx) || curMv <= 0 || sellNominal >= curMv - 1) {
-            const soldCost = h.costIdr;
-            const realized = netProceedsIdr - soldCost;
-            h.realizedPlIdr += realized;
-            totalRealizedPlIdr += realized;
-            h.qty = 0;
-            h.costIdr = 0;
-            h.costNative = 0;
-            h.bondCouponWeightedSum = 0;
-            h.bondCouponModalSum = 0;
-          } else {
-            const ratio = Math.min(1, sellNominal / curMv);
-            const soldCost = h.costIdr * ratio;
-            const realized = netProceedsIdr - soldCost;
-            h.realizedPlIdr += realized;
-            totalRealizedPlIdr += realized;
-            h.costIdr = Math.max(0, h.costIdr - soldCost);
-            h.costNative = h.costIdr;
-            h.bondCouponWeightedSum *= (1 - ratio);
-            h.bondCouponModalSum *= (1 - ratio);
-            if (h.costIdr <= 1) {
+          } else if (sellPricePct !== null && sellPricePct > 0) {
+            const parSold = toNum(tx.quantity, 0) > 1
+              ? toNum(tx.quantity, 0)
+              : (sellNominal / (sellPricePct / 100));
+            if (isSellAllTag(tx) || parSold >= h.costIdr - 1) {
+              const soldCost = h.costIdr;
+              const realized = netProceedsIdr - soldCost;
+              h.realizedPlIdr += realized;
+              totalRealizedPlIdr += realized;
               h.qty = 0;
               h.costIdr = 0;
               h.costNative = 0;
               h.bondCouponWeightedSum = 0;
               h.bondCouponModalSum = 0;
+              h.bondFirstBuyDate = '';
+              h.bondCycleDividendIdr = 0;
+            } else {
+              const soldCost = Math.min(h.costIdr, parSold);
+              const ratio = h.costIdr > 0 ? Math.min(1, soldCost / h.costIdr) : 1;
+              const realized = netProceedsIdr - soldCost;
+              h.realizedPlIdr += realized;
+              totalRealizedPlIdr += realized;
+              h.costIdr = Math.max(0, h.costIdr - soldCost);
+              h.costNative = h.costIdr;
+              h.bondCouponWeightedSum *= (1 - ratio);
+              h.bondCouponModalSum *= (1 - ratio);
+              if (h.costIdr <= 1) {
+                h.qty = 0;
+                h.costIdr = 0;
+                h.costNative = 0;
+                h.bondCouponWeightedSum = 0;
+                h.bondCouponModalSum = 0;
+                h.bondFirstBuyDate = '';
+                h.bondCycleDividendIdr = 0;
+              }
+            }
+          } else {
+            const curMv = h.costIdr * (getBondPricePct(h.ticker) / 100);
+            if (isSellAllTag(tx) || curMv <= 0 || sellNominal >= curMv - 1) {
+              const soldCost = h.costIdr;
+              const realized = netProceedsIdr - soldCost;
+              h.realizedPlIdr += realized;
+              totalRealizedPlIdr += realized;
+              h.qty = 0;
+              h.costIdr = 0;
+              h.costNative = 0;
+              h.bondCouponWeightedSum = 0;
+              h.bondCouponModalSum = 0;
+              h.bondFirstBuyDate = '';
+              h.bondCycleDividendIdr = 0;
+            } else {
+              const ratio = Math.min(1, sellNominal / curMv);
+              const soldCost = h.costIdr * ratio;
+              const realized = netProceedsIdr - soldCost;
+              h.realizedPlIdr += realized;
+              totalRealizedPlIdr += realized;
+              h.costIdr = Math.max(0, h.costIdr - soldCost);
+              h.costNative = h.costIdr;
+              h.bondCouponWeightedSum *= (1 - ratio);
+              h.bondCouponModalSum *= (1 - ratio);
+              if (h.costIdr <= 1) {
+                h.qty = 0;
+                h.costIdr = 0;
+                h.costNative = 0;
+                h.bondCouponWeightedSum = 0;
+                h.bondCouponModalSum = 0;
+                h.bondFirstBuyDate = '';
+                h.bondCycleDividendIdr = 0;
+              }
             }
           }
         } else if (cfg.subGroup === 'idr_fund') {
@@ -2396,6 +2480,7 @@
       } else if (tx.action_type === 'dividend') {
         const divIdr = toNum(tx.total_idr, 0);
         h.dividendIdr += divIdr;
+        if (isBonds) h.bondCycleDividendIdr += divIdr;
         totalDividendIdr += divIdr;
         if ((isUsEquity || isBonds || isUsdCash) && isToCash(tx)) {
           withdrawnToCashIdr += divIdr;
@@ -2511,12 +2596,31 @@
           ? Math.round((h.bondCouponWeightedSum / h.bondCouponModalSum) * 100) / 100
           : null;
         const estMonthlyNetCouponIdr = avgCouponPct ? computeMonthlyNetCoupon(h.costIdr, avgCouponPct) : 0;
+        const maturityIso = /^\d{4}-\d{2}-\d{2}$/.test(String(h.bondMaturity || '').slice(0, 10))
+          ? String(h.bondMaturity).slice(0, 10)
+          : '';
+        const isMatured = Boolean(maturityIso && todayIso >= maturityIso);
+        const firstBuyDate = h.bondFirstBuyDate || '';
+        const monthsToMaturity = (firstBuyDate && maturityIso)
+          ? computeMonthsBetweenDates(firstBuyDate, maturityIso)
+          : 0;
+        const recordedCouponIdr = Math.round(h.bondCycleDividendIdr || 0);
+        const estTotalCouponToMaturityIdr = estMonthlyNetCouponIdr > 0
+          ? Math.round(monthsToMaturity * estMonthlyNetCouponIdr)
+          : 0;
+        const estUnclaimedCouponIdr = Math.max(0, estTotalCouponToMaturityIdr - recordedCouponIdr);
         bondMeta = {
           pricePct,
           isCustomPct,
           avgCouponPct,
           maturity: h.bondMaturity || '',
-          estMonthlyNetCouponIdr
+          estMonthlyNetCouponIdr,
+          isMatured,
+          firstBuyDate,
+          monthsToMaturity,
+          recordedCouponIdr,
+          estTotalCouponToMaturityIdr,
+          estUnclaimedCouponIdr
         };
       } else {
         // Dana Darurat & custom funds: manualVal represents current market valuation in Rp
@@ -2660,6 +2764,9 @@
     executeRdpuSipForCurrentMonth,
     getBondCouponPct,
     getBondMaturity,
+    getBondSellPricePct,
+    isBondMaturityRedeem,
+    computeMonthsBetweenDates,
     buildBondNote,
     computeMonthlyNetCoupon,
     getBondPricePct,
