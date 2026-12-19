@@ -40,12 +40,20 @@
     'Lainnya'
   ];
 
+  const INCOME_QUICK_PILLS = [
+    'Gaji Bulanan',
+    'Bonus',
+    'Side',
+    'Dividen'
+  ];
+
   const INCOME_POS_OPTIONS = [
     'Gaji Bulanan',
     'Bonus',
     'Side',
+    'Dividen',
     'Hadiah',
-    'Dividen'
+    'Cashback'
   ];
 
   const MONTH_SHORT_ID = [
@@ -137,23 +145,53 @@
     return 'Saham ID';
   }
 
-  function normalizeIncomePos(raw) {
+  function isGenericIncomeLabel(raw) {
     const str = String(raw || '').trim();
-    if (!str) return 'Gaji Bulanan';
-    const lower = str.toLowerCase();
-    if (lower === 'gaji bulanan' || lower === 'gaji' || lower === 'gajian' || lower === 'salary' || lower === 'payroll') {
-      return 'Gaji Bulanan';
-    }
-    if (lower === 'bonus' || lower === 'thr' || lower === 'insentif' || lower === 'komisi') {
-      return 'Bonus';
-    }
-    if (lower === 'side' || lower === 'side income' || lower === 'side hustle' || lower === 'freelance' || lower === 'sampingan') {
-      return 'Side';
-    }
-    return str;
+    if (!str) return true;
+    return /^(pemasukan|income|uang\s*masuk|transfer\s*masuk|dana\s*masuk|pendapatan|lainnya|other|-)$/i.test(str);
   }
 
-  function normalizeTransaction(raw) {
+  function matchIncomeKeyword(text) {
+    const str = String(text || '').trim();
+    if (!str) return null;
+    if (/\b(gaji|gajian|salary|payroll|upah)\b/i.test(str)) return 'Gaji Bulanan';
+    if (/\b(bonus|thr|insentif)\b/i.test(str)) return 'Bonus';
+    if (/\b(dividen|dividend)\b/i.test(str)) return 'Dividen';
+    if (/\b(side|freelance|proyek|project|sampingan|komisi)\b/i.test(str)) return 'Side';
+    if (/\b(hadiah|kado|gift|angpao)\b/i.test(str)) return 'Hadiah';
+    if (/\b(cashback)\b/i.test(str)) return 'Cashback';
+    return null;
+  }
+
+  function normalizeIncomePos(rawPrimary, rawItemName, rawNote, userHint) {
+    const primary = String(rawPrimary || '').trim();
+    const itemName = String(rawItemName || '').trim();
+    const note = String(rawNote || '').trim();
+    const hint = String(userHint || '').trim();
+
+    // 1. If primary pos/category is specific (not generic "Pemasukan"/"Income")
+    if (!isGenericIncomeLabel(primary)) {
+      const matched = matchIncomeKeyword(primary);
+      return matched || primary;
+    }
+
+    // 2. Fall back to item_name if specific
+    if (!isGenericIncomeLabel(itemName)) {
+      const matched = matchIncomeKeyword(itemName);
+      return matched || itemName;
+    }
+
+    // 3. Infer from note or user's original message when AI returned generic label
+    const fromNote = matchIncomeKeyword(note);
+    if (fromNote) return fromNote;
+
+    const fromHint = matchIncomeKeyword(hint);
+    if (fromHint) return fromHint;
+
+    return 'Gaji Bulanan';
+  }
+
+  function normalizeTransaction(raw, userHint) {
     if (!raw || typeof raw !== 'object') return null;
     const rawType = String(raw.type || raw.tx_type || '').toLowerCase().trim();
     const isIncome = rawType === 'income' || rawType === 'pemasukan' || rawType === 'uang_masuk' || rawType === 'transfer_masuk';
@@ -163,13 +201,15 @@
       ? String(raw.date || raw.tx_date).slice(0, 10)
       : todayIso();
 
+    const rawItemName = String(raw.item_name || raw.ticker || raw.name || raw.merchant || '').trim();
+    let note = String(raw.note || '').trim();
+
     const categoryOrInstrument = isIncome
-      ? normalizeIncomePos(raw.category || raw.pos || raw.item_name || raw.name)
+      ? normalizeIncomePos(raw.category || raw.pos, rawItemName, note, userHint)
       : (isAsset
         ? normalizeInstrument(raw.instrument || raw.asset_name || raw.category)
         : (String(raw.category || raw.instrument || 'Lainnya').trim() || 'Lainnya'));
 
-    const rawItemName = String(raw.item_name || raw.ticker || raw.name || raw.merchant || '').trim();
     const itemName = isIncome
       ? categoryOrInstrument
       : (rawItemName || categoryOrInstrument);
@@ -189,8 +229,7 @@
       : (String(raw.currency || (['US Stock', 'US ETF', 'USD Cash'].includes(categoryOrInstrument) ? 'USD' : 'IDR')).toUpperCase() === 'USD' ? 'USD' : 'IDR');
     const fxNum = Number(raw.fx_rate_idr ?? hooks.getUsdRate());
     const fxRateIdr = isFinite(fxNum) && fxNum > 0 ? fxNum : hooks.getUsdRate();
-    let note = String(raw.note || '').trim();
-    if (isIncome && !note && rawItemName && rawItemName.toLowerCase() !== categoryOrInstrument.toLowerCase()) {
+    if (isIncome && !note && rawItemName && !isGenericIncomeLabel(rawItemName) && rawItemName.toLowerCase() !== categoryOrInstrument.toLowerCase()) {
       note = rawItemName;
     }
 
@@ -380,10 +419,19 @@
                 <input type="number" name="totalAmount" step="1" min="1" value="${esc(tx.totalAmount)}" required />
               </div>
             </div>
+            <div class="ai-tx-pos-pills" role="group" aria-label="Pilihan cepat Pos Income">
+              ${INCOME_QUICK_PILLS.map((pos) => `
+                <button
+                  type="button"
+                  class="ai-tx-pos-pill ${String(tx.categoryOrInstrument || '').trim().toLowerCase() === pos.toLowerCase() ? 'is-active' : ''}"
+                  data-ai-income-pill="${esc(pos)}"
+                >${esc(pos)}</button>
+              `).join('')}
+            </div>
             <div class="ai-tx-edit-row is-single">
               <div class="ai-tx-edit-group">
                 <label>Catatan (opsional)</label>
-                <input type="text" name="note" value="${esc(tx.note)}" placeholder="cth: Transfer masuk dari klien, Hadiah wisuda" />
+                <input type="text" name="note" value="${esc(tx.note)}" placeholder="cth: Transfer masuk dari klien, Dividen BBCA, Hadiah wisuda" />
               </div>
             </div>
           `
@@ -783,7 +831,7 @@
         ? data.transactions
         : (data && data.transaction ? [data.transaction] : []);
       const normalizedTxs = rawList
-        .map((item) => normalizeTransaction(item))
+        .map((item) => normalizeTransaction(item, userMsg.text))
         .filter(Boolean);
 
       chatState.messages.push({
@@ -997,6 +1045,32 @@
     });
 
     root.querySelectorAll('[data-ai-tx-form]').forEach((form) => {
+      const catInput = form.querySelector('input[name="categoryOrInstrument"]');
+      const pillButtons = form.querySelectorAll('[data-ai-income-pill]');
+
+      const syncActivePills = () => {
+        if (!catInput || pillButtons.length === 0) return;
+        const curVal = String(catInput.value || '').trim().toLowerCase();
+        pillButtons.forEach((pBtn) => {
+          const pillVal = String(pBtn.getAttribute('data-ai-income-pill') || '').trim().toLowerCase();
+          pBtn.classList.toggle('is-active', curVal === pillVal);
+        });
+      };
+
+      pillButtons.forEach((pBtn) => {
+        pBtn.addEventListener('click', () => {
+          const val = pBtn.getAttribute('data-ai-income-pill') || '';
+          if (catInput && val) {
+            catInput.value = val;
+            syncActivePills();
+          }
+        });
+      });
+
+      if (catInput && pillButtons.length > 0) {
+        catInput.addEventListener('input', syncActivePills);
+      }
+
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const msgId = form.getAttribute('data-ai-tx-form');
@@ -1018,7 +1092,7 @@
         tx.type = nextType;
         tx.date = /^\d{4}-\d{2}-\d{2}$/.test(nextDate) ? nextDate : todayIso();
         if (nextType === 'income') {
-          tx.categoryOrInstrument = normalizeIncomePos(nextCat || 'Gaji Bulanan');
+          tx.categoryOrInstrument = normalizeIncomePos(nextCat, '', nextNote);
           tx.itemName = tx.categoryOrInstrument;
           tx.quantity = 1;
           tx.unit = 'transaksi';

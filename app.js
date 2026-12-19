@@ -9117,6 +9117,90 @@
     renderAnalytics();
   }
 
+  function isGenericAiIncomeLabel(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return true;
+    return /^(pemasukan|income|uang\s*masuk|transfer\s*masuk|dana\s*masuk|pendapatan|lainnya|other|-)$/i.test(str);
+  }
+
+  function matchAiIncomeKeyword(text) {
+    const str = String(text || '').trim();
+    if (!str) return null;
+    if (/(gaji|salary|payroll|upah)/i.test(str)) return 'Gaji Bulanan';
+    if (/(bonus|thr|insentif)/i.test(str)) return 'Bonus';
+    if (/(dividen|dividend)/i.test(str)) return 'Dividen';
+    if (/(side|freelance|proyek|project|sampingan|komisi)/i.test(str)) return 'Side';
+    if (/(hadiah|kado|gift|angpao)/i.test(str)) return 'Hadiah';
+    if (/(cashback)/i.test(str)) return 'Cashback';
+    return null;
+  }
+
+  function resolveAiIncomeTargetPos(targetMonth, rawPos, rawItemName, rawNote) {
+    const list = Array.isArray(targetMonth && targetMonth.income) ? targetMonth.income : [];
+    const primary = String(rawPos || '').trim();
+    const itemName = String(rawItemName || '').trim();
+    const note = String(rawNote || '').trim();
+
+    const findExactInMonth = (name) => {
+      const low = String(name || '').trim().toLowerCase();
+      if (!low) return null;
+      return list.find((it) => it && String(it.name || '').trim().toLowerCase() === low) || null;
+    };
+
+    let resolvedName = '';
+
+    if (!isGenericAiIncomeLabel(primary)) {
+      const exactPrimary = findExactInMonth(primary);
+      if (exactPrimary) {
+        return { existingPos: exactPrimary, posName: String(exactPrimary.name || primary).trim() };
+      }
+      resolvedName = matchAiIncomeKeyword(primary) || primary;
+    } else if (!isGenericAiIncomeLabel(itemName)) {
+      const exactItem = findExactInMonth(itemName);
+      if (exactItem) {
+        return { existingPos: exactItem, posName: String(exactItem.name || itemName).trim() };
+      }
+      resolvedName = matchAiIncomeKeyword(itemName) || itemName;
+    } else {
+      resolvedName = matchAiIncomeKeyword(note) || '';
+      if (!resolvedName && note) {
+        const noteLow = note.toLowerCase();
+        const existingInNote = list.find((it) => {
+          const n = String((it && it.name) || '').trim();
+          return n.length >= 3 && noteLow.includes(n.toLowerCase());
+        });
+        if (existingInNote) {
+          return { existingPos: existingInNote, posName: String(existingInNote.name || '').trim() };
+        }
+      }
+      if (!resolvedName) resolvedName = 'Gaji Bulanan';
+    }
+
+    // Match existing pos in targetMonth (exact case-insensitive first, including Rp 0 rows)
+    const exactMatch = findExactInMonth(resolvedName);
+    if (exactMatch) {
+      return { existingPos: exactMatch, posName: String(exactMatch.name || resolvedName).trim() };
+    }
+
+    // Fallback fuzzy match against existing pos names for standard buckets
+    let fuzzyMatch = null;
+    if (resolvedName === 'Gaji Bulanan') {
+      fuzzyMatch = list.find((it) => it && /(gaji|salary)/i.test(String(it.name || '')));
+    } else if (resolvedName === 'Bonus') {
+      fuzzyMatch = list.find((it) => it && /(bonus|thr|insentif)/i.test(String(it.name || '')));
+    } else if (resolvedName === 'Side') {
+      fuzzyMatch = list.find((it) => it && /(side|freelance|proyek|sampingan|komisi)/i.test(String(it.name || '')));
+    } else if (resolvedName === 'Dividen') {
+      fuzzyMatch = list.find((it) => it && /(dividen|dividend)/i.test(String(it.name || '')));
+    }
+
+    if (fuzzyMatch) {
+      return { existingPos: fuzzyMatch, posName: String(fuzzyMatch.name || resolvedName).trim() };
+    }
+
+    return { existingPos: null, posName: resolvedName };
+  }
+
   async function saveAiIncomeTransaction(tx) {
     const now = new Date();
     const fallbackDate = toIsoDateString(now.getFullYear(), now.getMonth() + 1, now.getDate());
@@ -9149,9 +9233,13 @@
     }
     if (!Array.isArray(targetMonth.income)) targetMonth.income = [];
 
-    const posName = String(tx.categoryOrInstrument || tx.itemName || 'Pemasukan').trim() || 'Pemasukan';
     const note = String(tx.note || '').trim();
-    const normalizedPos = posName.toLowerCase();
+    const { existingPos, posName } = resolveAiIncomeTargetPos(
+      targetMonth,
+      tx.categoryOrInstrument,
+      tx.itemName,
+      note
+    );
 
     pushUndoSnapshot(`AI Catat Pemasukan ${posName}`);
 
@@ -9161,10 +9249,6 @@
       amount,
       note
     };
-
-    const existingPos = targetMonth.income.find(
-      (it) => it && String(it.name || '').trim().toLowerCase() === normalizedPos
-    );
 
     if (existingPos) {
       const prevAmount = Math.round(Number(existingPos.amount) || 0);
