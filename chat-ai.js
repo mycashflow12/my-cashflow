@@ -191,21 +191,81 @@
     return 'Gaji Bulanan';
   }
 
+  const HAS_ASSET_OR_EXPENSE_VERB_RE = /\b(beli|buy|topup|top\s*up|bayar|jajan|makan|minum|parkir|ongkir|tagihan|saham|bbca|bmri|bbri|tlkm|btc|bitcoin|etf|voo|qqq|emas|gold|rdpu|obligasi|sbn|usd)\b/i;
+
+  function parseIdrAmountFromText(text) {
+    const str = String(text || '').trim();
+    if (!str) return 0;
+    const unitMatch = str.match(/(\d+(?:[.,]\d+)?)\s*(jt|juta|rb|ribu|k)\b/i);
+    if (unitMatch) {
+      const num = parseFloat(unitMatch[1].replace(',', '.'));
+      const unit = unitMatch[2].toLowerCase();
+      if (isFinite(num) && num > 0) {
+        return Math.round(num * (unit.startsWith('j') ? 1000000 : 1000));
+      }
+    }
+    const plainMatch = str.match(/(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{5,})\b/i);
+    if (plainMatch) {
+      const cleaned = parseInt(plainMatch[1].replace(/[.,]/g, ''), 10);
+      if (isFinite(cleaned) && cleaned > 0) return cleaned;
+    }
+    return 0;
+  }
+
+  function parseDirectIncomeFallback(userText) {
+    const str = String(userText || '').trim();
+    if (!str) return null;
+    if (/\?|\b(berapa|apa|bagaimana|gimana|analisis|analisa|ringkasan|laporan|total|rata|banding|persen|target|sisa)\b/i.test(str)) {
+      return null;
+    }
+    if (HAS_ASSET_OR_EXPENSE_VERB_RE.test(str)) return null;
+    const pos = matchIncomeKeyword(str);
+    const amt = parseIdrAmountFromText(str);
+    if (!pos || amt <= 0) return null;
+    return normalizeTransaction({
+      type: 'income',
+      date: todayIso(),
+      item_name: pos,
+      category: pos,
+      amount: amt,
+      total_amount: amt,
+      currency: 'IDR',
+      note: str
+    }, str);
+  }
+
   function normalizeTransaction(raw, userHint) {
     if (!raw || typeof raw !== 'object') return null;
     const rawType = String(raw.type || raw.tx_type || '').toLowerCase().trim();
-    const isIncome = rawType === 'income' || rawType === 'pemasukan' || rawType === 'uang_masuk' || rawType === 'transfer_masuk';
-    const isAsset = !isIncome && (rawType === 'asset_buy' || rawType === 'beli_aset' || rawType === 'buy' || rawType === 'asset' || rawType === 'investasi');
-    const type = isIncome ? 'income' : (isAsset ? 'asset_buy' : 'expense');
+    let type = 'expense';
+    if (rawType === 'income' || rawType === 'pemasukan' || rawType === 'uang_masuk' || rawType === 'transfer_masuk') {
+      type = 'income';
+    } else if (rawType === 'asset_buy' || rawType === 'beli_aset' || rawType === 'buy' || rawType === 'asset' || rawType === 'investasi') {
+      type = 'asset_buy';
+    } else {
+      type = 'expense';
+    }
+
+    const rawItemName = String(raw.item_name || raw.ticker || raw.name || raw.merchant || '').trim();
+    let note = String(raw.note ?? raw.notes ?? '').trim();
+    const combinedText = [raw.category, raw.pos, rawItemName, note].filter(Boolean).join(' ');
+    const hintText = String(userHint || '').trim();
+
+    // Guard: prevent pure income inputs (e.g. "gaji 8 juta") from being misclassified as asset_buy (USD Cash) or expense
+    if (type !== 'income' && !HAS_ASSET_OR_EXPENSE_VERB_RE.test(combinedText) && !HAS_ASSET_OR_EXPENSE_VERB_RE.test(hintText)) {
+      if (matchIncomeKeyword(combinedText) || matchIncomeKeyword(hintText)) {
+        type = 'income';
+      }
+    }
+
+    const isIncome = type === 'income';
+    const isAsset = type === 'asset_buy';
     const date = /^\d{4}-\d{2}-\d{2}/.test(String(raw.date || raw.tx_date || ''))
       ? String(raw.date || raw.tx_date).slice(0, 10)
       : todayIso();
 
-    const rawItemName = String(raw.item_name || raw.ticker || raw.name || raw.merchant || '').trim();
-    let note = String(raw.note || '').trim();
-
     const categoryOrInstrument = isIncome
-      ? normalizeIncomePos(raw.category || raw.pos, rawItemName, note, userHint)
+      ? normalizeIncomePos(raw.category || raw.pos, rawItemName, note, hintText)
       : (isAsset
         ? normalizeInstrument(raw.instrument || raw.asset_name || raw.category)
         : (String(raw.category || raw.instrument || 'Lainnya').trim() || 'Lainnya'));
@@ -217,7 +277,7 @@
     const quantity = isFinite(quantityNum) && quantityNum > 0 ? quantityNum : 1;
     const unit = String(raw.unit || (isAsset ? defaultUnitForInstrument(categoryOrInstrument) : (isIncome ? 'transaksi' : 'item'))).trim();
 
-    const totalNum = Number(raw.total_amount ?? raw.total_idr ?? raw.amount ?? 0);
+    const totalNum = Number(raw.total_amount ?? raw.amount ?? raw.total_idr ?? 0);
     const totalAmount = isFinite(totalNum) && totalNum > 0 ? Math.round(totalNum) : 0;
 
     const priceNum = Number(raw.price_per_unit ?? 0);
@@ -372,115 +432,168 @@
 
   function renderTransactionCard(msgId, tx, index, totalCount) {
     const esc = hooks.escapeHtml;
-    const isIncome = tx.type === 'income';
-    const isAsset = tx.type === 'asset_buy';
-    const baseLabel = isIncome ? 'Pemasukan' : (isAsset ? 'Beli Aset' : 'Pengeluaran');
+    let baseLabel = 'Pengeluaran';
+    let badgeClass = 'is-expense';
+    if (tx.type === 'income') {
+      baseLabel = 'Pemasukan';
+      badgeClass = 'is-income';
+    } else if (tx.type === 'expense') {
+      baseLabel = 'Pengeluaran';
+      badgeClass = 'is-expense';
+    } else if (tx.type === 'asset_buy') {
+      baseLabel = 'Beli Aset';
+      badgeClass = 'is-asset';
+    }
     const typeLabel = totalCount > 1 ? `${baseLabel} #${index + 1}` : baseLabel;
-    const badgeClass = isIncome ? 'is-income' : (isAsset ? 'is-asset' : 'is-expense');
 
     if (tx.isEditing && !tx.saved) {
-      const catFieldHtml = isIncome
-        ? `<input type="text" name="categoryOrInstrument" list="ai-income-pos-list" value="${esc(tx.categoryOrInstrument)}" placeholder="Gaji Bulanan / Bonus / Side" required />
-           <datalist id="ai-income-pos-list">
-             ${INCOME_POS_OPTIONS.map((p) => `<option value="${esc(p)}"></option>`).join('')}
-           </datalist>`
-        : (isAsset
-          ? `<select name="categoryOrInstrument">
-              ${ASSET_INSTRUMENTS.map((inst) => `<option value="${esc(inst)}" ${tx.categoryOrInstrument === inst ? 'selected' : ''}>${esc(inst)}</option>`).join('')}
-            </select>`
-          : `<input type="text" name="categoryOrInstrument" list="ai-expense-cat-list" value="${esc(tx.categoryOrInstrument)}" placeholder="Kategori pengeluaran" required />
-             <datalist id="ai-expense-cat-list">
-               ${EXPENSE_CATEGORIES.map((c) => `<option value="${esc(c)}"></option>`).join('')}
-             </datalist>`);
-
-      const editBodyHtml = isIncome
-        ? `
-            <div class="ai-tx-edit-row">
-              <div class="ai-tx-edit-group">
-                <label>Tipe</label>
-                <select name="type" data-ai-tx-type-select="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
-                  <option value="income" selected>Pemasukan</option>
-                  <option value="expense">Pengeluaran</option>
-                  <option value="asset_buy">Beli Aset</option>
-                </select>
-              </div>
-              <div class="ai-tx-edit-group">
-                <label>Tanggal</label>
-                <input type="date" name="date" value="${esc(tx.date)}" required />
-              </div>
+      let editBodyHtml = '';
+      if (tx.type === 'income') {
+        const currentPos = tx.categoryOrInstrument || tx.itemName || 'Gaji Bulanan';
+        editBodyHtml = `
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Tipe</label>
+              <select name="type" data-ai-tx-type-select="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
+                <option value="income" selected>Pemasukan</option>
+                <option value="expense">Pengeluaran</option>
+                <option value="asset_buy">Beli Aset</option>
+              </select>
             </div>
-            <div class="ai-tx-edit-row">
-              <div class="ai-tx-edit-group">
-                <label>Pos Income</label>
-                ${catFieldHtml}
-              </div>
-              <div class="ai-tx-edit-group">
-                <label>Total Nominal (Rp)</label>
-                <input type="number" name="totalAmount" step="1" min="1" value="${esc(tx.totalAmount)}" required />
-              </div>
+            <div class="ai-tx-edit-group">
+              <label>Tanggal</label>
+              <input type="date" name="date" value="${esc(tx.date)}" required />
             </div>
-            <div class="ai-tx-pos-pills" role="group" aria-label="Pilihan cepat Pos Income">
-              ${INCOME_QUICK_PILLS.map((pos) => `
-                <button
-                  type="button"
-                  class="ai-tx-pos-pill ${String(tx.categoryOrInstrument || '').trim().toLowerCase() === pos.toLowerCase() ? 'is-active' : ''}"
-                  data-ai-income-pill="${esc(pos)}"
-                >${esc(pos)}</button>
-              `).join('')}
+          </div>
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Pos Income</label>
+              <input type="text" name="categoryOrInstrument" list="ai-income-pos-list" value="${esc(currentPos)}" placeholder="Gaji Bulanan / Bonus / Side" required />
+              <datalist id="ai-income-pos-list">
+                ${INCOME_POS_OPTIONS.map((p) => `<option value="${esc(p)}"></option>`).join('')}
+              </datalist>
             </div>
-            <div class="ai-tx-edit-row is-single">
-              <div class="ai-tx-edit-group">
-                <label>Catatan (opsional)</label>
-                <input type="text" name="note" value="${esc(tx.note)}" placeholder="cth: Transfer masuk dari klien, Dividen BBCA, Hadiah wisuda" />
-              </div>
+            <div class="ai-tx-edit-group">
+              <label>Total Nominal (Rp)</label>
+              <input type="number" name="totalAmount" step="1" min="1" value="${esc(tx.totalAmount)}" required />
             </div>
-          `
-        : `
-            <div class="ai-tx-edit-row">
-              <div class="ai-tx-edit-group">
-                <label>Tipe</label>
-                <select name="type" data-ai-tx-type-select="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
-                  <option value="income">Pemasukan</option>
-                  <option value="expense" ${!isAsset ? 'selected' : ''}>Pengeluaran</option>
-                  <option value="asset_buy" ${isAsset ? 'selected' : ''}>Beli Aset</option>
-                </select>
-              </div>
-              <div class="ai-tx-edit-group">
-                <label>Tanggal</label>
-                <input type="date" name="date" value="${esc(tx.date)}" required />
-              </div>
+          </div>
+          <div class="ai-tx-pos-pills" role="group" aria-label="Pilihan cepat Pos Income">
+            ${INCOME_QUICK_PILLS.map((pos) => `
+              <button
+                type="button"
+                class="ai-tx-pos-pill ${String(currentPos).trim().toLowerCase() === pos.toLowerCase() ? 'is-active' : ''}"
+                data-ai-income-pill="${esc(pos)}"
+              >${esc(pos)}</button>
+            `).join('')}
+          </div>
+          <div class="ai-tx-edit-row is-single">
+            <div class="ai-tx-edit-group">
+              <label>Catatan (opsional)</label>
+              <input type="text" name="note" value="${esc(tx.note)}" placeholder="cth: Transfer masuk dari klien, Dividen BBCA, Hadiah wisuda" />
             </div>
-            <div class="ai-tx-edit-row">
-              <div class="ai-tx-edit-group">
-                <label>${isAsset ? 'Ticker / Nama Aset' : 'Nama Item / Merchant'}</label>
-                <input type="text" name="itemName" value="${esc(tx.itemName)}" placeholder="${isAsset ? 'cth: BBCA, VOO, BTC' : 'cth: Kopi Kenangan'}" required />
-              </div>
-              <div class="ai-tx-edit-group">
-                <label>${isAsset ? 'Instrumen' : 'Kategori'}</label>
-                ${catFieldHtml}
-              </div>
+          </div>
+        `;
+      } else if (tx.type === 'expense') {
+        editBodyHtml = `
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Tipe</label>
+              <select name="type" data-ai-tx-type-select="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
+                <option value="income">Pemasukan</option>
+                <option value="expense" selected>Pengeluaran</option>
+                <option value="asset_buy">Beli Aset</option>
+              </select>
             </div>
-            <div class="ai-tx-edit-row">
-              <div class="ai-tx-edit-group">
-                <label>${isAsset ? 'Jumlah / Lot' : 'Jumlah'}</label>
-                <input type="number" name="quantity" step="any" min="0.00000001" value="${esc(tx.quantity)}" required />
-              </div>
-              <div class="ai-tx-edit-group">
-                <label>Satuan</label>
-                <input type="text" name="unit" value="${esc(tx.unit)}" placeholder="${isAsset ? 'Lot / Shares / BTC' : 'item / pcs'}" />
-              </div>
+            <div class="ai-tx-edit-group">
+              <label>Tanggal</label>
+              <input type="date" name="date" value="${esc(tx.date)}" required />
             </div>
-            <div class="ai-tx-edit-row">
-              <div class="ai-tx-edit-group">
-                <label>Total Nominal (Rp)</label>
-                <input type="number" name="totalAmount" step="1" min="1" value="${esc(tx.totalAmount)}" required />
-              </div>
-              <div class="ai-tx-edit-group">
-                <label>Catatan (opsional)</label>
-                <input type="text" name="note" value="${esc(tx.note)}" placeholder="Catatan tambahan" />
-              </div>
+          </div>
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Nama Item / Merchant</label>
+              <input type="text" name="itemName" value="${esc(tx.itemName)}" placeholder="cth: Kopi Kenangan" required />
             </div>
-          `;
+            <div class="ai-tx-edit-group">
+              <label>Kategori</label>
+              <input type="text" name="categoryOrInstrument" list="ai-expense-cat-list" value="${esc(tx.categoryOrInstrument)}" placeholder="Kategori pengeluaran" required />
+              <datalist id="ai-expense-cat-list">
+                ${EXPENSE_CATEGORIES.map((c) => `<option value="${esc(c)}"></option>`).join('')}
+              </datalist>
+            </div>
+          </div>
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Jumlah</label>
+              <input type="number" name="quantity" step="any" min="0.00000001" value="${esc(tx.quantity)}" required />
+            </div>
+            <div class="ai-tx-edit-group">
+              <label>Satuan</label>
+              <input type="text" name="unit" value="${esc(tx.unit)}" placeholder="item / pcs" />
+            </div>
+          </div>
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Total Nominal (Rp)</label>
+              <input type="number" name="totalAmount" step="1" min="1" value="${esc(tx.totalAmount)}" required />
+            </div>
+            <div class="ai-tx-edit-group">
+              <label>Catatan (opsional)</label>
+              <input type="text" name="note" value="${esc(tx.note)}" placeholder="Catatan tambahan" />
+            </div>
+          </div>
+        `;
+      } else if (tx.type === 'asset_buy') {
+        editBodyHtml = `
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Tipe</label>
+              <select name="type" data-ai-tx-type-select="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
+                <option value="income">Pemasukan</option>
+                <option value="expense">Pengeluaran</option>
+                <option value="asset_buy" selected>Beli Aset</option>
+              </select>
+            </div>
+            <div class="ai-tx-edit-group">
+              <label>Tanggal</label>
+              <input type="date" name="date" value="${esc(tx.date)}" required />
+            </div>
+          </div>
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Ticker / Nama Aset</label>
+              <input type="text" name="itemName" value="${esc(tx.itemName)}" placeholder="cth: BBCA, VOO, BTC" required />
+            </div>
+            <div class="ai-tx-edit-group">
+              <label>Instrumen</label>
+              <select name="categoryOrInstrument">
+                ${ASSET_INSTRUMENTS.map((inst) => `<option value="${esc(inst)}" ${tx.categoryOrInstrument === inst ? 'selected' : ''}>${esc(inst)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Jumlah / Lot</label>
+              <input type="number" name="quantity" step="any" min="0.00000001" value="${esc(tx.quantity)}" required />
+            </div>
+            <div class="ai-tx-edit-group">
+              <label>Satuan</label>
+              <input type="text" name="unit" value="${esc(tx.unit)}" placeholder="Lot / Shares / BTC" />
+            </div>
+          </div>
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Total Nominal (Rp)</label>
+              <input type="number" name="totalAmount" step="1" min="1" value="${esc(tx.totalAmount)}" required />
+            </div>
+            <div class="ai-tx-edit-group">
+              <label>Catatan (opsional)</label>
+              <input type="text" name="note" value="${esc(tx.note)}" placeholder="Catatan tambahan" />
+            </div>
+          </div>
+        `;
+      }
 
       return `
         <div class="ai-tx-card" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
@@ -499,12 +612,14 @@
       `;
     }
 
-    const gridHtml = isIncome
-      ? `
+    let gridHtml = '';
+    if (tx.type === 'income') {
+      const posDisplay = tx.categoryOrInstrument || tx.itemName || 'Gaji Bulanan';
+      gridHtml = `
         <div class="ai-tx-grid">
           <div class="ai-tx-field">
             <span class="ai-tx-label">Pos Income</span>
-            <span class="ai-tx-value" title="${esc(tx.categoryOrInstrument)}">${esc(tx.categoryOrInstrument || '-')}</span>
+            <span class="ai-tx-value" title="${esc(posDisplay)}">${esc(posDisplay)}</span>
           </div>
           <div class="ai-tx-field">
             <span class="ai-tx-label">Tanggal</span>
@@ -516,15 +631,42 @@
           </div>
         </div>
         <p class="ai-tx-note">Catatan: ${esc(tx.note || '-')}</p>
-      `
-      : `
+      `;
+    } else if (tx.type === 'expense') {
+      gridHtml = `
         <div class="ai-tx-grid">
           <div class="ai-tx-field">
-            <span class="ai-tx-label">${isAsset ? 'Ticker / Aset' : 'Nama Item'}</span>
+            <span class="ai-tx-label">Nama Item</span>
             <span class="ai-tx-value" title="${esc(tx.itemName)}">${esc(tx.itemName || '-')}</span>
           </div>
           <div class="ai-tx-field">
-            <span class="ai-tx-label">${isAsset ? 'Instrumen' : 'Kategori'}</span>
+            <span class="ai-tx-label">Kategori</span>
+            <span class="ai-tx-value" title="${esc(tx.categoryOrInstrument)}">${esc(tx.categoryOrInstrument || '-')}</span>
+          </div>
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">Jumlah</span>
+            <span class="ai-tx-value tabular">${esc(formatQuantityDisplay(tx))}</span>
+          </div>
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">Tanggal</span>
+            <span class="ai-tx-value tabular">${esc(formatDateId(tx.date))}</span>
+          </div>
+          <div class="ai-tx-field is-full">
+            <span class="ai-tx-label">Total Nominal</span>
+            <span class="ai-tx-total tabular">${esc(hooks.formatRp(tx.totalAmount))}</span>
+          </div>
+        </div>
+        ${tx.note ? `<p class="ai-tx-note">Catatan: ${esc(tx.note)}</p>` : ''}
+      `;
+    } else if (tx.type === 'asset_buy') {
+      gridHtml = `
+        <div class="ai-tx-grid">
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">Ticker / Aset</span>
+            <span class="ai-tx-value" title="${esc(tx.itemName)}">${esc(tx.itemName || '-')}</span>
+          </div>
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">Instrumen</span>
             <span class="ai-tx-value" title="${esc(tx.categoryOrInstrument)}">${esc(tx.categoryOrInstrument || '-')}</span>
           </div>
           <div class="ai-tx-field">
@@ -542,6 +684,7 @@
         </div>
         ${tx.note ? `<p class="ai-tx-note">Catatan: ${esc(tx.note)}</p>` : ''}
       `;
+    }
 
     return `
       <div class="ai-tx-card ${tx.saved ? 'is-saved' : ''}" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
@@ -833,6 +976,13 @@
       const normalizedTxs = rawList
         .map((item) => normalizeTransaction(item, userMsg.text))
         .filter(Boolean);
+
+      if (normalizedTxs.length === 0 && !image) {
+        const fallbackIncomeTx = parseDirectIncomeFallback(userMsg.text);
+        if (fallbackIncomeTx) {
+          normalizedTxs.push(fallbackIncomeTx);
+        }
+      }
 
       chatState.messages.push({
         id: uid(),

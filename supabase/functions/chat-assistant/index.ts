@@ -52,14 +52,20 @@ Panduan ekstraksi transaksi:
 - Jika user hanya bertanya analisis (seperti pengeluaran terbesar, aset paling stabil, ringkasan arus kas) atau menyapa, set "transactions": [].
 
 Aturan Khusus Pencatatan Pemasukan ("type": "income"):
-- Kenali pesan teks pemasukan seperti: "Gajian 5jt", "Dapat bonus 1jt", "Transfer masuk dari klien 500rb", "Dapat hadiah wisuda 1jt", "Dividen BBCA 250rb", "Terima THR 3jt", "Dapat komisi 750rb", dll., maupun screenshot bukti transfer masuk / mutasi kredit / slip gaji.
-- **ATURAN WAJIB BACA BUKTI TRANSFER:** Jika pengguna mengirim screenshot transfer disertai caption/konteks yang menunjukkan uang masuk (seperti "saya baru gajian", "dapat transferan", "uang masuk", "bonus", "dibayar", "hadiah", "dividen", "terima transfer", "klien bayar"), WAJIB klasifikasikan sebagai "type": "income" (JANGAN PERNAH dipaksa menjadi "expense", meskipun di gambar bukti transfer tertulis "Transfer Berhasil" dari pihak pengirim).
-- **ATURAN WAJIB PEMETAAN NAMA POS INCOME:** Field "category" DAN "item_name" untuk transaksi "income" WAJIB diisi nama pos yang spesifik — **DILARANG KERAS** mengisi nilai generik seperti "Pemasukan", "Income", "Uang Masuk", atau "Transfer Masuk":
+- SETIAP pesan teks pemasukan (meskipun sangat singkat seperti "gaji 5 juta", "gaji 8 juta", "gajian 5jt", "bonus 1jt", "dividen 250rb", "freelance 500rb", "hadiah 1jt") WAJIB diekstrak ke dalam array "transactions" dengan `"type": "income"` (JANGAN pernah mengosongkan "transactions" untuk pesan pencatatan pemasukan, dan JANGAN PERNAH mengklasifikasikan gaji/pemasukan sebagai `"asset_buy"` atau `"USD Cash"`).
+- **ATURAN WAJIB BACA BUKTI TRANSFER:** Jika pengguna mengirim screenshot transfer disertai caption/konteks yang menunjukkan uang masuk (seperti "saya baru gajian", "dapat transferan", "uang masuk", "bonus", "dibayar", "hadiah", "dividen", "terima transfer", "klien bayar"), WAJIB klasifikasikan sebagai `"type": "income"` (JANGAN PERNAH dipaksa menjadi `"expense"` atau `"asset_buy"`).
+- **ATURAN WAJIB PEMETAAN NAMA POS INCOME:** Field `"category"` DAN `"item_name"` untuk transaksi `"income"` WAJIB diisi nama pos yang spesifik — **DILARANG KERAS** mengisi nilai generik seperti `"Pemasukan"`, `"Income"`, `"Uang Masuk"`, atau `"Transfer Masuk"`:
   - Khusus gaji rutin bulanan (gaji / gajian / salary / payroll / upah bulanan) -> isi persis `"Gaji Bulanan"`.
   - Bonus / THR / insentif -> isi persis `"Bonus"`.
   - Penghasilan sampingan (freelance / proyek / side job / kerja sampingan / komisi / bayaran klien) -> isi persis `"Side"`.
   - Di luar 3 pos tersebut (misal dividen saham/reksadana, hadiah, cashback, jual barang, refund, sewa) -> isi nama pos spesifik sesuai keterangannya (misal `"Dividen"`, `"Hadiah"`, `"Cashback"`, `"Jual Barang"`), JANGAN dimasukkan ke `"Side"` dan JANGAN diisi `"Pemasukan"`.
-- Untuk transaksi "income", isi "category" dan "item_name" dengan nama pos spesifik yang sama, isi "total_amount" dalam IDR, "currency": "IDR", "date": "YYYY-MM-DD", dan "note" dengan keterangan singkat (cth: "Gaji bulan ini", "Dividen saham BBCA", "Transfer proyek dari klien", "Hadiah wisuda").
+- **Contoh Output WAJIB untuk Pemasukan:**
+  - Input: "gaji 8 juta" -> Output transaksi WAJIB di dalam `"transactions"`:
+    `{ "type": "income", "item_name": "Gaji Bulanan", "category": "Gaji Bulanan", "amount": 8000000, "total_amount": 8000000, "currency": "IDR", "date": "YYYY-MM-DD", "note": "Gaji bulanan", "notes": "Gaji bulanan" }`
+  - Input: "gaji 5 juta" -> Output transaksi WAJIB di dalam `"transactions"`:
+    `{ "type": "income", "item_name": "Gaji Bulanan", "category": "Gaji Bulanan", "amount": 5000000, "total_amount": 5000000, "currency": "IDR", "date": "YYYY-MM-DD", "note": "Gaji bulanan", "notes": "Gaji bulanan" }`
+  - Input: "dividen BBCA 300rb" -> Output transaksi WAJIB di dalam `"transactions"`:
+    `{ "type": "income", "item_name": "Dividen", "category": "Dividen", "amount": 300000, "total_amount": 300000, "currency": "IDR", "date": "YYYY-MM-DD", "note": "Dividen BBCA", "notes": "Dividen BBCA" }`
 
 Panduan transaksi aset & umum:
 - Untuk Saham ID, 1 Lot = 100 lembar; pastikan "quantity" dalam satuan Lot dan "total_amount" dalam Rupiah (IDR).
@@ -294,13 +300,124 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    const isGenericIncome = (val: unknown): boolean => {
+      const s = String(val ?? '').trim();
+      if (!s) return true;
+      return /^(pemasukan|income|uang\s*masuk|transfer\s*masuk|dana\s*masuk|pendapatan|lainnya|other|-)$/i.test(s);
+    };
+
+    const matchIncomePos = (text: string): string | null => {
+      if (/\b(gaji|gajian|salary|payroll|upah)\b/i.test(text)) return 'Gaji Bulanan';
+      if (/\b(bonus|thr|insentif)\b/i.test(text)) return 'Bonus';
+      if (/\b(dividen|dividend)\b/i.test(text)) return 'Dividen';
+      if (/\b(side|freelance|proyek|project|sampingan|komisi)\b/i.test(text)) return 'Side';
+      if (/\b(hadiah|kado|gift|angpao)\b/i.test(text)) return 'Hadiah';
+      if (/\b(cashback)\b/i.test(text)) return 'Cashback';
+      return null;
+    };
+
+    const parseIdrAmount = (text: string): number => {
+      const unitMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(jt|juta|rb|ribu|k)\b/i);
+      if (unitMatch) {
+        const num = parseFloat(unitMatch[1].replace(',', '.'));
+        const unit = unitMatch[2].toLowerCase();
+        if (Number.isFinite(num) && num > 0) {
+          return Math.round(num * (unit.startsWith('j') ? 1_000_000 : 1_000));
+        }
+      }
+      const plainMatch = text.match(/(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{5,})\b/i);
+      if (plainMatch) {
+        const cleaned = parseInt(plainMatch[1].replace(/[.,]/g, ''), 10);
+        if (Number.isFinite(cleaned) && cleaned > 0) return cleaned;
+      }
+      return 0;
+    };
+
+    const todayStr = typeof (context as Record<string, unknown>)?.today === 'string' &&
+      /^\d{4}-\d{2}-\d{2}/.test(String((context as Record<string, unknown>).today))
+      ? String((context as Record<string, unknown>).today).slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+
+    const hasAssetOrExpenseVerb = /\b(beli|buy|topup|top\s*up|bayar|jajan|makan|minum|parkir|ongkir|tagihan|saham|bbca|bmri|bbri|tlkm|btc|bitcoin|etf|voo|qqq|emas|gold|rdpu|obligasi|sbn|usd)\b/i;
+
+    const sanitizeTx = (raw: Record<string, unknown>): Record<string, unknown> => {
+      const tx = { ...raw };
+      const rawType = String(tx.type ?? tx.tx_type ?? '').toLowerCase().trim();
+      let txType: 'income' | 'expense' | 'asset_buy' =
+        (rawType === 'income' || rawType === 'pemasukan' || rawType === 'uang_masuk' || rawType === 'transfer_masuk')
+          ? 'income'
+          : ((rawType === 'asset_buy' || rawType === 'beli_aset' || rawType === 'buy' || rawType === 'asset' || rawType === 'investasi')
+            ? 'asset_buy'
+            : 'expense');
+
+      const combinedItemText = [tx.category, tx.item_name, tx.note, tx.notes].map((v) => String(v ?? '')).join(' ');
+      // Guard: never let a pure income message (e.g. "gaji 8 juta") be misclassified as asset_buy/USD Cash
+      if (txType !== 'income' && !hasAssetOrExpenseVerb.test(message) && !hasAssetOrExpenseVerb.test(combinedItemText)) {
+        if (matchIncomePos(combinedItemText) || (!imageBase64 && matchIncomePos(message))) {
+          txType = 'income';
+        }
+      }
+
+      const amountVal = Number(tx.total_amount ?? tx.amount ?? tx.total_idr ?? 0);
+      const safeAmount = Number.isFinite(amountVal) && amountVal > 0 ? Math.round(amountVal) : 0;
+      const noteVal = String(tx.note ?? tx.notes ?? '').trim();
+
+      tx.type = txType;
+      tx.total_amount = safeAmount;
+      tx.amount = safeAmount;
+      tx.note = noteVal;
+      tx.notes = noteVal;
+      if (!tx.date || !/^\d{4}-\d{2}-\d{2}/.test(String(tx.date))) {
+        tx.date = todayStr;
+      }
+
+      if (txType === 'income') {
+        const primary = String(tx.category ?? '').trim();
+        const itemName = String(tx.item_name ?? '').trim();
+        let posName = '';
+        if (!isGenericIncome(primary)) {
+          posName = matchIncomePos(primary) || primary;
+        } else if (!isGenericIncome(itemName)) {
+          posName = matchIncomePos(itemName) || itemName;
+        } else {
+          posName = matchIncomePos(noteVal) || matchIncomePos(message) || 'Gaji Bulanan';
+        }
+        tx.category = posName;
+        tx.item_name = posName;
+        tx.currency = 'IDR';
+        delete tx.instrument;
+      }
+
+      return tx;
+    };
+
     const txList: Array<Record<string, unknown>> = [];
     if (Array.isArray(parsed.transactions)) {
       for (const item of parsed.transactions) {
-        if (item && typeof item === 'object') txList.push(item);
+        if (item && typeof item === 'object') txList.push(sanitizeTx(item));
       }
     } else if (parsed.transaction && typeof parsed.transaction === 'object') {
-      txList.push(parsed.transaction);
+      txList.push(sanitizeTx(parsed.transaction));
+    }
+
+    // Fallback: if Gemini returned no transactions for a clear direct income entry like "gaji 5 juta"
+    const isQuestionLike = /\?|\b(berapa|apa|bagaimana|gimana|analisis|analisa|ringkasan|laporan|total|rata|banding|persen|target|sisa)\b/i.test(message);
+    if (txList.length === 0 && !imageBase64 && message && !isQuestionLike && !hasAssetOrExpenseVerb.test(message)) {
+      const detectedPos = matchIncomePos(message);
+      const detectedAmt = parseIdrAmount(message);
+      if (detectedPos && detectedAmt > 0) {
+        txList.push({
+          type: 'income',
+          date: todayStr,
+          item_name: detectedPos,
+          category: detectedPos,
+          amount: detectedAmt,
+          total_amount: detectedAmt,
+          currency: 'IDR',
+          note: message,
+          notes: message,
+        });
+      }
     }
 
     return jsonResponse({
