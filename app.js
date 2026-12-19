@@ -371,6 +371,7 @@
     }
 
     if (state.activeTab === 'overview') renderOverview();
+    if (state.activeTab === 'analytics') renderAnalytics();
     if (state.activeTab === 'data') renderDataTab();
   }
 
@@ -2338,7 +2339,7 @@
     }
 
     const years = pts.length - 1;
-    const W = getChartWidth('view-overview');
+    const W = getChartWidth('view-analytics');
     const isWide = W >= 680;
     const H = isWide ? 222 : 204;
     const padL = isWide ? 68 : 60;
@@ -3587,25 +3588,6 @@
     const pnlNominalDisplay = state.hideBalance ? 'Rp •••••••' : totalPnl.nominalText;
     const pnlPctDisplay = totalPnl.pctText;
 
-    const simParams = getEffectiveSimParams(summary);
-    const simProj = computeCompoundingProjection(simParams);
-    const activeSimYear = (state.sim.selectedYear != null && state.sim.selectedYear >= 0 && state.sim.selectedYear <= simParams.years)
-      ? state.sim.selectedYear
-      : simParams.years;
-    const activeSimPt = simProj.points[activeSimYear] || simProj.points[simProj.points.length - 1];
-    const yearsRangePct = (((simParams.years - 1) / (SIM_MAX_YEARS - 1)) * 100).toFixed(1);
-    const cagrRangePct = (((simParams.cagr - 1) / (SIM_MAX_CAGR - 1)) * 100).toFixed(1);
-    const cagrDisplay = Number.isInteger(simParams.cagr)
-      ? String(simParams.cagr)
-      : simParams.cagr.toFixed(1).replace('.', ',');
-    const multDisplay = formatSimMultiple(simProj.multiple);
-
-    const pFmt = maskSimMoney(formatSimRp(simProj.totalPrincipal));
-    const prFmt = maskSimMoney('+' + formatSimRp(simProj.totalProfit));
-    const fFmt = maskSimMoney(formatSimRp(simProj.totalAsset));
-    const simInitialDisplay = state.hideBalance ? MASKED_SIM_NOMINAL : simParams.initial.toLocaleString('id-ID');
-    const simMonthlyDisplay = state.hideBalance ? MASKED_SIM_NOMINAL : simParams.monthly.toLocaleString('id-ID');
-    const simPrefixHiddenAttr = state.hideBalance ? ' hidden' : '';
     const eyeIconSvg = state.hideBalance
       ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
       : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -3770,120 +3752,13 @@
             ${renderGrowthChartSVG(series, state.selectedChartIdx)}
           </div>
         </section>
-
-        <!-- Asset Growth Simulation Card (Compounding / CAGR) -->
-        <section class="card chart-card sim-card" aria-label="Simulasi Pertumbuhan Aset Compounding">
-          <div class="chart-header">
-            <div class="sim-title-group">
-              <h2 class="section-title">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15c3.5-1 6.5-3.5 11-10"/><polyline points="14 5 18 5 18 9"/></svg>
-                Simulasi Pertumbuhan Aset (Compounding)
-              </h2>
-              <button type="button" id="sim-reset-btn" class="sim-reset-btn" ${simParams.isCustomized ? '' : 'hidden'}>Reset Default</button>
-            </div>
-            <div class="chart-legend">
-              <span class="legend-item"><span class="legend-line-dashed"></span>Total Modal Disetor</span>
-              <span class="legend-item"><span class="legend-dot" style="background:#10B981"></span>Estimasi Nilai Aset</span>
-            </div>
-          </div>
-
-          <!-- 4 Interactive Controls -->
-          <div class="sim-controls-grid">
-            <div class="sim-control-box">
-              <label class="sim-control-label" for="sim-initial-input">Modal Awal</label>
-              <div class="sim-money-field">
-                <span class="sim-money-prefix"${simPrefixHiddenAttr}>Rp</span>
-                <input id="sim-initial-input" class="sim-money-input tabular" type="text" inputmode="numeric"
-                  value="${escapeHtml(simInitialDisplay)}" aria-label="Modal Awal Rupiah" />
-              </div>
-              <span class="sim-control-hint">Otomatis dari total dana saat ini</span>
-            </div>
-
-            <div class="sim-control-box">
-              <label class="sim-control-label" for="sim-monthly-input">Setoran Bulanan</label>
-              <div class="sim-money-field">
-                <span class="sim-money-prefix"${simPrefixHiddenAttr}>Rp</span>
-                <input id="sim-monthly-input" class="sim-money-input tabular" type="text" inputmode="numeric"
-                  value="${escapeHtml(simMonthlyDisplay)}" aria-label="Setoran Bulanan Rupiah" />
-              </div>
-              <span class="sim-control-hint">Dari setoran rutin bulanan</span>
-            </div>
-
-            <div class="sim-control-box">
-              <div class="sim-slider-top">
-                <label class="sim-control-label" for="sim-years-input">Jangka Waktu</label>
-                <div class="sim-pill-input">
-                  <input id="sim-years-input" class="sim-inline-num tabular" type="text" inputmode="numeric"
-                    value="${simParams.years}" aria-label="Jangka Waktu Tahun" />
-                  <span>Tahun</span>
-                </div>
-              </div>
-              <input id="sim-years-range" class="sim-range is-blue" type="range" min="1" max="${SIM_MAX_YEARS}" step="1"
-                value="${simParams.years}" style="--pct:${yearsRangePct}%" aria-label="Geser Jangka Waktu Tahun" />
-              <div class="sim-range-scale tabular"><span>1 thn</span><span>35 thn</span><span>70 thn</span></div>
-            </div>
-
-            <div class="sim-control-box">
-              <div class="sim-slider-top">
-                <label class="sim-control-label" for="sim-cagr-input">Estimasi Return / CAGR</label>
-                <div class="sim-pill-input is-emerald">
-                  <input id="sim-cagr-input" class="sim-inline-num tabular" type="text" inputmode="decimal"
-                    value="${escapeHtml(cagrDisplay)}" aria-label="Estimasi Return CAGR Persen per Tahun" />
-                  <span>% / thn</span>
-                </div>
-              </div>
-              <input id="sim-cagr-range" class="sim-range is-emerald" type="range" min="1" max="${SIM_MAX_CAGR}" step="0.5"
-                value="${simParams.cagr}" style="--pct:${cagrRangePct}%" aria-label="Geser Estimasi Return CAGR" />
-              <div class="sim-range-scale tabular"><span>1%</span><span>35%</span><span>70%</span></div>
-            </div>
-          </div>
-
-          <!-- 3 Simulation Result Summary Boxes -->
-          <div class="sim-summary-grid">
-            <div class="sim-sum-card">
-              <span class="sim-sum-label">Total Modal Disetor</span>
-              <span id="sim-sum-principal" class="sim-sum-val ${pFmt.length >= 16 ? 'is-long' : ''} tabular">${escapeHtml(pFmt)}</span>
-              <span id="sim-sum-principal-sub" class="sim-sum-sub tabular">Modal awal + ${simParams.years * 12}x setoran</span>
-            </div>
-            <div class="sim-sum-card is-profit">
-              <div class="sim-sum-top">
-                <span class="sim-sum-label">Estimasi Profit (Compounding)</span>
-              </div>
-              <span id="sim-sum-profit" class="sim-sum-val is-emerald ${prFmt.length >= 16 ? 'is-long' : ''} tabular">${escapeHtml(prFmt)}</span>
-              <span id="sim-sum-profit-pct" class="sim-sum-badge tabular">+${escapeHtml(formatSimProfitPct(simProj.profitRatio))} imbal hasil</span>
-            </div>
-            <div class="sim-sum-card is-final">
-              <span class="sim-sum-label">Total Nilai Akhir</span>
-              <span id="sim-sum-final" class="sim-sum-val is-final-val ${fFmt.length >= 16 ? 'is-long' : ''} tabular">${escapeHtml(fFmt)}</span>
-              <span id="sim-sum-final-sub" class="sim-sum-sub tabular">Tahun ke-${simParams.years} (CAGR ${escapeHtml(cagrDisplay)}%/thn${escapeHtml(multDisplay)})</span>
-            </div>
-          </div>
-
-          <div id="sim-chart-readout" class="chart-readout is-emerald">
-            ${renderSimReadoutHtml(activeSimPt)}
-          </div>
-
-          <div id="sim-chart-wrap" class="chart-wrap is-scrubbable">
-            ${renderCompoundingChartSVG(simProj, activeSimYear)}
-          </div>
-        </section>
       </div>
     `;
-
-    bindSimulationControls(summary);
 
     bindChartScrub(document.getElementById('growth-chart-wrap'), (idx) => {
       if (idx === state.selectedChartIdx) return false;
       state.selectedChartIdx = idx;
       updateGrowthChartDOM(summary);
-      return true;
-    });
-
-    bindChartScrub(document.getElementById('sim-chart-wrap'), (yr) => {
-      const curActive = state.sim.selectedYear != null ? state.sim.selectedYear : state.sim.years;
-      if (yr === curActive) return false;
-      state.sim.selectedYear = yr === state.sim.years ? null : yr;
-      updateSimChartOnlyDOM(summary);
       return true;
     });
   }
@@ -5275,6 +5150,129 @@
           </p>
         `}
       </section>
+
+      ${renderCompoundingSimulationCard(summary)}
+    `;
+  }
+
+  function renderCompoundingSimulationCard(summary) {
+    const simParams = getEffectiveSimParams(summary);
+    const simProj = computeCompoundingProjection(simParams);
+    const activeSimYear = (state.sim.selectedYear != null && state.sim.selectedYear >= 0 && state.sim.selectedYear <= simParams.years)
+      ? state.sim.selectedYear
+      : simParams.years;
+    const activeSimPt = simProj.points[activeSimYear] || simProj.points[simProj.points.length - 1];
+    const yearsRangePct = (((simParams.years - 1) / (SIM_MAX_YEARS - 1)) * 100).toFixed(1);
+    const cagrRangePct = (((simParams.cagr - 1) / (SIM_MAX_CAGR - 1)) * 100).toFixed(1);
+    const cagrDisplay = Number.isInteger(simParams.cagr)
+      ? String(simParams.cagr)
+      : simParams.cagr.toFixed(1).replace('.', ',');
+    const multDisplay = formatSimMultiple(simProj.multiple);
+
+    const pFmt = maskSimMoney(formatSimRp(simProj.totalPrincipal));
+    const prFmt = maskSimMoney('+' + formatSimRp(simProj.totalProfit));
+    const fFmt = maskSimMoney(formatSimRp(simProj.totalAsset));
+    const simInitialDisplay = state.hideBalance ? MASKED_SIM_NOMINAL : simParams.initial.toLocaleString('id-ID');
+    const simMonthlyDisplay = state.hideBalance ? MASKED_SIM_NOMINAL : simParams.monthly.toLocaleString('id-ID');
+    const simPrefixHiddenAttr = state.hideBalance ? ' hidden' : '';
+
+    return `
+      <!-- Asset Growth Simulation Card (Compounding / CAGR) -->
+      <section class="card chart-card sim-card" aria-label="Simulasi Pertumbuhan Aset Compounding">
+        <div class="chart-header">
+          <div class="sim-title-group">
+            <h2 class="section-title">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15c3.5-1 6.5-3.5 11-10"/><polyline points="14 5 18 5 18 9"/></svg>
+              Simulasi Pertumbuhan Aset (Compounding)
+            </h2>
+            <button type="button" id="sim-reset-btn" class="sim-reset-btn" ${simParams.isCustomized ? '' : 'hidden'}>Reset Default</button>
+          </div>
+          <div class="chart-legend">
+            <span class="legend-item"><span class="legend-line-dashed"></span>Total Modal Disetor</span>
+            <span class="legend-item"><span class="legend-dot" style="background:#10B981"></span>Estimasi Nilai Aset</span>
+          </div>
+        </div>
+
+        <!-- 4 Interactive Controls -->
+        <div class="sim-controls-grid">
+          <div class="sim-control-box">
+            <label class="sim-control-label" for="sim-initial-input">Modal Awal</label>
+            <div class="sim-money-field">
+              <span class="sim-money-prefix"${simPrefixHiddenAttr}>Rp</span>
+              <input id="sim-initial-input" class="sim-money-input tabular" type="text" inputmode="numeric"
+                value="${escapeHtml(simInitialDisplay)}" aria-label="Modal Awal Rupiah" />
+            </div>
+            <span class="sim-control-hint">Otomatis dari total dana saat ini</span>
+          </div>
+
+          <div class="sim-control-box">
+            <label class="sim-control-label" for="sim-monthly-input">Setoran Bulanan</label>
+            <div class="sim-money-field">
+              <span class="sim-money-prefix"${simPrefixHiddenAttr}>Rp</span>
+              <input id="sim-monthly-input" class="sim-money-input tabular" type="text" inputmode="numeric"
+                value="${escapeHtml(simMonthlyDisplay)}" aria-label="Setoran Bulanan Rupiah" />
+            </div>
+            <span class="sim-control-hint">Dari setoran rutin bulanan</span>
+          </div>
+
+          <div class="sim-control-box">
+            <div class="sim-slider-top">
+              <label class="sim-control-label" for="sim-years-input">Jangka Waktu</label>
+              <div class="sim-pill-input">
+                <input id="sim-years-input" class="sim-inline-num tabular" type="text" inputmode="numeric"
+                  value="${simParams.years}" aria-label="Jangka Waktu Tahun" />
+                <span>Tahun</span>
+              </div>
+            </div>
+            <input id="sim-years-range" class="sim-range is-blue" type="range" min="1" max="${SIM_MAX_YEARS}" step="1"
+              value="${simParams.years}" style="--pct:${yearsRangePct}%" aria-label="Geser Jangka Waktu Tahun" />
+            <div class="sim-range-scale tabular"><span>1 thn</span><span>35 thn</span><span>70 thn</span></div>
+          </div>
+
+          <div class="sim-control-box">
+            <div class="sim-slider-top">
+              <label class="sim-control-label" for="sim-cagr-input">Estimasi Return / CAGR</label>
+              <div class="sim-pill-input is-emerald">
+                <input id="sim-cagr-input" class="sim-inline-num tabular" type="text" inputmode="decimal"
+                  value="${escapeHtml(cagrDisplay)}" aria-label="Estimasi Return CAGR Persen per Tahun" />
+                <span>% / thn</span>
+              </div>
+            </div>
+            <input id="sim-cagr-range" class="sim-range is-emerald" type="range" min="1" max="${SIM_MAX_CAGR}" step="0.5"
+              value="${simParams.cagr}" style="--pct:${cagrRangePct}%" aria-label="Geser Estimasi Return CAGR" />
+            <div class="sim-range-scale tabular"><span>1%</span><span>35%</span><span>70%</span></div>
+          </div>
+        </div>
+
+        <!-- 3 Simulation Result Summary Boxes -->
+        <div class="sim-summary-grid">
+          <div class="sim-sum-card">
+            <span class="sim-sum-label">Total Modal Disetor</span>
+            <span id="sim-sum-principal" class="sim-sum-val ${pFmt.length >= 16 ? 'is-long' : ''} tabular">${escapeHtml(pFmt)}</span>
+            <span id="sim-sum-principal-sub" class="sim-sum-sub tabular">Modal awal + ${simParams.years * 12}x setoran</span>
+          </div>
+          <div class="sim-sum-card is-profit">
+            <div class="sim-sum-top">
+              <span class="sim-sum-label">Estimasi Profit (Compounding)</span>
+            </div>
+            <span id="sim-sum-profit" class="sim-sum-val is-emerald ${prFmt.length >= 16 ? 'is-long' : ''} tabular">${escapeHtml(prFmt)}</span>
+            <span id="sim-sum-profit-pct" class="sim-sum-badge tabular">+${escapeHtml(formatSimProfitPct(simProj.profitRatio))} imbal hasil</span>
+          </div>
+          <div class="sim-sum-card is-final">
+            <span class="sim-sum-label">Total Nilai Akhir</span>
+            <span id="sim-sum-final" class="sim-sum-val is-final-val ${fFmt.length >= 16 ? 'is-long' : ''} tabular">${escapeHtml(fFmt)}</span>
+            <span id="sim-sum-final-sub" class="sim-sum-sub tabular">Tahun ke-${simParams.years} (CAGR ${escapeHtml(cagrDisplay)}%/thn${escapeHtml(multDisplay)})</span>
+          </div>
+        </div>
+
+        <div id="sim-chart-readout" class="chart-readout is-emerald">
+          ${renderSimReadoutHtml(activeSimPt)}
+        </div>
+
+        <div id="sim-chart-wrap" class="chart-wrap is-scrubbable">
+          ${renderCompoundingChartSVG(simProj, activeSimYear)}
+        </div>
+      </section>
     `;
   }
 
@@ -5319,6 +5317,18 @@
           if (idx === state.selectedAnalyticsChartIdx) return false;
           state.selectedAnalyticsChartIdx = idx;
           updateAnalyticsChartDOM(summary);
+          return true;
+        });
+      }
+    } else {
+      bindSimulationControls(summary);
+      const simChartWrap = document.getElementById('sim-chart-wrap');
+      if (simChartWrap) {
+        bindChartScrub(simChartWrap, (yr) => {
+          const curActive = state.sim.selectedYear != null ? state.sim.selectedYear : state.sim.years;
+          if (yr === curActive) return false;
+          state.sim.selectedYear = yr === state.sim.years ? null : yr;
+          updateSimChartOnlyDOM(summary);
           return true;
         });
       }
