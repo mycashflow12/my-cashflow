@@ -9353,12 +9353,16 @@
     const name = String(assetName || '').trim();
     if (!name) return { availableIdr: 0, allocatedIdr: 0 };
     const allocatedIdr = Math.max(0, Math.round(Number(getAssetTotalAllocation(name)) || 0));
+    const isEmergencyName = isEmergencyIdrName(name) || /^dana\s+darurat/i.test(name);
+    if (!isEmergencyName && allocatedIdr <= 0) {
+      return { availableIdr: 0, allocatedIdr: 0 };
+    }
     if (window.AssetJournalStore && typeof window.AssetJournalStore.computeAssetPortfolio === 'function') {
       const data = window.AssetJournalStore.computeAssetPortfolio(name, state.fx.rate || 16000, {
         allocatedIdr
       });
       if (data) {
-        const isEmergency = Boolean(
+        const isEmergency = isEmergencyName || Boolean(
           data.isEmergencyFund ||
           (data.config && (data.config.subGroup === 'emergency_cash' || data.config.name === 'Dana Darurat'))
         );

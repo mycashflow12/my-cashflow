@@ -706,7 +706,7 @@
                 <span>${esc(balanceCheck.message)}</span>
               </div>
               <button type="button" class="ai-tx-lock-cta" data-ai-action="go-cashflow">
-                Atur di Cashflow &rarr;
+                Atur Alokasi di Cashflow &rarr;
               </button>
             </div>`
           : ''
@@ -733,9 +733,10 @@
 
   function getAssetBuyBalanceCheck(tx) {
     if (!tx || tx.type !== 'asset_buy' || tx.saved) {
-      return { locked: false, isZero: false, availableIdr: 0, neededIdr: 0, message: '' };
+      return { locked: false, isZero: false, instrumentName: '', itemLabel: '', availableIdr: 0, neededIdr: 0, message: '' };
     }
     const instrumentName = String(tx.categoryOrInstrument || 'Saham ID').trim();
+    const itemLabel = String(tx.itemName || instrumentName).trim() || instrumentName;
     const neededIdr = Math.max(0, Math.round(Number(tx.totalAmount) || 0));
     const bal = (typeof hooks.getInstrumentBalance === 'function'
       ? hooks.getInstrumentBalance(instrumentName)
@@ -746,6 +747,8 @@
       return {
         locked: true,
         isZero: true,
+        instrumentName,
+        itemLabel,
         availableIdr: 0,
         neededIdr,
         message: `Alokasi dana ${instrumentName} masih Rp 0. Isi terlebih dahulu di menu Cashflow sebelum mencatat pembelian.`
@@ -755,12 +758,26 @@
       return {
         locked: true,
         isZero: false,
+        instrumentName,
+        itemLabel,
         availableIdr,
         neededIdr,
         message: `Saldo alokasi ${instrumentName} tidak cukup (Tersedia: ${hooks.formatRp(availableIdr)}, Butuh: ${hooks.formatRp(neededIdr)}). Tambah alokasi di menu Cashflow dulu.`
       };
     }
-    return { locked: false, isZero: false, availableIdr, neededIdr, message: '' };
+    return { locked: false, isZero: false, instrumentName, itemLabel, availableIdr, neededIdr, message: '' };
+  }
+
+  function buildBlockedAssetReply(blockedChecks) {
+    if (!Array.isArray(blockedChecks) || blockedChecks.length === 0) return '';
+    if (blockedChecks.length === 1) {
+      const b = blockedChecks[0];
+      return `Saldo alokasi **${b.instrumentName}** Anda tidak cukup untuk membeli **${b.itemLabel}** sebesar **${hooks.formatRp(b.neededIdr)}** (Tersedia: **${hooks.formatRp(b.availableIdr)}**). Silakan periksa dan isi kembali alokasi dana di menu Cashflow terlebih dahulu.`;
+    }
+    const lines = blockedChecks.map(
+      (b) => `- **${b.instrumentName}** (${b.itemLabel}): butuh **${hooks.formatRp(b.neededIdr)}**, tersedia **${hooks.formatRp(b.availableIdr)}**`
+    );
+    return `Saldo alokasi Anda tidak cukup untuk mencatat pembelian aset berikut:\n${lines.join('\n')}\n\nSilakan periksa dan isi kembali alokasi dana di menu Cashflow terlebih dahulu.`;
   }
 
   function renderMessagesHtml() {
@@ -807,8 +824,20 @@
       const imgHtml = msg.imageDataUrl
         ? `<img class="ai-msg-image" src="${esc(msg.imageDataUrl)}" alt="Lampiran transaksi" />`
         : '';
-      const textHtml = msg.text ? `<div class="ai-msg-text">${renderMarkdownLite(msg.text)}</div>` : '';
       const txList = getMsgTransactions(msg);
+      let displayText = msg.text;
+      if (msg.role === 'assistant' && txList.length > 0) {
+        const stillBlocked = txList
+          .filter((t) => t && t.type === 'asset_buy' && !t.saved)
+          .map((t) => getAssetBuyBalanceCheck(t))
+          .filter((c) => c.locked);
+        if (stillBlocked.length > 0) {
+          displayText = buildBlockedAssetReply(stillBlocked);
+        } else if (msg.originalReplyText) {
+          displayText = msg.originalReplyText;
+        }
+      }
+      const textHtml = displayText ? `<div class="ai-msg-text">${renderMarkdownLite(displayText)}</div>` : '';
       const txHtml = txList.map((tx, idx) => renderTransactionCard(msg.id, tx, idx, txList.length)).join('');
       const unsavedTxs = txList.filter((t) => !t.saved && !t.isEditing && !getAssetBuyBalanceCheck(t).locked);
       const anySaving = txList.some((t) => t.isSaving);
@@ -1033,10 +1062,21 @@
         }
       }
 
+      // Mandatory pre-save interception for asset_buy with insufficient instrument allocation
+      const blockedAssetChecks = normalizedTxs
+        .filter((t) => t && t.type === 'asset_buy')
+        .map((t) => getAssetBuyBalanceCheck(t))
+        .filter((c) => c.locked);
+
+      const finalReplyText = blockedAssetChecks.length > 0
+        ? buildBlockedAssetReply(blockedAssetChecks)
+        : replyText;
+
       chatState.messages.push({
         id: uid(),
         role: 'assistant',
-        text: replyText,
+        text: finalReplyText,
+        originalReplyText: blockedAssetChecks.length > 0 ? replyText : null,
         transactions: normalizedTxs,
         transaction: normalizedTxs[0] || null,
         timestamp: formatTimeNow()
