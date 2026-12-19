@@ -22,7 +22,8 @@
     getAssetAllocationHistory: () => [],
     getEmergencyContext: () => null,
     openRunwayTargetModal: () => {},
-    onBackToHome: () => {}
+    onBackToHome: () => {},
+    onGoToCashflow: () => {}
   };
 
   const uiState = {
@@ -52,6 +53,46 @@
       return 'USD Cash';
     }
     return uiState.assetName;
+  }
+
+  function isPurchaseLockedForAsset(data) {
+    if (!data) return false;
+    const isEmergency = Boolean(
+      data.isEmergencyFund ||
+      (data.config && (data.config.subGroup === 'emergency_cash' || data.config.name === 'Dana Darurat'))
+    );
+    if (isEmergency) {
+      const rawAlloc = Math.max(0, Number(data.baseAllocatedIdr ?? data.allocatedIdr) || 0);
+      const incomingWithdraw = Math.max(0, Number(data.incomingWithdrawTotalIdr) || 0);
+      const txCount = Array.isArray(data.transactions) ? data.transactions.length : 0;
+      const curBal = Math.max(0, Number(data.currentBalanceIdr) || 0);
+      return (rawAlloc + incomingWithdraw) <= 0 && txCount === 0 && curBal <= 0;
+    }
+    const rawAlloc = Math.max(0, Number(data.rawAllocatedIdr ?? data.allocatedIdr) || 0);
+    const txCount = Array.isArray(data.transactions) ? data.transactions.length : 0;
+    const holdingsCount = Array.isArray(data.holdings) ? data.holdings.length : 0;
+    const equityIdr = Math.max(0, Number(data.totalEquityIdr) || 0);
+    const availIdr = Math.max(0, Number(data.availableBalanceIdr) || 0);
+    return rawAlloc <= 0 && txCount === 0 && holdingsCount === 0 && equityIdr <= 0 && availIdr <= 0;
+  }
+
+  function renderNoAllocationBanner(instrumentName) {
+    const label = String(instrumentName || 'instrumen ini').trim();
+    return `
+      <section class="ad-lock-banner card" role="status" aria-live="polite">
+        <div class="ad-lock-banner-content">
+          <span class="ad-lock-banner-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          </span>
+          <p class="ad-lock-banner-msg">
+            Isi terlebih dahulu alokasi dana untuk <strong>${ctx.escapeHtml(label)}</strong> di menu Cashflow (atau Aset Awal) sebelum mencatat pembelian.
+          </p>
+        </div>
+        <button type="button" class="ad-lock-banner-btn" data-ad-action="go-to-cashflow">
+          Atur di Cashflow &rarr;
+        </button>
+      </section>
+    `;
   }
 
   function formatUsdVal(val, maxDec = 2) {
@@ -1516,6 +1557,8 @@
     const isBonds = data.assetName === 'Bonds';
     const isUsdCash = data.config && data.config.subGroup === 'usd_cash';
     const isGold = data.assetName === 'Gold';
+    const purchaseLocked = isPurchaseLockedForAsset(data);
+    const lockBtnAttr = purchaseLocked ? ' disabled aria-disabled="true" title="Isi alokasi dana di Cashflow atau Aset Awal terlebih dahulu"' : '';
     if (!data.holdings.length) {
       return `
         <div class="ad-empty-card card">
@@ -1528,7 +1571,7 @@
               ? `Saldo Tersedia ${ctx.escapeHtml(data.assetName)} Anda saat ini <strong>${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</strong>. Catat pembelian pertama untuk mulai memantau ${isRdpu ? 'pertumbuhan CAGR harian' : (isBonds ? 'kupon & valuasi obligasi' : 'valuasi realtime')}.`
               : 'Catat transaksi pembelian pertama di Jurnal Transaksi untuk menghitung harga rata-rata, valuasi pasar, dan P/L secara otomatis.'}
           </p>
-          <button type="button" class="btn-primary ad-empty-cta" data-ad-action="add-tx">
+          <button type="button" class="btn-primary ad-empty-cta" data-ad-action="add-tx"${lockBtnAttr}>
             + Catat Transaksi Pertama
           </button>
         </div>
@@ -1582,7 +1625,7 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
             </button>
           ` : ''))}
-          <button type="button" class="ad-btn-add-sm" data-ad-action="add-tx">+ Transaksi</button>
+          <button type="button" class="ad-btn-add-sm" data-ad-action="add-tx"${lockBtnAttr}>+ Transaksi</button>
         </div>
       </div>
       <div class="ad-holding-list">
@@ -1681,10 +1724,12 @@
     const isUsEquity = cfg.group === 'us_equity';
     const isRdpu = cfg.name === 'RDPU';
     const isBonds = cfg.name === 'Bonds';
+    const purchaseLocked = isPurchaseLockedForAsset(data);
+    const lockBtnAttr = purchaseLocked ? ' disabled aria-disabled="true" title="Isi alokasi dana di Cashflow atau Aset Awal terlebih dahulu"' : '';
     const headerHtml = `
       <div class="ad-journal-bar">
         <span class="ad-journal-count">${data.transactions.length} Transaksi Tercatat</span>
-        <button type="button" class="btn-primary ad-btn-add" data-ad-action="add-tx">
+        <button type="button" class="btn-primary ad-btn-add" data-ad-action="add-tx"${lockBtnAttr}>
           + Catat Transaksi
         </button>
       </div>
@@ -1952,11 +1997,17 @@
           </div>
         `;
 
+      const idrLocked = isPurchaseLockedForAsset(data);
+      const usdLocked = isPurchaseLockedForAsset(usdData);
+      const allEmergencyLocked = idrLocked && usdLocked && !hasOthers;
+      const idrLockAttr = idrLocked ? ' disabled aria-disabled="true" title="Isi alokasi dana di Cashflow atau Aset Awal terlebih dahulu"' : '';
+
       return `
+        ${(idrLocked && !allEmergencyLocked) ? renderNoAllocationBanner('Dana Darurat') : ''}
         <section class="ad-em-pocket-card card">
           <div class="ad-summary-head">
             <span class="ad-group-chip">Sub-Kantong Rupiah (IDR)</span>
-            <button type="button" class="ad-quick-add-btn" data-ad-action="add-tx" data-asset-name="Dana Darurat">Gunakan / Withdraw</button>
+            <button type="button" class="ad-quick-add-btn" data-ad-action="add-tx" data-asset-name="Dana Darurat"${idrLockAttr}>Gunakan / Withdraw</button>
           </div>
 
           <div class="ad-em-pocket-hero">
@@ -1988,6 +2039,9 @@
 
     // --- Sub-Pocket 2: USD Cash (preserving all USD Cash features) ---
     const renderUsdPocketPanel = () => {
+      const idrLocked = isPurchaseLockedForAsset(data);
+      const usdLocked = isPurchaseLockedForAsset(usdData);
+      const allEmergencyLocked = idrLocked && usdLocked && !hasOthers;
       const fx = ctx.getFxState ? ctx.getFxState() : {};
       const fxLiveText = fx.loading
         ? 'Memuat kurs USD...'
@@ -2008,6 +2062,7 @@
         : '';
 
       return `
+        ${(usdLocked && !allEmergencyLocked) ? renderNoAllocationBanner('USD Cash') : ''}
         <section class="ad-em-pocket-card card">
           <div class="ad-summary-head">
             <span class="ad-group-chip">Sub-Kantong USD Cash</span>
@@ -2114,6 +2169,8 @@
       `;
     };
 
+    const allEmergencyLocked = isPurchaseLockedForAsset(data) && isPurchaseLockedForAsset(usdData) && !hasOthers;
+
     return `
       <div class="stack-md ad-page">
         <div class="ad-topbar">
@@ -2129,6 +2186,8 @@
 
           <span class="ad-sync-pill ${combinedSyncClass}">${ctx.escapeHtml(combinedSyncBadge)}</span>
         </div>
+
+        ${allEmergencyLocked ? renderNoAllocationBanner('Dana Darurat') : ''}
 
         <!-- Unified Header Ringkasan -->
         <section class="ad-summary-card">
@@ -2258,7 +2317,10 @@
       ? `<span class="ad-stat-sub tabular">Jual ${ctx.escapeHtml(maskMoney(formatSignedRp(data.realizedPlIdr)))} &middot; ${ctx.escapeHtml(cfg.dividendLabel)} ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.dividendIdr)))}</span>`
       : '';
 
-    let summaryHeadRightHtml = '<button type="button" class="ad-quick-add-btn" data-ad-action="add-tx">+ Catat</button>';
+    const purchaseLocked = isPurchaseLockedForAsset(data);
+    const lockBtnAttr = purchaseLocked ? ' disabled aria-disabled="true" title="Isi alokasi dana di Cashflow atau Aset Awal terlebih dahulu"' : '';
+
+    let summaryHeadRightHtml = `<button type="button" class="ad-quick-add-btn" data-ad-action="add-tx"${lockBtnAttr}>+ Catat</button>`;
     if (isBtc) {
       const m = data.btcMarket || {};
       const liveText = m.loading
@@ -2361,6 +2423,8 @@
 
           <span class="ad-sync-pill ${syncClass}">${ctx.escapeHtml(syncBadge)}</span>
         </div>
+
+        ${purchaseLocked ? renderNoAllocationBanner(data.assetName) : ''}
 
         <!-- Summary Card (Fintech Blue-White) -->
         <section class="ad-summary-card">
@@ -6166,6 +6230,11 @@
 
       if (action === 'back-home') {
         ctx.onBackToHome();
+      } else if (action === 'go-to-cashflow') {
+        if (typeof ctx.closeModal === 'function') ctx.closeModal();
+        if (typeof ctx.onGoToCashflow === 'function') {
+          ctx.onGoToCashflow();
+        }
       } else if (action === 'switch-em-pocket') {
         const nextPocket = target.dataset.pocket;
         if (['idr', 'usd', 'other'].includes(nextPocket) && nextPocket !== uiState.emergencyPocket) {
@@ -6185,6 +6254,13 @@
           render();
         }
       } else if (action === 'add-tx') {
+        if (target.disabled || target.getAttribute('aria-disabled') === 'true') return;
+        const store = global.AssetJournalStore;
+        const targetName = getEffectiveAssetName(explicitAsset);
+        if (store && targetName) {
+          const checkData = store.computeAssetPortfolio(targetName, ctx.getUsdRate());
+          if (isPurchaseLockedForAsset(checkData)) return;
+        }
         openTransactionModal(null, explicitAsset ? { assetName: explicitAsset } : null);
       } else if (action === 'sell-holding') {
         const ticker = String(target.dataset.ticker || '').trim();

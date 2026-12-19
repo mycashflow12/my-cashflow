@@ -635,6 +635,11 @@ button, input, select {
   color: var(--ink-primary);
 }
 
+.section-head.section-head-wrap {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
 .section-pill {
   font-size: 11.5px;
   font-weight: 700;
@@ -645,6 +650,73 @@ button, input, select {
   color: #1E293B;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.zero-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px 4px 6px;
+  border-radius: var(--radius-full);
+  border: 1px solid #E2E8F0;
+  background: #F8FAFC;
+  color: #64748B;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.zero-toggle-btn:hover {
+  border-color: #CBD5E1;
+  background: #F1F5F9;
+  color: #334155;
+}
+
+.zero-toggle-btn.is-active {
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #047857;
+}
+
+.zero-toggle-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 24px;
+  height: 14px;
+  border-radius: 999px;
+  background: #CBD5E1;
+  transition: background 0.18s ease;
+  flex-shrink: 0;
+}
+
+.zero-toggle-btn.is-active .zero-toggle-track {
+  background: #10B981;
+}
+
+.zero-toggle-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+  transform: translateX(2px);
+  transition: transform 0.18s ease;
+}
+
+.zero-toggle-btn.is-active .zero-toggle-thumb {
+  transform: translateX(12px);
+}
+
+.zero-toggle-label {
+  letter-spacing: -0.01em;
 }
 
 .instrument-grid {
@@ -824,6 +896,49 @@ button, input, select {
 .instrument-card.is-cash.is-deficit .pct-chip {
   background: rgba(220, 38, 38, 0.14);
   color: var(--danger);
+}
+
+/* Muted Instrument Card (Rp 0 / belum dialokasikan) */
+.instrument-card.is-muted {
+  background: #F8FAFC;
+  border-color: rgba(226, 232, 240, 0.78);
+  box-shadow: none;
+}
+
+.instrument-card.is-muted:hover {
+  background: #F1F5F9;
+  border-color: #CBD5E1;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+}
+
+.instrument-card.is-muted .instrument-name {
+  color: #64748B;
+}
+
+.instrument-card.is-muted .instrument-val {
+  color: #94A3B8;
+  font-weight: 700;
+}
+
+.instrument-card.is-muted .instrument-sub-val {
+  color: #94A3B8;
+}
+
+.instrument-card.is-muted .pct-chip {
+  background: rgba(148, 163, 184, 0.15);
+  color: #94A3B8;
+}
+
+.instrument-card.is-muted .instrument-dot {
+  opacity: 0.42;
+}
+
+.instrument-card.is-muted .instrument-arrow {
+  color: #94A3B8;
+}
+
+.instrument-card.is-muted:hover .instrument-arrow {
+  color: #64748B;
 }
 
 /* Growth & Compounding Chart Cards */
@@ -5699,6 +5814,82 @@ button, input, select {
 .ad-sip-edit-btn {
   padding: 9px 14px;
   font-size: 13px;
+}
+
+/* Purchase Lock Info Banner (Rp 0 Allocation) */
+.ad-lock-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 15px;
+  background: linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%);
+  border: 1px solid #FDE68A;
+  color: #78350F;
+}
+
+.ad-lock-banner-content {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ad-lock-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #D97706;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.ad-lock-banner-msg {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: #78350F;
+}
+
+.ad-lock-banner-msg strong {
+  color: #451A03;
+  font-weight: 700;
+}
+
+.ad-lock-banner-btn {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid #F59E0B;
+  background: #FFFFFF;
+  color: #B45309;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.ad-lock-banner-btn:hover {
+  background: #FEF3C7;
+  border-color: #D97706;
+  color: #92400E;
+}
+
+.ad-lock-banner-btn:active {
+  transform: scale(0.98);
+}
+
+.ad-empty-cta:disabled,
+.ad-btn-add:disabled,
+.ad-btn-add-sm:disabled,
+.ad-quick-add-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+  box-shadow: none;
+  filter: grayscale(0.35);
 }
 
 .ad-sip-toggle-row {

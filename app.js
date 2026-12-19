@@ -81,6 +81,7 @@
     initialAssets: createDefaultInitialAssets(),
     activeTab: 'overview',      // 'overview' | 'cashflow' | 'analytics' | 'data'
     hideBalance: false,
+    hideZeroInstruments: false,
     selectedMonthId: null,
     cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
     cashflowPanel: 'list',    // 'list' (Daftar) | 'calendar' (Kalender Arus Kas)
@@ -130,6 +131,8 @@
   };
 
   const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
+  const HIDE_ZERO_INSTRUMENTS_STORAGE_KEY = 'my_cashflow_hide_zero_instruments_v1';
+  const STANDARD_HOME_INVESTMENT_NAMES = ['Saham ID', 'US Stock', 'US ETF', 'RDPU', 'Gold', 'Bonds', 'BTC'];
   const SIM_PREFS_STORAGE_KEY = 'my_cashflow_sim_prefs_v1';
   const ANALYTICS_PREFS_STORAGE_KEY = 'my_cashflow_analytics_prefs_v1';
   const TRASH_STORAGE_KEY = 'my_cashflow_trash_v1';
@@ -4207,53 +4210,118 @@
 
         <!-- Portfolio Instruments Breakdown -->
         <section class="card">
-          <div class="section-head">
+          <div class="section-head section-head-wrap">
             <h2 class="section-title">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
               Rincian Portofolio &amp; Dana Darurat
             </h2>
+            <button type="button"
+              class="zero-toggle-btn ${state.hideZeroInstruments ? 'is-active' : ''}"
+              data-action="toggle-hide-zero-instruments"
+              role="switch"
+              aria-checked="${state.hideZeroInstruments ? 'true' : 'false'}"
+              title="Sembunyikan kartu instrumen yang masih bernilai Rp 0">
+              <span class="zero-toggle-track" aria-hidden="true"><span class="zero-toggle-thumb"></span></span>
+              <span class="zero-toggle-label">Sembunyikan Rp 0</span>
+            </button>
           </div>
           ${(() => {
             const homeInstruments = (summary.instruments || []).filter((inst) => !isEmergencyCategoryInstrument(inst));
+            const existingKeys = new Set(
+              homeInstruments
+                .filter((inst) => inst && !inst.isCash && inst.type !== 'cash')
+                .map((inst) => canonicalInstrumentKey(inst.name).toLowerCase())
+            );
+            STANDARD_HOME_INVESTMENT_NAMES.forEach((stdName) => {
+              const key = canonicalInstrumentKey(stdName).toLowerCase();
+              if (!existingKeys.has(key)) {
+                homeInstruments.push({
+                  name: stdName,
+                  type: 'investment',
+                  amount: 0,
+                  color: getCategoryColor({ name: stdName, type: 'investment' }),
+                  isZeroPlaceholder: true
+                });
+                existingKeys.add(key);
+              }
+            });
+
             const emSum = summary.emergencySummary;
-            if (emSum && (emSum.hasAny || emSum.totalIdr > 0)) {
+            const emTotalIdr = emSum && Number.isFinite(Number(emSum.totalIdr)) ? Math.round(Number(emSum.totalIdr)) : 0;
+            homeInstruments.push({
+              name: 'Dana Darurat',
+              type: 'emergency',
+              amount: emTotalIdr,
+              color: (emSum && emSum.color) || getCategoryColor({ name: 'Dana Darurat', type: 'emergency' }),
+              isUnifiedEmergency: true,
+              emergencySubLabel: (emSum && emSum.subLabel) ? emSum.subLabel : 'IDR'
+            });
+
+            const hasCashCard = homeInstruments.some((inst) => inst && (inst.isCash || inst.type === 'cash'));
+            if (!hasCashCard) {
+              const cashAmt = Number.isFinite(Number(summary.totalCashWithInitial))
+                ? Math.round(Number(summary.totalCashWithInitial))
+                : 0;
               homeInstruments.push({
-                name: 'Dana Darurat',
-                type: 'emergency',
-                amount: emSum.totalIdr,
-                color: emSum.color,
-                isUnifiedEmergency: true,
-                emergencySubLabel: emSum.subLabel || 'IDR'
+                name: 'Sisa Kas',
+                type: 'cash',
+                amount: cashAmt,
+                color: cashAmt < 0 ? '#EF4444' : '#10B981',
+                isCash: true,
+                isDeficit: cashAmt < 0
               });
             }
-            homeInstruments.sort((a, b) => {
-              const getGroup = (inst) => {
-                if (inst && (inst.isCash || inst.type === 'cash')) return 2;
-                if (inst && isPortfolioInvestmentAsset(inst)) return 0;
-                return 1;
+
+            const getSafeAmount = (inst) => {
+              const n = Number(inst && inst.amount);
+              return Number.isFinite(n) ? Math.round(n) : 0;
+            };
+            const isZeroInstrument = (inst) => Boolean(inst && !inst.isCash && inst.type !== 'cash' && getSafeAmount(inst) <= 0);
+
+            const visibleInstruments = state.hideZeroInstruments
+              ? homeInstruments.filter((inst) => !isZeroInstrument(inst))
+              : homeInstruments;
+
+            visibleInstruments.sort((a, b) => {
+              const getTier = (inst) => {
+                if (inst && (inst.isCash || inst.type === 'cash')) return 4;
+                const isZero = isZeroInstrument(inst);
+                const isInv = Boolean(inst && isPortfolioInvestmentAsset(inst));
+                if (!isZero) return isInv ? 0 : 1;
+                return isInv ? 2 : 3;
               };
-              const groupA = getGroup(a);
-              const groupB = getGroup(b);
-              if (groupA !== groupB) return groupA - groupB;
+              const tierA = getTier(a);
+              const tierB = getTier(b);
+              if (tierA !== tierB) return tierA - tierB;
               return String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' });
             });
-            if (!homeInstruments.length) {
+
+            if (!visibleInstruments.length) {
               return '<div class="empty-state">Belum ada alokasi investasi atau dana darurat.</div>';
             }
+
+            const safeTotalPortfolio = (Number.isFinite(Number(summary.totalPortfolio)) && Number(summary.totalPortfolio) > 0)
+              ? Number(summary.totalPortfolio)
+              : 0;
+
             return `
             <div class="instrument-grid">
-              ${homeInstruments.map((inst) => {
-                const ratio = summary.totalPortfolio > 0 ? inst.amount / summary.totalPortfolio : 0;
+              ${visibleInstruments.map((inst) => {
+                const safeAmt = getSafeAmount(inst);
+                const ratio = safeTotalPortfolio > 0 ? (safeAmt / safeTotalPortfolio) : 0;
                 const isUnifiedEm = Boolean(inst.isUnifiedEmergency);
                 const isInvAsset = isPortfolioInvestmentAsset(inst);
                 const isClickableAsset = isUnifiedEm || isInvAsset || (window.AssetJournalStore && window.AssetJournalStore.isSupportedAssetName(inst.name));
+                const isMutedZero = isZeroInstrument(inst);
                 const cardClass = inst.isCash
                   ? (inst.isDeficit ? 'instrument-card is-cash is-deficit' : 'instrument-card is-cash')
-                  : (isClickableAsset ? 'instrument-card is-investment' : 'instrument-card');
-                const primaryValStr = maskOverviewMoney(formatRp(inst.amount));
+                  : (isClickableAsset
+                    ? (isMutedZero ? 'instrument-card is-investment is-muted' : 'instrument-card is-investment')
+                    : (isMutedZero ? 'instrument-card is-muted' : 'instrument-card'));
+                const primaryValStr = maskOverviewMoney(formatRp(safeAmt));
                 const valLenClass = primaryValStr.length >= 15 ? 'is-xlong' : (primaryValStr.length >= 13 ? 'is-long' : '');
                 const arrowIconHtml = isClickableAsset
-                  ? '<span class="instrument-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span>'
+                  ? '<span class="instrument-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span>'
                   : '';
                 return `
                   <div class="${cardClass}"${isClickableAsset ? ` role="button" tabindex="0" data-action="open-asset-detail" data-asset-name="${escapeHtml(inst.name)}"` : ''}>
@@ -8647,6 +8715,12 @@
         renderOverview();
         if (state.activeTab === 'analytics') renderAnalytics();
         if (state.activeTab === 'asset-detail' && window.AssetDetailUI) window.AssetDetailUI.render();
+      } else if (action === 'toggle-hide-zero-instruments') {
+        state.hideZeroInstruments = !state.hideZeroInstruments;
+        try {
+          localStorage.setItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY, state.hideZeroInstruments ? '1' : '0');
+        } catch (err) {}
+        renderOverview();
       } else if (action === 'set-analytics-subtab') {
         const nextSub = actionEl.dataset.subtab === 'portfolio' ? 'portfolio' : 'cashflow';
         if (state.analytics.subTab !== nextSub) {
@@ -9102,6 +9176,7 @@
         state.activeTab = savedTab;
       }
       state.hideBalance = localStorage.getItem(HIDE_BALANCE_STORAGE_KEY) === '1';
+      state.hideZeroInstruments = localStorage.getItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY) === '1';
     } catch (err) {
       // ignore storage errors
     }
@@ -9156,6 +9231,9 @@
         onAssetTxDeleted: handleAssetTxDeleted,
         onBackToHome: () => {
           navigateBackToHome();
+        },
+        onGoToCashflow: () => {
+          navigateToTab('cashflow');
         }
       });
     }
