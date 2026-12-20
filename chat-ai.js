@@ -85,8 +85,47 @@
     messages: [], // { id, role: 'user'|'assistant', text, imageDataUrl, timestamp, isError, transaction }
     pendingImage: null, // { dataUrl, base64, mimeType, fileName, sizeLabel }
     draftText: '',
-    isSending: false
+    isSending: false,
+    activeUserId: undefined,
+    sessionEpoch: 0
   };
+
+  function getCurrentUserId() {
+    const user = hooks.getUser ? hooks.getUser() : null;
+    return user && user.id ? String(user.id) : null;
+  }
+
+  function resetChatState(options) {
+    const opts = options || {};
+    chatState.sessionEpoch += 1;
+    chatState.messages = [];
+    chatState.pendingImage = null;
+    chatState.draftText = '';
+    chatState.isSending = false;
+    if (Object.prototype.hasOwnProperty.call(opts, 'userId')) {
+      chatState.activeUserId = opts.userId ? String(opts.userId) : null;
+    } else {
+      chatState.activeUserId = getCurrentUserId();
+    }
+    if (opts.render !== false) {
+      render();
+    }
+  }
+
+  function syncActiveUser(nextUserId) {
+    const resolvedId = arguments.length > 0
+      ? (nextUserId ? String(nextUserId) : null)
+      : getCurrentUserId();
+    if (chatState.activeUserId === undefined) {
+      chatState.activeUserId = resolvedId;
+      return false;
+    }
+    if (chatState.activeUserId !== resolvedId) {
+      resetChatState({ userId: resolvedId, render: false });
+      return true;
+    }
+    return false;
+  }
 
   function uid() {
     return 'ai_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
@@ -874,6 +913,7 @@
   }
 
   function render() {
+    syncActiveUser();
     const root = document.getElementById('view-ai');
     if (!root) return;
     const esc = hooks.escapeHtml;
@@ -974,6 +1014,7 @@
   // --------------------------------------------------------------------------
 
   async function sendMessage(overrideText) {
+    syncActiveUser();
     if (chatState.isSending) return;
     const text = typeof overrideText === 'string' ? overrideText.trim() : chatState.draftText.trim();
     const image = chatState.pendingImage;
@@ -1001,6 +1042,7 @@
       }
     }
 
+    const requestEpoch = chatState.sessionEpoch;
     chatState.messages.push(userMsg);
     chatState.draftText = '';
     chatState.pendingImage = null;
@@ -1030,6 +1072,8 @@
       const { data, error } = await supabase.functions.invoke(EDGE_FUNCTION_NAME, {
         body: payload
       });
+
+      if (requestEpoch !== chatState.sessionEpoch) return;
 
       if (error) {
         let errDetail = error.message || 'Gagal menghubungi server Asisten AI.';
@@ -1072,6 +1116,8 @@
         ? buildBlockedAssetReply(blockedAssetChecks)
         : replyText;
 
+      if (requestEpoch !== chatState.sessionEpoch) return;
+
       chatState.messages.push({
         id: uid(),
         role: 'assistant',
@@ -1082,6 +1128,7 @@
         timestamp: formatTimeNow()
       });
     } catch (err) {
+      if (requestEpoch !== chatState.sessionEpoch) return;
       const message = (err && err.message)
         ? err.message
         : 'Terjadi kendala saat menghubungi Asisten AI. Coba lagi beberapa saat.';
@@ -1093,13 +1140,16 @@
         timestamp: formatTimeNow()
       });
     } finally {
-      chatState.isSending = false;
-      render();
-      scrollToBottom();
+      if (requestEpoch === chatState.sessionEpoch) {
+        chatState.isSending = false;
+        render();
+        scrollToBottom();
+      }
     }
   }
 
   async function handleSaveTransaction(msgId, txId) {
+    const requestEpoch = chatState.sessionEpoch;
     const tx = findMsgTransaction(msgId, txId);
     if (!tx || tx.saved || tx.isSaving) return;
 
@@ -1129,6 +1179,8 @@
         res = await hooks.saveExpenseTransaction(tx);
       }
 
+      if (requestEpoch !== chatState.sessionEpoch) return;
+
       if (!res || !res.ok) {
         throw new Error((res && res.error) || 'Gagal menyimpan transaksi ke jurnal.');
       }
@@ -1139,20 +1191,25 @@
         ? 'Berhasil disimpan ke Jurnal & tersinkron ke Supabase'
         : 'Berhasil disimpan ke Jurnal (tersimpan lokal)');
     } catch (err) {
+      if (requestEpoch !== chatState.sessionEpoch) return;
       tx.errorMessage = (err && err.message) ? err.message : 'Gagal menyimpan transaksi.';
     } finally {
-      tx.isSaving = false;
-      render();
+      if (requestEpoch === chatState.sessionEpoch) {
+        tx.isSaving = false;
+        render();
+      }
     }
   }
 
   async function handleSaveAllTransactions(msgId) {
+    const requestEpoch = chatState.sessionEpoch;
     const msg = chatState.messages.find((m) => m.id === msgId);
     if (!msg) return;
     const list = getMsgTransactions(msg).filter(
       (t) => !t.saved && !t.isSaving && !t.isEditing && !getAssetBuyBalanceCheck(t).locked
     );
     for (const tx of list) {
+      if (requestEpoch !== chatState.sessionEpoch) break;
       if (getAssetBuyBalanceCheck(tx).locked) continue;
       await handleSaveTransaction(msgId, tx.id);
     }
@@ -1167,10 +1224,14 @@
       fileInput.addEventListener('change', async (e) => {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
+        const requestEpoch = chatState.sessionEpoch;
         try {
-          chatState.pendingImage = await compressImageFile(file);
+          const compressed = await compressImageFile(file);
+          if (requestEpoch !== chatState.sessionEpoch) return;
+          chatState.pendingImage = compressed;
           render();
         } catch (err) {
+          if (requestEpoch !== chatState.sessionEpoch) return;
           chatState.messages.push({
             id: uid(),
             role: 'assistant',
@@ -1224,10 +1285,7 @@
         } else if (action === 'send-message') {
           sendMessage();
         } else if (action === 'reset-chat') {
-          chatState.messages = [];
-          chatState.pendingImage = null;
-          chatState.draftText = '';
-          render();
+          resetChatState();
         } else if (action === 'go-cashflow') {
           hooks.onGoToCashflow();
         } else if (action === 'go-account') {
@@ -1369,10 +1427,17 @@
 
   function init(config) {
     hooks = Object.assign({}, hooks, config || {});
+    chatState.activeUserId = getCurrentUserId();
   }
 
   global.ChatAIUI = {
     init,
-    render
+    render,
+    reset: resetChatState,
+    syncAccount: (userId) => {
+      const changed = syncActiveUser(userId);
+      if (changed) render();
+      return changed;
+    }
   };
 })(window);

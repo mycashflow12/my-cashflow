@@ -1396,6 +1396,9 @@
     if (state.activeTab === 'data') renderDataTab();
 
     if (isNewSession) {
+      if (window.ChatAIUI && typeof window.ChatAIUI.reset === 'function') {
+        window.ChatAIUI.reset({ userId: user.id });
+      }
       await pullStateFromCloud({ isInitialLogin: true });
       subscribeRealtime(user.id);
       if (window.AssetJournalStore) {
@@ -1490,6 +1493,9 @@
     if (window.AssetJournalStore) {
       window.AssetJournalStore.clearLocalOnSignOut();
     }
+    if (window.ChatAIUI && typeof window.ChatAIUI.reset === 'function') {
+      window.ChatAIUI.reset({ userId: null });
+    }
     if (state.activeTab === 'asset-detail') {
       state.activeTab = 'overview';
       try {
@@ -1535,8 +1541,12 @@
           state.auth.user = null;
           state.auth.syncStatus = 'local';
           state.auth.ready = true;
+          if (window.ChatAIUI && typeof window.ChatAIUI.reset === 'function') {
+            window.ChatAIUI.reset({ userId: null });
+          } else if (state.activeTab === 'ai' && window.ChatAIUI) {
+            window.ChatAIUI.render();
+          }
           if (state.activeTab === 'data') renderDataTab();
-          if (state.activeTab === 'ai' && window.ChatAIUI) window.ChatAIUI.render();
         }
       });
 
