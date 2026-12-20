@@ -4876,7 +4876,7 @@
                 </div>
               </div>
               <form class="initial-cash-form" data-form="initial-cash">
-                <div class="sim-money-field initial-cash-field">
+                <label class="sim-money-field initial-cash-field">
                   <span class="sim-money-prefix">Rp</span>
                   <input
                     type="text"
@@ -4887,7 +4887,7 @@
                     value="${escapeHtml(cash ? Math.round(cash).toLocaleString('id-ID') : '')}"
                     aria-label="Nominal Cash Awal (Rupiah)"
                   />
-                </div>
+                </label>
                 <button type="submit" class="btn-primary initial-cash-save-btn">Simpan</button>
               </form>
             </div>
@@ -9012,12 +9012,18 @@
     let resizeTimer = null;
     let lastResizeW = window.innerWidth;
     window.addEventListener('resize', () => {
-      if (state.activeTab === 'cashflow') renderCashflow();
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
         if (Math.abs(window.innerWidth - lastResizeW) < 8) return;
         lastResizeW = window.innerWidth;
-        if (state.activeTab === 'overview') renderOverview();
+        if (state.activeTab === 'cashflow') {
+          const active = document.activeElement;
+          const cashflowView = document.getElementById('view-cashflow');
+          if (active && cashflowView && cashflowView.contains(active) && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+            return;
+          }
+          renderCashflow();
+        } else if (state.activeTab === 'overview') renderOverview();
         else if (state.activeTab === 'analytics') renderAnalytics();
         else if (state.activeTab === 'asset-detail' && window.AssetDetailUI) window.AssetDetailUI.render();
       }, 160);
