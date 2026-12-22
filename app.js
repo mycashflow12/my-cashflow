@@ -9236,12 +9236,14 @@
     });
 
     const holdings = [];
+    const availableBalances = [];
     let recentJournal = [];
     try {
       const store = window.AssetJournalStore;
       if (store && typeof store.computeAssetPortfolio === 'function') {
         const fxRate = Number(state.fx && state.fx.rate) || 16000;
         const holdingInstruments = new Set(['Saham ID', 'US Stock', 'US ETF', 'RDPU', 'Gold', 'Bonds', 'BTC']);
+        const equityWeightInstruments = new Set(['Saham ID', 'US Stock', 'US ETF']);
         const journalInstruments = ['Saham ID', 'US Stock', 'US ETF', 'RDPU', 'Gold', 'Bonds', 'BTC', 'USD Cash'];
         const rawJournal = [];
 
@@ -9253,6 +9255,7 @@
             const qtyDecimals = instName === 'BTC' ? 8 : 4;
             aData.holdings.forEach((h) => {
               if (!h) return;
+              const wPct = Number(h.weightPct);
               holdings.push({
                 instrument: instName,
                 ticker: String(h.ticker || instName),
@@ -9260,9 +9263,26 @@
                 modal: Math.round(Number(h.costIdr) || 0),
                 currentValue: Math.round(Number(h.marketValueIdr) || 0),
                 pnlRp: Math.round(Number(h.unrealizedPlIdr) || 0),
-                pnlPct: Math.round((Number(h.unrealizedPlPct) || 0) * 10000) / 100
+                pnlPct: Math.round((Number(h.unrealizedPlPct) || 0) * 10000) / 100,
+                weightPct: Number.isFinite(wPct) && wPct > 0 ? Number(wPct.toFixed(1)) : 0
               });
             });
+          }
+
+          if (equityWeightInstruments.has(instName)) {
+            const availIdr = Math.max(0, Math.round(Number(aData.availableBalanceIdr) || 0));
+            const totalEqIdr = Math.max(0, Math.round(Number(aData.totalCombinedValueIdr) || 0));
+            const hasActiveHoldings = Array.isArray(aData.holdings) && aData.holdings.length > 0;
+            if (totalEqIdr > 0 || availIdr > 0 || hasActiveHoldings) {
+              const availW = Number(aData.availableBalanceWeightPct);
+              availableBalances.push({
+                instrument: instName,
+                label: `Saldo Tersedia (RDN ${instName})`,
+                balanceIdr: availIdr,
+                totalEquityIdr: totalEqIdr,
+                weightPct: Number.isFinite(availW) && availW > 0 ? Number(availW.toFixed(1)) : 0
+              });
+            }
           }
 
           const txs = Array.isArray(aData.transactions) ? aData.transactions : [];
@@ -9333,6 +9353,7 @@
         avgSaveRatePct: Math.round((Number(summary.avgSaveRate) || 0) * 1000) / 10,
         instruments,
         holdings,
+        availableBalances,
         recentJournal
       }
     };

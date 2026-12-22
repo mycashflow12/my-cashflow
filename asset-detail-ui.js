@@ -127,6 +127,12 @@
     }) + '%';
   }
 
+  function formatWeightPct(pct) {
+    const num = Number(pct);
+    const safe = Number.isFinite(num) && num > 0 ? Math.min(100, num) : 0;
+    return safe.toFixed(1).replace('.', ',') + '%';
+  }
+
   function formatDateId(iso) {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
     if (!m) return iso || '-';
@@ -1169,6 +1175,10 @@
       const shares = Math.round(h.qty * 100);
       const store = global.AssetJournalStore;
       const companyName = store && store.getIdxStockName ? store.getIdxStockName(h.ticker) : '';
+      const weightNum = Number.isFinite(Number(h.weightPct)) && Number(h.weightPct) > 0
+        ? Math.min(100, Number(h.weightPct))
+        : 0;
+      const weightText = formatWeightPct(weightNum);
       return `
         <article class="ad-holding-card">
           <div class="ad-holding-top">
@@ -1190,7 +1200,10 @@
                 </button>
               </div>
               ${companyName ? `<span class="ad-holding-company">${ctx.escapeHtml(companyName)}</span>` : ''}
-              <span class="ad-holding-qty tabular">${ctx.escapeHtml(formatNumberId(h.qty, 2))} Lot <small>(${ctx.escapeHtml(shares.toLocaleString('id-ID'))} lbr)</small></span>
+              <div class="ad-holding-qty-row">
+                <span class="ad-holding-qty tabular">${ctx.escapeHtml(formatNumberId(h.qty, 2))} Lot <small>(${ctx.escapeHtml(shares.toLocaleString('id-ID'))} lbr)</small></span>
+                <span class="ad-weight-pill tabular">Bobot ${ctx.escapeHtml(weightText)}</span>
+              </div>
             </div>
             <div class="ad-holding-pl ${plClass} tabular">
               <span class="ad-pl-rp">${ctx.escapeHtml(plRpText)}</span>
@@ -1220,6 +1233,9 @@
               <span class="ad-kv-val is-strong tabular">${ctx.escapeHtml(mvRpText)}</span>
             </div>
           </div>
+          <div class="ad-weight-bar" role="progressbar" aria-label="Bobot ${ctx.escapeHtml(h.ticker)} ${ctx.escapeHtml(weightText)}" aria-valuenow="${weightNum}" aria-valuemin="0" aria-valuemax="100">
+            <div class="ad-weight-bar-fill" style="width:${weightNum}%"></div>
+          </div>
         </article>
       `;
     }
@@ -1229,6 +1245,10 @@
       const mvUsdText = ctx.getHideBalance() ? '$ •••••' : formatUsdVal(h.marketValueUsd, 2);
       const store = global.AssetJournalStore;
       const tickerName = store && store.getUsTickerName ? store.getUsTickerName(cfg.name, h.ticker) : '';
+      const weightNum = Number.isFinite(Number(h.weightPct)) && Number(h.weightPct) > 0
+        ? Math.min(100, Number(h.weightPct))
+        : 0;
+      const weightText = formatWeightPct(weightNum);
       return `
         <article class="ad-holding-card">
           <div class="ad-holding-top">
@@ -1250,7 +1270,10 @@
                 </button>
               </div>
               ${tickerName ? `<span class="ad-holding-company">${ctx.escapeHtml(tickerName)}</span>` : ''}
-              <span class="ad-holding-qty tabular">${ctx.escapeHtml(formatNumberId(h.qty, 6))} Shares</span>
+              <div class="ad-holding-qty-row">
+                <span class="ad-holding-qty tabular">${ctx.escapeHtml(formatNumberId(h.qty, 6))} Shares</span>
+                <span class="ad-weight-pill tabular">Bobot ${ctx.escapeHtml(weightText)}</span>
+              </div>
             </div>
             <div class="ad-holding-pl ${plClass} tabular">
               <span class="ad-pl-rp">${ctx.escapeHtml(plRpText)}</span>
@@ -1283,6 +1306,9 @@
           <div class="ad-holding-foot tabular">
             <span>Modal: ${ctx.escapeHtml(modalRpText)}</span>
             <span>Kurs acuan: ${ctx.escapeHtml(ctx.formatRp(h.effectiveUsdRate))}/USD</span>
+          </div>
+          <div class="ad-weight-bar" role="progressbar" aria-label="Bobot ${ctx.escapeHtml(h.ticker)} ${ctx.escapeHtml(weightText)}" aria-valuenow="${weightNum}" aria-valuemin="0" aria-valuemax="100">
+            <div class="ad-weight-bar-fill" style="width:${weightNum}%"></div>
           </div>
         </article>
       `;
@@ -2447,7 +2473,10 @@
                   <button type="button" class="ad-withdraw-btn" data-ad-action="open-withdraw" ${data.availableBalanceIdr <= 0 ? 'disabled aria-disabled="true"' : ''} title="${data.availableBalanceIdr <= 0 ? 'Saldo tersedia kosong' : 'Tarik saldo tersedia'}">Withdraw</button>
                 </div>
                 <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</span>
-                <span class="ad-stat-sub tabular">Alokasi: ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.allocatedIdr)))}</span>
+                <div class="ad-rdn-foot">
+                  <span class="ad-stat-sub tabular">Alokasi: ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.allocatedIdr)))}</span>
+                  ${(isSahamId || isUsEquity) ? `<span class="ad-weight-pill is-rdn tabular">Bobot ${ctx.escapeHtml(formatWeightPct(data.availableBalanceWeightPct))}</span>` : ''}
+                </div>
               </div>
             ` : ''}
 

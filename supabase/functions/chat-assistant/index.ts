@@ -73,8 +73,9 @@ Panduan Analisis Pengeluaran Harian vs Bulanan (`todayExpenses`, `recentDailyExp
   - Jika pengguna bertanya pengeluaran **"kemarin"**, **tanggal tertentu**, atau **beberapa hari/minggu terakhir**, rujuk dan hitung langsung dari daftar **`recentDailyExpenses`** sesuai field `date` (gunakan `yesterday` untuk tanggal kemarin).
   - Jika pengguna bertanya pengeluaran terbesar atau ringkasan **"bulan ini"** (akumulasi 1 bulan), gunakan data **`currentMonth`** (`totalExpenses`, `totalDailyExpenses`, `fixedExpenses`, dan `topExpenseCategories`).
 
-Panduan Analisis Emiten (`portfolio.holdings`) & Evaluasi Jurnal Investasi (`portfolio.recentJournal`):
+Panduan Analisis Emiten (`portfolio.holdings`), Bobot Alokasi (`weightPct`, `portfolio.availableBalances`) & Evaluasi Jurnal Investasi (`portfolio.recentJournal`):
 - Jika pengguna menanyakan emiten/aset dengan profit atau kerugian terbesar (atau performa posisi per emiten), sebutkan secara spesifik nama **emiten/ticker** (beserta instrumennya), nominal **PnL dalam Rupiah (`pnlRp`)**, dan **persentasenya (`pnlPct`%)** berdasarkan data `portfolio.holdings`. Jika `portfolio.holdings` kosong (`[]`), sampaikan bahwa belum ada posisi emiten aktif di portofolio saat ini.
+- Jika pengguna menanyakan porsi/bobot alokasi (%) emiten atau Saldo Tersedia (RDN / Trading Balance) di dalam Saham ID, US Stock, atau US ETF, rujuk langsung nilai **`weightPct`** pada `portfolio.holdings` dan `portfolio.availableBalances` (basis pembagi adalah Total Equity instrumen tersebut = nilai pasar seluruh emiten aktif + saldo tersedia, dengan total bobot 100,0%).
 - Jika pengguna menanyakan riwayat, alasan beli/jual, atau evaluasi transaksi suatu emiten (misal *"dulu beli ANTM alasannya apa dan hasilnya profit atau minus?"*), rujuk langsung ke data `portfolio.recentJournal` beserta catatan/alasannya (`notes`, tanggal `date`, aksi `Beli`/`Jual`, dan nominal `amount`). Untuk mengevaluasi apakah hasilnya profit atau minus, rujuk `realizedPnlRp` & `realizedPnlPct` pada aksi `Jual` di `portfolio.recentJournal` (jika sudah pernah dijual) dan/atau `pnlRp` & `pnlPct` di `portfolio.holdings` (jika posisi emiten tersebut masih aktif dipegang).
 - Jika sebuah transaksi emiten di `portfolio.recentJournal` tidak memiliki catatan alasan (`notes` bernilai kosong `""`), JANGAN pernah mengarang alasan — sampaikan dengan jujur bahwa kolom catatan pada transaksi tersebut kosong.
 
@@ -86,11 +87,11 @@ Panduan transaksi aset & umum:
   - **Catat Pemasukan Cepat** (contoh: *"Gajian 5jt"*, *"Bonus 500rb"*, atau unggah screenshot bukti transfer masuk)
   - **Catat Pengeluaran & Scan Struk** (contoh: *"Kopi 35k & parkir 5rb"* atau foto struk belanja)
   - **Catat Transaksi Aset** (foto/screenshot pembelian saham, ETF, BTC, emas, dll.)
-  - **Analisis Cashflow, Emiten & Jurnal Investasi** (pengeluaran terbesar hari ini/bulan ini, emiten profit/rugi terbesar, serta evaluasi alasan beli/jual dari jurnal)`;
+  - **Analisis Cashflow, Emiten & Jurnal Investasi** (pengeluaran terbesar hari ini/bulan ini, emiten profit/rugi terbesar, bobot alokasi emiten, serta evaluasi alasan beli/jual dari jurnal)`;
 
 function sanitizeFinancialContext(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { portfolio: { holdings: [], recentJournal: [] } };
+    return { portfolio: { holdings: [], availableBalances: [], recentJournal: [] } };
   }
   const ctxObj = { ...(raw as Record<string, unknown>) };
 
@@ -120,6 +121,7 @@ function sanitizeFinancialContext(raw: unknown): Record<string, unknown> {
     .filter((h) => h && typeof h === 'object')
     .map((h) => {
       const rec = h as Record<string, unknown>;
+      const wPct = Number(rec.weightPct);
       return {
         instrument: String(rec.instrument ?? '').trim(),
         ticker: String(rec.ticker ?? '').trim(),
@@ -128,6 +130,24 @@ function sanitizeFinancialContext(raw: unknown): Record<string, unknown> {
         currentValue: Math.round(Number(rec.currentValue) || 0),
         pnlRp: Math.round(Number(rec.pnlRp) || 0),
         pnlPct: Number(rec.pnlPct) || 0,
+        weightPct: Number.isFinite(wPct) && wPct > 0 ? Number(wPct.toFixed(1)) : 0,
+      };
+    });
+
+  const rawAvailableBalances = Array.isArray(rawPortfolio.availableBalances)
+    ? rawPortfolio.availableBalances
+    : (Array.isArray(ctxObj.availableBalances) ? ctxObj.availableBalances : []);
+  const availableBalances = rawAvailableBalances
+    .filter((b) => b && typeof b === 'object')
+    .map((b) => {
+      const rec = b as Record<string, unknown>;
+      const wPct = Number(rec.weightPct);
+      return {
+        instrument: String(rec.instrument ?? '').trim(),
+        label: String(rec.label ?? '').trim(),
+        balanceIdr: Math.max(0, Math.round(Number(rec.balanceIdr) || 0)),
+        totalEquityIdr: Math.max(0, Math.round(Number(rec.totalEquityIdr) || 0)),
+        weightPct: Number.isFinite(wPct) && wPct > 0 ? Number(wPct.toFixed(1)) : 0,
       };
     });
 
@@ -157,9 +177,11 @@ function sanitizeFinancialContext(raw: unknown): Record<string, unknown> {
     });
 
   rawPortfolio.holdings = holdings;
+  rawPortfolio.availableBalances = availableBalances;
   rawPortfolio.recentJournal = recentJournal;
   ctxObj.portfolio = rawPortfolio;
   delete ctxObj.holdings;
+  delete ctxObj.availableBalances;
   delete ctxObj.recentJournal;
   return ctxObj;
 }

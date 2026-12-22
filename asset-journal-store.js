@@ -2747,6 +2747,54 @@
     const availableBalanceIdr = Math.max(0, rawAvailableBalanceIdr);
     const totalCombinedValueIdr = Math.round(availableBalanceIdr + totalEquityIdr);
 
+    // Allocation weight % across active holdings + available balance (same currency: IDR)
+    // Uses Largest Remainder Method at 0.1% precision so weights always sum to 100.0% when Total Equity > 0.
+    const weightItems = activeHoldings.map((h, idx) => ({
+      idx,
+      val: Math.max(0, Number(h.marketValueIdr) || 0)
+    }));
+    weightItems.push({
+      idx: -1,
+      val: Math.max(0, Number(availableBalanceIdr) || 0)
+    });
+    const weightBaseIdr = weightItems.reduce((sum, item) => sum + item.val, 0);
+    let availableBalanceWeightPct = 0;
+
+    if (weightBaseIdr > 0) {
+      const scaled = weightItems.map((item) => {
+        const exactTenths = (item.val / weightBaseIdr) * 1000;
+        const floored = Math.floor(exactTenths);
+        return {
+          idx: item.idx,
+          val: item.val,
+          tenths: floored,
+          rem: exactTenths - floored
+        };
+      });
+      const deficit = 1000 - scaled.reduce((sum, s) => sum + s.tenths, 0);
+      if (deficit > 0) {
+        const eligible = scaled
+          .filter((s) => s.val > 0)
+          .sort((a, b) => (b.rem - a.rem) || (b.val - a.val));
+        for (let i = 0; i < deficit && eligible.length > 0; i += 1) {
+          eligible[i % eligible.length].tenths += 1;
+        }
+      }
+      scaled.forEach((s) => {
+        const pct = s.tenths / 10;
+        if (s.idx === -1) {
+          availableBalanceWeightPct = pct;
+        } else {
+          activeHoldings[s.idx].weightPct = pct;
+        }
+      });
+    } else {
+      activeHoldings.forEach((h) => {
+        h.weightPct = 0;
+      });
+      availableBalanceWeightPct = 0;
+    }
+
     const buyTransactions = txNewestFirst.filter((t) => t.action_type === 'buy' && !isWithdrawTx(t));
 
     return {
@@ -2755,6 +2803,7 @@
       rawAllocatedIdr,
       allocatedIdr,
       availableBalanceIdr,
+      availableBalanceWeightPct,
       rawAvailableBalanceIdr,
       withdrawnToCashIdr: Math.round(withdrawnToCashIdr),
       totalWithdrawIdr: Math.round(totalWithdrawIdr),
