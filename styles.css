@@ -466,7 +466,7 @@ button, input, select {
 .hero-pnl-row {
   display: flex;
   align-items: center;
-  margin: 0 0 16px;
+  margin: 0 0 6px;
 }
 
 .hero-pnl-pill {
@@ -499,6 +499,37 @@ button, input, select {
 .hero-pnl-label {
   color: #64748B;
   font-weight: 500;
+}
+
+.hero-breakdown-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  margin: 0 0 14px;
+  font-size: 11.2px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #64748B;
+}
+
+.hero-breakdown-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.hero-breakdown-item strong {
+  color: #334155;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.hero-breakdown-sep {
+  color: #CBD5E1;
+  font-weight: 600;
+  user-select: none;
 }
 
 .hero-amount {
@@ -719,10 +750,53 @@ button, input, select {
   letter-spacing: -0.01em;
 }
 
+.instrument-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.instrument-group + .instrument-group {
+  padding-top: 14px;
+  border-top: 1px solid #F1F5F9;
+}
+
+.instrument-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.instrument-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  color: #64748B;
+}
+
+.instrument-group-subtotal {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0F172A;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: var(--radius-full);
+  padding: 2px 9px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .instrument-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+
+.instrument-grid.is-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .instrument-card {
@@ -3564,7 +3638,13 @@ button, input, select {
   }
 
   .hero-pnl-row {
-    margin: 0 0 18px;
+    margin: 0 0 8px;
+  }
+
+  .hero-breakdown-row {
+    margin: 0 0 16px;
+    font-size: 12px;
+    gap: 4px 8px;
   }
 
   .hero-amount {
@@ -3592,7 +3672,15 @@ button, input, select {
     font-size: 15px;
   }
 
-  .instrument-grid {
+  .instrument-group-title {
+    font-size: 11.5px;
+  }
+
+  .instrument-group-subtotal {
+    font-size: 12px;
+  }
+
+  .instrument-grid:not(.is-two-col) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
@@ -3798,7 +3886,7 @@ button, input, select {
     font-size: 10.5px;
   }
 
-  .instrument-grid {
+  .instrument-grid:not(.is-two-col) {
     grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
   }
 

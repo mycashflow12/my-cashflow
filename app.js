@@ -1999,19 +1999,24 @@
    * - Total Equity = Total Aset saat ini (portofolio investasi + RDN + Dana Darurat + Sisa Kas)
    * - Akumulasi Modal = Total Modal seluruh aset (modal investasi + RDN + Dana Darurat + Sisa Kas)
    * - Total PnL (Rp) = Total Equity - Akumulasi Modal
-   * - Persentase Total PnL (%) = (Total PnL / Akumulasi Modal) * 100 (0,00% jika Akumulasi Modal = 0)
+   * - Persentase Total PnL (%) = (Total PnL / pctBase) * 100 (0,00% jika pctBase = 0)
+   *   Di kartu Home, pctBase adalah Total Modal Investasi saja (mengeluarkan Sisa Kas & Dana Darurat).
    */
-  function computeTotalAssetPnl(equityVal, modalVal) {
+  function computeTotalAssetPnl(equityVal, modalVal, pctBaseModalVal) {
     const totalEquity = Math.round(Number(equityVal) || 0);
     const totalModal = Math.max(0, Math.round(Number(modalVal) || 0));
     const pnlIdr = totalEquity - totalModal;
-    const pnlRatio = totalModal > 0 ? (pnlIdr / totalModal) : 0;
-    const pnlPct = totalModal > 0 ? (pnlIdr / totalModal) * 100 : 0;
+    const hasCustomBase = pctBaseModalVal !== undefined && pctBaseModalVal !== null;
+    const pctBase = hasCustomBase
+      ? Math.max(0, Math.round(Number(pctBaseModalVal) || 0))
+      : totalModal;
+    const pnlRatio = pctBase > 0 ? (pnlIdr / pctBase) : 0;
+    const pnlPct = pctBase > 0 ? (pnlIdr / pctBase) * 100 : 0;
     const isProfit = pnlIdr >= 0;
     const sign = isProfit ? '+' : '-';
     const arrow = isProfit ? '▲' : '▼';
     const nominalText = `${sign}Rp ${Math.abs(pnlIdr).toLocaleString('id-ID')}`;
-    const pctText = totalModal > 0
+    const pctText = pctBase > 0 && Number.isFinite(pnlPct)
       ? `${sign}${Math.abs(pnlPct).toLocaleString('id-ID', {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2
@@ -2020,6 +2025,7 @@
     return {
       totalEquity,
       totalModal,
+      pctBase,
       pnlIdr,
       pnlRatio,
       pnlPct,
@@ -2151,6 +2157,7 @@
         const extOutIdr = aData.withdrawToExternalIdr || 0;
 
         entry.amount = displayValue;
+        entry.netModalIdr = Math.max(0, Math.round(allocated - cashOutIdr - emOutIdr - extOutIdr));
         entry.btcLiveMeta = {
           hasActivePosition: aData.holdings.length > 0,
           unrealizedPlPct: allocPlPct,
@@ -2219,10 +2226,22 @@
       }
     }
 
-    // Single Source of Truth untuk Total Equity, Akumulasi Modal, Total PnL (Rp & %)
+    // Total Modal Investasi & Nilai Portofolio Investasi murni (mengeluarkan Sisa Kas & Dana Darurat)
+    let totalInvestmentModalIdr = 0;
+    let totalInvestmentValueIdr = 0;
+    byInstrument.forEach((inst) => {
+      if (!isPortfolioInvestmentAsset(inst)) return;
+      const modalPart = typeof inst.netModalIdr === 'number'
+        ? inst.netModalIdr
+        : Math.max(0, Math.round(Number(inst.amount) || 0));
+      totalInvestmentModalIdr += modalPart;
+      totalInvestmentValueIdr += Math.max(0, Math.round(Number(inst.amount) || 0));
+    });
+
+    // Single Source of Truth untuk Total Equity, Akumulasi Modal, Total PnL (Rp & % terhadap Total Modal Investasi)
     const totalEquityCurrent = Math.round(cumulative);
     const totalModalCurrent = Math.max(0, Math.round(pureModalTotal));
-    const totalAssetPnl = computeTotalAssetPnl(totalEquityCurrent, totalModalCurrent);
+    const totalAssetPnl = computeTotalAssetPnl(totalEquityCurrent, totalModalCurrent, totalInvestmentModalIdr);
 
     // Enrich monthlySeries with Total Equity (live for current month, frozen snapshot or Modal fallback for past months)
     const totalLiveDelta = totalAssetPnl.pnlIdr;
@@ -2366,6 +2385,8 @@
     return {
       totalPortfolio: totalEquityCurrent,
       totalModalAll: totalModalCurrent,
+      totalInvestmentModalIdr,
+      totalInvestmentValueIdr,
       totalAssetPnl,
       totalInvestModalIdr,
       totalInvestEquityIdr,
@@ -4211,11 +4232,28 @@
     const dailyText = maskOverviewMoney(formatRp(currentDaily.total));
     const heroAmountText = maskOverviewMoney(formatRp(summary.totalPortfolio));
 
-    const totalPnl = summary.totalAssetPnl || computeTotalAssetPnl(summary.totalPortfolio, summary.totalModalAll);
+    const totalPnl = summary.totalAssetPnl || computeTotalAssetPnl(
+      summary.totalPortfolio,
+      summary.totalModalAll,
+      summary.totalInvestmentModalIdr
+    );
     const pnlArrow = totalPnl.arrow;
     const pnlClass = totalPnl.isProfit ? 'is-profit' : 'is-loss';
     const pnlNominalDisplay = state.hideBalance ? 'Rp •••••••' : totalPnl.nominalText;
     const pnlPctDisplay = totalPnl.pctText;
+
+    const heroInvestVal = Number.isFinite(Number(summary.totalInvestmentValueIdr))
+      ? Math.round(Number(summary.totalInvestmentValueIdr))
+      : 0;
+    const heroEmergencyVal = (summary.emergencySummary && Number.isFinite(Number(summary.emergencySummary.totalIdr)))
+      ? Math.round(Number(summary.emergencySummary.totalIdr))
+      : 0;
+    const heroCashVal = Number.isFinite(Number(summary.totalCashWithInitial))
+      ? Math.round(Number(summary.totalCashWithInitial))
+      : 0;
+    const heroInvestText = maskOverviewMoney(formatRp(heroInvestVal));
+    const heroEmergencyText = maskOverviewMoney(formatRp(heroEmergencyVal));
+    const heroCashText = maskOverviewMoney(formatRp(heroCashVal));
 
     const eyeIconSvg = state.hideBalance
       ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
@@ -4248,12 +4286,20 @@
           </div>
 
           <div class="hero-pnl-row">
-            <div class="hero-pnl-pill ${pnlClass} tabular" title="Total PnL terhadap Akumulasi Modal seluruh aset">
+            <div class="hero-pnl-pill ${pnlClass} tabular" title="Total PnL terhadap Total Modal Investasi">
               <span class="hero-pnl-arrow" aria-hidden="true">${pnlArrow}</span>
               <span>${escapeHtml(pnlNominalDisplay)} (${escapeHtml(pnlPctDisplay)})</span>
               <span class="hero-pnl-sep" aria-hidden="true">•</span>
               <span class="hero-pnl-label">Total PnL</span>
             </div>
+          </div>
+
+          <div class="hero-breakdown-row">
+            <span class="hero-breakdown-item">Investasi <strong class="tabular">${escapeHtml(heroInvestText)}</strong></span>
+            <span class="hero-breakdown-sep" aria-hidden="true">•</span>
+            <span class="hero-breakdown-item">Dana Darurat <strong class="tabular">${escapeHtml(heroEmergencyText)}</strong></span>
+            <span class="hero-breakdown-sep" aria-hidden="true">•</span>
+            <span class="hero-breakdown-item">Sisa Kas <strong class="tabular">${escapeHtml(heroCashText)}</strong></span>
           </div>
 
           <div class="hero-meta-row">
@@ -4284,22 +4330,65 @@
               data-action="toggle-hide-zero-instruments"
               role="switch"
               aria-checked="${state.hideZeroInstruments ? 'true' : 'false'}"
-              title="Sembunyikan kartu instrumen yang masih bernilai Rp 0">
+              title="Sembunyikan kartu yang masih bernilai Rp 0">
               <span class="zero-toggle-track" aria-hidden="true"><span class="zero-toggle-thumb"></span></span>
               <span class="zero-toggle-label">Sembunyikan Rp 0</span>
             </button>
           </div>
           ${(() => {
-            const homeInstruments = (summary.instruments || []).filter((inst) => !isEmergencyCategoryInstrument(inst));
+            const getSafeAmount = (inst) => {
+              const n = Number(inst && inst.amount);
+              return Number.isFinite(n) ? Math.round(n) : 0;
+            };
+            const isZeroInstrument = (inst) => {
+              if (!inst) return false;
+              const amt = getSafeAmount(inst);
+              if (inst.isCash || inst.type === 'cash') return amt === 0;
+              return amt <= 0;
+            };
+
+            // Grup 1: Kas & Dana Darurat (Dana Darurat + Sisa Kas)
+            const emSum = summary.emergencySummary;
+            const emTotalIdr = emSum && Number.isFinite(Number(emSum.totalIdr)) ? Math.round(Number(emSum.totalIdr)) : 0;
+            const danaDaruratCard = {
+              name: 'Dana Darurat',
+              type: 'emergency',
+              amount: emTotalIdr,
+              color: (emSum && emSum.color) || getCategoryColor({ name: 'Dana Darurat', type: 'emergency' }),
+              isUnifiedEmergency: true,
+              emergencySubLabel: (emSum && emSum.subLabel) ? emSum.subLabel : 'IDR'
+            };
+
+            const existingCashInst = (summary.instruments || []).find((inst) => inst && (inst.isCash || inst.type === 'cash'));
+            const cashAmt = existingCashInst
+              ? getSafeAmount(existingCashInst)
+              : (Number.isFinite(Number(summary.totalCashWithInitial)) ? Math.round(Number(summary.totalCashWithInitial)) : 0);
+            const sisaKasCard = existingCashInst || {
+              name: 'Sisa Kas',
+              type: 'cash',
+              amount: cashAmt,
+              color: cashAmt < 0 ? '#EF4444' : '#10B981',
+              isCash: true,
+              isDeficit: cashAmt < 0
+            };
+
+            const cashEmergencyCards = [danaDaruratCard, sisaKasCard];
+            const cashEmergencySubtotal = emTotalIdr + cashAmt;
+            const visibleCashEmergency = state.hideZeroInstruments
+              ? cashEmergencyCards.filter((inst) => !isZeroInstrument(inst))
+              : cashEmergencyCards;
+
+            // Grup 2: Portofolio Investasi
+            const investmentCards = (summary.instruments || []).filter(
+              (inst) => inst && !isEmergencyCategoryInstrument(inst) && !inst.isCash && inst.type !== 'cash'
+            );
             const existingKeys = new Set(
-              homeInstruments
-                .filter((inst) => inst && !inst.isCash && inst.type !== 'cash')
-                .map((inst) => canonicalInstrumentKey(inst.name).toLowerCase())
+              investmentCards.map((inst) => canonicalInstrumentKey(inst.name).toLowerCase())
             );
             STANDARD_HOME_INVESTMENT_NAMES.forEach((stdName) => {
               const key = canonicalInstrumentKey(stdName).toLowerCase();
               if (!existingKeys.has(key)) {
-                homeInstruments.push({
+                investmentCards.push({
                   name: stdName,
                   type: 'investment',
                   amount: 0,
@@ -4310,57 +4399,19 @@
               }
             });
 
-            const emSum = summary.emergencySummary;
-            const emTotalIdr = emSum && Number.isFinite(Number(emSum.totalIdr)) ? Math.round(Number(emSum.totalIdr)) : 0;
-            homeInstruments.push({
-              name: 'Dana Darurat',
-              type: 'emergency',
-              amount: emTotalIdr,
-              color: (emSum && emSum.color) || getCategoryColor({ name: 'Dana Darurat', type: 'emergency' }),
-              isUnifiedEmergency: true,
-              emergencySubLabel: (emSum && emSum.subLabel) ? emSum.subLabel : 'IDR'
-            });
+            const investmentSubtotal = investmentCards.reduce((sum, inst) => sum + getSafeAmount(inst), 0);
+            const visibleInvestments = state.hideZeroInstruments
+              ? investmentCards.filter((inst) => !isZeroInstrument(inst))
+              : investmentCards;
 
-            const hasCashCard = homeInstruments.some((inst) => inst && (inst.isCash || inst.type === 'cash'));
-            if (!hasCashCard) {
-              const cashAmt = Number.isFinite(Number(summary.totalCashWithInitial))
-                ? Math.round(Number(summary.totalCashWithInitial))
-                : 0;
-              homeInstruments.push({
-                name: 'Sisa Kas',
-                type: 'cash',
-                amount: cashAmt,
-                color: cashAmt < 0 ? '#EF4444' : '#10B981',
-                isCash: true,
-                isDeficit: cashAmt < 0
-              });
-            }
-
-            const getSafeAmount = (inst) => {
-              const n = Number(inst && inst.amount);
-              return Number.isFinite(n) ? Math.round(n) : 0;
-            };
-            const isZeroInstrument = (inst) => Boolean(inst && !inst.isCash && inst.type !== 'cash' && getSafeAmount(inst) <= 0);
-
-            const visibleInstruments = state.hideZeroInstruments
-              ? homeInstruments.filter((inst) => !isZeroInstrument(inst))
-              : homeInstruments;
-
-            visibleInstruments.sort((a, b) => {
-              const getTier = (inst) => {
-                if (inst && (inst.isCash || inst.type === 'cash')) return 4;
-                const isZero = isZeroInstrument(inst);
-                const isInv = Boolean(inst && isPortfolioInvestmentAsset(inst));
-                if (!isZero) return isInv ? 0 : 1;
-                return isInv ? 2 : 3;
-              };
-              const tierA = getTier(a);
-              const tierB = getTier(b);
-              if (tierA !== tierB) return tierA - tierB;
+            visibleInvestments.sort((a, b) => {
+              const zeroA = isZeroInstrument(a) ? 1 : 0;
+              const zeroB = isZeroInstrument(b) ? 1 : 0;
+              if (zeroA !== zeroB) return zeroA - zeroB;
               return String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' });
             });
 
-            if (!visibleInstruments.length) {
+            if (!visibleCashEmergency.length && !visibleInvestments.length) {
               return '<div class="empty-state">Belum ada alokasi investasi atau dana darurat.</div>';
             }
 
@@ -4368,62 +4419,85 @@
               ? Number(summary.totalPortfolio)
               : 0;
 
-            return `
-            <div class="instrument-grid">
-              ${visibleInstruments.map((inst) => {
-                const safeAmt = getSafeAmount(inst);
-                const ratio = safeTotalPortfolio > 0 ? (safeAmt / safeTotalPortfolio) : 0;
-                const isUnifiedEm = Boolean(inst.isUnifiedEmergency);
-                const isInvAsset = isPortfolioInvestmentAsset(inst);
-                const isClickableAsset = isUnifiedEm || isInvAsset || (window.AssetJournalStore && window.AssetJournalStore.isSupportedAssetName(inst.name));
-                const isMutedZero = isZeroInstrument(inst);
-                const cardClass = inst.isCash
-                  ? (inst.isDeficit ? 'instrument-card is-cash is-deficit' : 'instrument-card is-cash')
-                  : (isClickableAsset
-                    ? (isMutedZero ? 'instrument-card is-investment is-muted' : 'instrument-card is-investment')
-                    : (isMutedZero ? 'instrument-card is-muted' : 'instrument-card'));
-                const primaryValStr = maskOverviewMoney(formatRp(safeAmt));
-                const valLenClass = primaryValStr.length >= 15 ? 'is-xlong' : (primaryValStr.length >= 13 ? 'is-long' : '');
-                const arrowIconHtml = isClickableAsset
-                  ? '<span class="instrument-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span>'
-                  : '';
-                return `
-                  <div class="${cardClass}"${isClickableAsset ? ` role="button" tabindex="0" data-action="open-asset-detail" data-asset-name="${escapeHtml(inst.name)}"` : ''}>
-                    <div class="instrument-top">
-                      <span class="instrument-name">${escapeHtml(inst.name)}</span>
-                      <div class="instrument-top-right">
-                        ${arrowIconHtml}
-                        <span class="instrument-dot" style="background:${inst.color}"></span>
-                      </div>
-                    </div>
-                    <div class="instrument-bottom">
-                      ${isUnifiedEm ? `
-                        <div class="instrument-val-stack">
-                          <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
-                          <span class="instrument-sub-val">${escapeHtml(inst.emergencySubLabel)}</span>
-                        </div>
-                      ` : (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition ? `
-                        <div class="instrument-val-stack">
-                          <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
-                          ${(() => {
-                            const plPct = (inst.btcLiveMeta.unrealizedPlPct || 0) * 100;
-                            const isNeg = inst.btcLiveMeta.unrealizedPlIdr < 0;
-                            const isPos = inst.btcLiveMeta.unrealizedPlIdr > 0;
-                            const arrow = isNeg ? '▼' : '▲';
-                            const sign = isPos ? '+' : (isNeg ? '-' : '');
-                            const cls = isNeg ? 'is-neg' : (isPos ? 'is-pos' : 'is-flat');
-                            const pctStr = Math.abs(plPct).toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-                            return `<span class="instrument-pl-sub ${cls} tabular">${arrow} ${sign}${pctStr}%</span>`;
-                          })()}
-                        </div>
-                      ` : `
-                        <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
-                      `)}
-                      <span class="pct-chip tabular">${escapeHtml(formatPct(ratio))}</span>
+            const renderInstrumentCard = (inst) => {
+              const safeAmt = getSafeAmount(inst);
+              const ratio = safeTotalPortfolio > 0 ? (safeAmt / safeTotalPortfolio) : 0;
+              const isUnifiedEm = Boolean(inst.isUnifiedEmergency);
+              const isInvAsset = isPortfolioInvestmentAsset(inst);
+              const isClickableAsset = isUnifiedEm || isInvAsset || (window.AssetJournalStore && window.AssetJournalStore.isSupportedAssetName(inst.name));
+              const isMutedZero = !inst.isCash && inst.type !== 'cash' && isZeroInstrument(inst);
+              const cardClass = inst.isCash
+                ? (inst.isDeficit ? 'instrument-card is-cash is-deficit' : 'instrument-card is-cash')
+                : (isClickableAsset
+                  ? (isMutedZero ? 'instrument-card is-investment is-muted' : 'instrument-card is-investment')
+                  : (isMutedZero ? 'instrument-card is-muted' : 'instrument-card'));
+              const primaryValStr = maskOverviewMoney(formatRp(safeAmt));
+              const valLenClass = primaryValStr.length >= 15 ? 'is-xlong' : (primaryValStr.length >= 13 ? 'is-long' : '');
+              const arrowIconHtml = isClickableAsset
+                ? '<span class="instrument-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span>'
+                : '';
+              return `
+                <div class="${cardClass}"${isClickableAsset ? ` role="button" tabindex="0" data-action="open-asset-detail" data-asset-name="${escapeHtml(inst.name)}"` : ''}>
+                  <div class="instrument-top">
+                    <span class="instrument-name">${escapeHtml(inst.name)}</span>
+                    <div class="instrument-top-right">
+                      ${arrowIconHtml}
+                      <span class="instrument-dot" style="background:${inst.color}"></span>
                     </div>
                   </div>
-                `;
-              }).join('')}
+                  <div class="instrument-bottom">
+                    ${isUnifiedEm ? `
+                      <div class="instrument-val-stack">
+                        <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
+                        <span class="instrument-sub-val">${escapeHtml(inst.emergencySubLabel)}</span>
+                      </div>
+                    ` : (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition ? `
+                      <div class="instrument-val-stack">
+                        <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
+                        ${(() => {
+                          const plPct = (inst.btcLiveMeta.unrealizedPlPct || 0) * 100;
+                          const isNeg = inst.btcLiveMeta.unrealizedPlIdr < 0;
+                          const isPos = inst.btcLiveMeta.unrealizedPlIdr > 0;
+                          const arrow = isNeg ? '▼' : '▲';
+                          const sign = isPos ? '+' : (isNeg ? '-' : '');
+                          const cls = isNeg ? 'is-neg' : (isPos ? 'is-pos' : 'is-flat');
+                          const pctStr = Math.abs(plPct).toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+                          return `<span class="instrument-pl-sub ${cls} tabular">${arrow} ${sign}${pctStr}%</span>`;
+                        })()}
+                      </div>
+                    ` : `
+                      <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
+                    `)}
+                    <span class="pct-chip tabular">${escapeHtml(formatPct(ratio))}</span>
+                  </div>
+                </div>
+              `;
+            };
+
+            return `
+            <div class="instrument-groups">
+              ${visibleCashEmergency.length ? `
+                <div class="instrument-group">
+                  <div class="instrument-group-head">
+                    <span class="instrument-group-title">Kas &amp; Dana Darurat</span>
+                    <span class="instrument-group-subtotal tabular">${escapeHtml(maskOverviewMoney(formatRp(cashEmergencySubtotal)))}</span>
+                  </div>
+                  <div class="instrument-grid is-two-col">
+                    ${visibleCashEmergency.map(renderInstrumentCard).join('')}
+                  </div>
+                </div>
+              ` : ''}
+              ${visibleInvestments.length ? `
+                <div class="instrument-group">
+                  <div class="instrument-group-head">
+                    <span class="instrument-group-title">Portofolio Investasi</span>
+                    <span class="instrument-group-subtotal tabular">${escapeHtml(maskOverviewMoney(formatRp(investmentSubtotal)))}</span>
+                  </div>
+                  <div class="instrument-grid">
+                    ${visibleInvestments.map(renderInstrumentCard).join('')}
+                  </div>
+                </div>
+              ` : ''}
             </div>
             `;
           })()}
