@@ -2112,7 +2112,6 @@
                 <button type="button" class="ad-withdraw-btn" data-ad-action="open-withdraw" data-asset-name="USD Cash" ${usdData.availableBalanceIdr <= 0 ? 'disabled aria-disabled="true"' : ''} title="${usdData.availableBalanceIdr <= 0 ? 'Saldo tersedia kosong' : 'Tarik saldo tersedia USD Cash'}">Withdraw</button>
               </div>
               <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(usdData.availableBalanceIdr)))}</span>
-              <span class="ad-stat-sub tabular">Alokasi: ${ctx.escapeHtml(maskMoney(ctx.formatRp(usdData.allocatedIdr)))}</span>
             </div>
 
             <div class="ad-stat-box">
@@ -2473,10 +2472,11 @@
                   <button type="button" class="ad-withdraw-btn" data-ad-action="open-withdraw" ${data.availableBalanceIdr <= 0 ? 'disabled aria-disabled="true"' : ''} title="${data.availableBalanceIdr <= 0 ? 'Saldo tersedia kosong' : 'Tarik saldo tersedia'}">Withdraw</button>
                 </div>
                 <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</span>
-                <div class="ad-rdn-foot">
-                  <span class="ad-stat-sub tabular">Alokasi: ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.allocatedIdr)))}</span>
-                  ${(isSahamId || isUsEquity) ? `<span class="ad-weight-pill is-rdn tabular">Bobot ${ctx.escapeHtml(formatWeightPct(data.availableBalanceWeightPct))}</span>` : ''}
-                </div>
+                ${(isSahamId || isUsEquity) ? `
+                  <div class="ad-rdn-foot">
+                    <span class="ad-weight-pill is-rdn tabular">Bobot ${ctx.escapeHtml(formatWeightPct(data.availableBalanceWeightPct))}</span>
+                  </div>
+                ` : ''}
               </div>
             ` : ''}
 
