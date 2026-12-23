@@ -466,7 +466,7 @@ button, input, select {
 .hero-pnl-row {
   display: flex;
   align-items: center;
-  margin: 0 0 6px;
+  margin: 0 0 16px;
 }
 
 .hero-pnl-pill {
@@ -499,37 +499,6 @@ button, input, select {
 .hero-pnl-label {
   color: #64748B;
   font-weight: 500;
-}
-
-.hero-breakdown-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px 6px;
-  margin: 0 0 14px;
-  font-size: 11.2px;
-  font-weight: 500;
-  line-height: 1.4;
-  color: #64748B;
-}
-
-.hero-breakdown-item {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 3px;
-  white-space: nowrap;
-}
-
-.hero-breakdown-item strong {
-  color: #334155;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-}
-
-.hero-breakdown-sep {
-  color: #CBD5E1;
-  font-weight: 600;
-  user-select: none;
 }
 
 .hero-amount {
@@ -3638,13 +3607,7 @@ button, input, select {
   }
 
   .hero-pnl-row {
-    margin: 0 0 8px;
-  }
-
-  .hero-breakdown-row {
-    margin: 0 0 16px;
-    font-size: 12px;
-    gap: 4px 8px;
+    margin: 0 0 18px;
   }
 
   .hero-amount {
