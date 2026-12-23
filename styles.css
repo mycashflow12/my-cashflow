@@ -9350,3 +9350,167 @@ button, input, select {
   }
 }
 
+/* ==========================================================================
+   Account Tab Refinements (Compact Logout, Accordion, Aligned Actions, Danger Zone)
+   ========================================================================== */
+
+.btn-logout-compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(220, 38, 38, 0.22);
+  background: #FFF5F5;
+  color: #B91C1C;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.btn-logout-compact:hover {
+  background: #FEE2E2;
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+.btn-logout-compact:active {
+  transform: scale(0.98);
+}
+
+.btn-logout-compact:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.auth-sync-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.account-card-desc {
+  margin: 0 0 12px;
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.account-card-desc.is-last {
+  margin-bottom: 0;
+}
+
+.local-storage-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.local-storage-note.is-last {
+  margin-bottom: 0;
+}
+
+.local-storage-note svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: #D97706;
+}
+
+.install-accordion {
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.install-accordion-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.install-accordion-summary::-webkit-details-marker {
+  display: none;
+}
+
+.install-accordion-chevron {
+  flex-shrink: 0;
+  color: var(--ink-tertiary);
+  transition: transform 0.18s ease;
+}
+
+.install-accordion[open] .install-accordion-chevron {
+  transform: rotate(180deg);
+}
+
+.install-accordion-body {
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.install-accordion-body .install-steps {
+  margin-top: 10px;
+}
+
+.account-action-btn {
+  min-width: 124px;
+  justify-content: center;
+  text-align: center;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.danger-zone-card {
+  border-color: rgba(220, 38, 38, 0.22);
+}
+
+.danger-zone-title {
+  color: #B91C1C;
+}
+
+.danger-setting-row {
+  background: #FFFBFB;
+  border-color: rgba(220, 38, 38, 0.14);
+}
+
+.account-footer {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-tertiary);
+  padding: 6px 0 10px;
+  letter-spacing: 0.01em;
+}
+
+@media (max-width: 440px) {
+  .account-action-btn {
+    min-width: 108px;
+    padding-left: 10px;
+    padding-right: 10px;
+    font-size: 12.5px;
+  }
+
+  .btn-logout-compact {
+    padding: 6px 9px;
+    font-size: 11.5px;
+  }
+}

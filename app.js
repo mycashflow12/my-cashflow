@@ -65,6 +65,41 @@
     ];
   }
 
+  function createSampleSeedData() {
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth() + 1;
+    const label = `${MONTH_NAMES[curMonth - 1]} ${curYear}`;
+    const id = `${curYear}-${String(curMonth).padStart(2, '0')}_sample`;
+    return [
+      {
+        id,
+        label,
+        year: curYear,
+        month: curMonth,
+        income: [
+          { id: 's1_inc_1', name: 'Gaji Bulanan', amount: 5000000, note: '' },
+          { id: 's1_inc_2', name: 'Bonus', amount: 500000, note: '' },
+          { id: 's1_inc_3', name: 'Side', amount: 0, note: '' }
+        ],
+        allocations: [
+          { id: 's1_al_1', name: 'Tempat Tinggal', amount: 1000000, type: 'expense', note: '' },
+          { id: 's1_al_2', name: 'Lifestyle & Hobi', amount: 500000, type: 'expense', note: '' },
+          { id: 's1_al_3', name: 'Rupiah (IDR)', amount: 500000, type: 'emergency', note: '' },
+          { id: 's1_al_4', name: 'USD Cash', amount: 250000, type: 'emergency', note: '' },
+          { id: 's1_al_5', name: 'RDPU', amount: 0, type: 'investment', note: '' },
+          { id: 's1_al_6', name: 'Bonds', amount: 0, type: 'investment', note: '' },
+          { id: 's1_al_7', name: 'Gold', amount: 0, type: 'investment', note: '' },
+          { id: 's1_al_8', name: 'Saham ID', amount: 1500000, type: 'investment', note: '' },
+          { id: 's1_al_9', name: 'US ETF', amount: 500000, type: 'investment', note: '' },
+          { id: 's1_al_10', name: 'US Stock', amount: 0, type: 'investment', note: '' },
+          { id: 's1_al_11', name: 'BTC', amount: 200000, type: 'investment', note: '' }
+        ],
+        dailyExpenses: []
+      }
+    ];
+  }
+
   const INITIAL_ASSETS_TAB_ID = '__initial_assets__';
 
   function createDefaultInitialAssets() {
@@ -339,6 +374,7 @@
 
     state.fx.loading = true;
     if (state.activeTab === 'overview') renderOverview();
+    if (state.activeTab === 'data') renderDataTab();
 
     const providers = [];
     if (state.fx.customUrl && state.fx.customUrl.startsWith('https://')) {
@@ -1041,30 +1077,55 @@
   }
 
   function isLocalDataUntouchedSeed() {
+    if (window.AssetJournalStore && typeof window.AssetJournalStore.getAllEntries === 'function') {
+      const journalEntries = window.AssetJournalStore.getAllEntries();
+      if (Array.isArray(journalEntries) && journalEntries.length > 0) return false;
+    }
     const init = state.initialAssets || createDefaultInitialAssets();
     const assets = Array.isArray(init.assets) ? init.assets : [];
     const cash = Number(init.cash) || 0;
     if (assets.length > 0 || cash !== 0 || init.skipped) return false;
-    if (!Array.isArray(state.months) || state.months.length !== 1) return false;
+    if (!Array.isArray(state.months) || state.months.length === 0) return true;
+    if (state.months.length !== 1) return false;
     const m = state.months[0];
-    if (!m || !String(m.id || '').endsWith('_init')) return false;
+    const mId = String((m && m.id) || '');
+    if (!m || (!mId.endsWith('_init') && !mId.endsWith('_sample'))) return false;
     if (Array.isArray(m.dailyExpenses) && m.dailyExpenses.length > 0) return false;
     const inc = Array.isArray(m.income) ? m.income : [];
     const alloc = Array.isArray(m.allocations) ? m.allocations : [];
+    const noNotes = inc.every((it) => !(it && it.note)) && alloc.every((it) => !(it && it.note));
     const isNewDefaultSeed = inc.length === 3
       && alloc.length === 11
       && inc[0] && inc[0].id === 's1_inc_1'
       && alloc[0] && alloc[0].id === 's1_al_1'
       && alloc[10] && alloc[10].id === 's1_al_11'
-      && inc.every((it) => (Number(it && it.amount) || 0) === 0 && !(it && it.note))
-      && alloc.every((it) => (Number(it && it.amount) || 0) === 0 && !(it && it.note));
+      && noNotes
+      && inc.every((it) => (Number(it && it.amount) || 0) === 0)
+      && alloc.every((it) => (Number(it && it.amount) || 0) === 0);
+    const isSampleSeed = inc.length === 3
+      && alloc.length === 11
+      && noNotes
+      && inc[0] && inc[0].id === 's1_inc_1' && Number(inc[0].amount) === 5000000
+      && inc[1] && inc[1].id === 's1_inc_2' && Number(inc[1].amount) === 500000
+      && inc[2] && inc[2].id === 's1_inc_3' && Number(inc[2].amount) === 0
+      && alloc[0] && alloc[0].id === 's1_al_1' && Number(alloc[0].amount) === 1000000
+      && alloc[1] && alloc[1].id === 's1_al_2' && Number(alloc[1].amount) === 500000
+      && alloc[2] && alloc[2].id === 's1_al_3' && Number(alloc[2].amount) === 500000
+      && alloc[3] && alloc[3].id === 's1_al_4' && Number(alloc[3].amount) === 250000
+      && alloc[4] && alloc[4].id === 's1_al_5' && Number(alloc[4].amount) === 0
+      && alloc[5] && alloc[5].id === 's1_al_6' && Number(alloc[5].amount) === 0
+      && alloc[6] && alloc[6].id === 's1_al_7' && Number(alloc[6].amount) === 0
+      && alloc[7] && alloc[7].id === 's1_al_8' && Number(alloc[7].amount) === 1500000
+      && alloc[8] && alloc[8].id === 's1_al_9' && Number(alloc[8].amount) === 500000
+      && alloc[9] && alloc[9].id === 's1_al_10' && Number(alloc[9].amount) === 0
+      && alloc[10] && alloc[10].id === 's1_al_11' && Number(alloc[10].amount) === 200000;
     const isLegacySeed = inc.length === 3
       && alloc.length === 7
       && inc[0] && inc[0].id === 's1_inc_1' && Number(inc[0].amount) === 5000000
       && inc[1] && inc[1].id === 's1_inc_2' && Number(inc[1].amount) === 500000
       && alloc[0] && alloc[0].id === 's1_al_1' && Number(alloc[0].amount) === 1000000
       && alloc[6] && alloc[6].id === 's1_al_7' && Number(alloc[6].amount) === 200000;
-    return isNewDefaultSeed || isLegacySeed;
+    return isNewDefaultSeed || isSampleSeed || isLegacySeed;
   }
 
   function mapRemoteMonthToLocal(row) {
@@ -1313,19 +1374,43 @@
           showToast('Data cloud sudah terbaru');
         }
       } else {
-        // Cloud is empty: migrate existing local data (or initialize with default template)
+        // Cloud is empty: only migrate local data if user has real data (not untouched default/example seed)
         const hadRealLocalData = !isLocalDataUntouchedSeed();
-        if (!Array.isArray(state.months) || state.months.length === 0) {
+        if (hadRealLocalData) {
+          if (!Array.isArray(state.months) || state.months.length === 0) {
+            state.months = createSeedData();
+            state.selectedMonthId = getDefaultCashflowTargetId();
+            saveState();
+            renderAll();
+          }
+          await pushStateToCloud({
+            toast: 'Data lokal Anda berhasil dimigrasi ke cloud'
+          });
+        } else {
+          // Local data is only untouched default/example seed: do not migrate to cloud.
+          // Reset local view to clean Rp 0 template so sample numbers do not leak into the new cloud account.
+          isApplyingRemote = true;
           state.months = createSeedData();
+          state.initialAssets = createDefaultInitialAssets();
           state.selectedMonthId = getDefaultCashflowTargetId();
-          saveState();
+          state.selectedChartIdx = state.months.length - 1;
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+              months: state.months,
+              initialAssets: state.initialAssets,
+              selectedMonthId: state.selectedMonthId
+            }));
+          } catch (err) {}
+          isApplyingRemote = false;
+          state.auth.syncStatus = 'synced';
+          state.auth.lastSyncedAt = new Date().toISOString();
           renderAll();
+          if (opts.isInitialLogin) {
+            showToast('Akun Google terhubung ke cloud');
+          } else if (opts.manual) {
+            showToast('Data cloud sudah terbaru');
+          }
         }
-        await pushStateToCloud({
-          toast: hadRealLocalData
-            ? 'Data lokal Anda berhasil dimigrasi ke cloud'
-            : 'Akun Google terhubung ke cloud'
-        });
       }
     } catch (err) {
       console.warn('Gagal memuat data dari Supabase:', err);
@@ -6697,16 +6782,17 @@
               <p class="auth-profile-name">${escapeHtml(displayName)}</p>
               <p class="auth-profile-email">${escapeHtml(email)}</p>
             </div>
+            <button type="button" class="btn-logout-compact" data-action="google-logout" ${state.auth.busy ? 'disabled' : ''} title="Keluar dari akun Google">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              <span>Keluar</span>
+            </button>
           </div>
           <p class="auth-sync-meta">
-            Data otomatis tersinkron secara realtime dan dilindungi RLS (hanya akun Anda yang dapat mengakses).${lastSync ? ` Terakhir sinkron: <strong>${escapeHtml(lastSync)}</strong>.` : ''}
+            Data otomatis tersinkron secara realtime dan dilindungi akses privat (hanya akun Anda yang dapat mengakses).${lastSync ? ` Terakhir sinkron: <strong class="tabular">${escapeHtml(lastSync)}</strong>.` : ''}
           </p>
           <div class="auth-actions-row">
-            <button class="btn-secondary" data-action="sync-cloud-now" ${status === 'syncing' || state.auth.busy ? 'disabled' : ''}>
+            <button type="button" class="btn-secondary auth-sync-btn" data-action="sync-cloud-now" ${status === 'syncing' || state.auth.busy ? 'disabled' : ''}>
               ${status === 'syncing' ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}
-            </button>
-            <button class="btn-danger-soft" data-action="google-logout" ${state.auth.busy ? 'disabled' : ''}>
-              Keluar (Logout)
             </button>
           </div>
         </section>
@@ -6722,7 +6808,7 @@
         <p style="margin:0 0 12px;color:var(--ink-secondary);font-size:13px;">
           Masuk dengan Google untuk menyimpan &amp; menyinkronkan data keuangan Anda secara realtime antar perangkat. Data lokal yang sudah Anda catat akan otomatis dimigrasi saat pertama kali login.
         </p>
-        <button class="btn-google-login" data-action="google-login" ${state.auth.busy ? 'disabled' : ''}>
+        <button type="button" class="btn-google-login" data-action="google-login" ${state.auth.busy ? 'disabled' : ''}>
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
             <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
             <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
@@ -6733,6 +6819,18 @@
         </button>
       </section>
     `;
+  }
+
+  function isRunningStandalonePwa() {
+    try {
+      if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) {
+        return true;
+      }
+      if (typeof window !== 'undefined' && window.navigator && window.navigator.standalone === true) {
+        return true;
+      }
+    } catch (err) {}
+    return false;
   }
 
   function getTrashBadgeClass(item) {
@@ -6841,6 +6939,9 @@
     const storageBytes = new Blob([localStorage.getItem(STORAGE_KEY) || '']).size;
     const kb = (storageBytes / 1024).toFixed(1);
     const trashCount = Array.isArray(state.trash) ? state.trash.length : 0;
+    const isLoggedIn = Boolean(state.auth.user);
+    const isStandalonePwa = isRunningStandalonePwa();
+    const fxUpdatedTime = formatSyncTime(state.fx.updatedAt);
 
     root.innerHTML = `
       <div class="stack-md">
@@ -6869,24 +6970,41 @@
             <h2 class="section-title">Penyimpanan Lokal &amp; PWA Offline</h2>
             <span class="status-badge-offline">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-              Tersimpan Lokal
+              ${isLoggedIn ? 'Siap Offline' : 'Tersimpan Lokal'}
             </span>
           </div>
-          <p style="margin:0 0 12px;color:var(--ink-secondary);font-size:13px;">
-            Seluruh data arus kas (${state.months.length} bulan • ${kb} KB) disimpan 100% di memori perangkat Anda (<strong>offline</strong>) dan tetap aman tanpa koneksi internet.
-          </p>
-          ${state.deferredPrompt ? `
-            <button class="btn-primary" data-action="install-pwa" style="width:100%;margin-bottom:10px">
-              + Install Aplikasi ke Layar Utama HP
-            </button>
+          ${isLoggedIn ? `
+            <p class="account-card-desc${isStandalonePwa ? ' is-last' : ''}">
+              Salinan data (${state.months.length} bulan • ${kb} KB) juga disimpan lokal agar aplikasi tetap cepat &amp; dapat diakses saat offline, lalu otomatis tersinkron ke cloud saat online.
+            </p>
+          ` : `
+            <p class="account-card-desc">
+              Seluruh data arus kas (${state.months.length} bulan • ${kb} KB) disimpan di memori perangkat Anda (<strong>offline</strong>) dan tetap aman tanpa koneksi internet.
+            </p>
+            <div class="local-storage-note${isStandalonePwa ? ' is-last' : ''}">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <span>Data lokal dapat hilang jika cache browser dihapus atau saat ganti perangkat. Disarankan login Google atau Export JSON secara berkala.</span>
+            </div>
+          `}
+          ${!isStandalonePwa ? `
+            ${state.deferredPrompt ? `
+              <button type="button" class="btn-primary" data-action="install-pwa" style="width:100%;margin-bottom:10px">
+                + Install Aplikasi ke Layar Utama HP
+              </button>
+            ` : ''}
+            <details class="install-accordion">
+              <summary class="install-accordion-summary">
+                <span>Cara Install ke Layar Utama HP</span>
+                <svg class="install-accordion-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </summary>
+              <div class="install-accordion-body">
+                <ol class="install-steps">
+                  <li><strong>Android (Chrome):</strong> Ketuk ikon menu ⋮ di pojok kanan atas &rarr; pilih <em>Tambahkan ke layar utama / Install app</em>.</li>
+                  <li><strong>iPhone (Safari):</strong> Ketuk tombol <em>Share</em> (ikon kotak panah atas) &rarr; pilih <em>Add to Home Screen</em>.</li>
+                </ol>
+              </div>
+            </details>
           ` : ''}
-          <div class="setting-row" style="flex-direction:column;align-items:flex-start;gap:4px;">
-            <strong style="font-size:13px;color:var(--ink-primary)">Cara Install ke Layar Utama HP:</strong>
-            <ol class="install-steps">
-              <li><strong>Android (Chrome):</strong> Ketuk ikon menu ⋮ di pojok kanan atas &rarr; pilih <em>Tambahkan ke layar utama / Install app</em>.</li>
-              <li><strong>iPhone (Safari):</strong> Ketuk tombol <em>Share</em> (ikon kotak panah atas) &rarr; pilih <em>Add to Home Screen</em>.</li>
-            </ol>
-          </div>
         </section>
 
         <section class="card">
@@ -6897,9 +7015,9 @@
           <div class="setting-row">
             <div class="setting-info">
               <h4 class="tabular">1 USD = ${state.fx.rate ? escapeHtml(formatRp(state.fx.rate)) : 'Memuat...'}</h4>
-              <p>Otomatis diperbarui tiap 5 menit dari Google Finance (cadangan otomatis jika offline).</p>
+              <p>Otomatis diperbarui tiap 5 menit dari Google Finance (cadangan otomatis jika offline).${fxUpdatedTime ? ` Terakhir diperbarui: <strong class="tabular">${escapeHtml(fxUpdatedTime)}</strong>.` : ''}</p>
             </div>
-            <button class="btn-secondary" data-action="refresh-fx">Perbarui</button>
+            <button type="button" class="btn-secondary account-action-btn" data-action="refresh-fx" ${state.fx.loading ? 'disabled' : ''}>${state.fx.loading ? 'Memuat...' : 'Perbarui'}</button>
           </div>
         </section>
 
@@ -6913,14 +7031,14 @@
                 <h4>Export Backup (JSON)</h4>
                 <p>Simpan seluruh data untuk dipindahkan ke HP lain.</p>
               </div>
-              <button class="btn-secondary" data-action="export-json">Export JSON</button>
+              <button type="button" class="btn-secondary account-action-btn" data-action="export-json">Export JSON</button>
             </div>
             <div class="setting-row">
               <div class="setting-info">
                 <h4>Import Backup (JSON)</h4>
                 <p>Pulihkan data dari file backup JSON sebelumnya.</p>
               </div>
-              <button class="btn-secondary" data-action="trigger-import">Import</button>
+              <button type="button" class="btn-secondary account-action-btn" data-action="trigger-import">Import</button>
               <input id="import-file-input" type="file" accept="application/json,.json" hidden />
             </div>
             <div class="setting-row">
@@ -6928,17 +7046,34 @@
                 <h4>Export Spreadsheet (CSV)</h4>
                 <p>Buka kembali di Microsoft Excel atau Google Sheets.</p>
               </div>
-              <button class="btn-secondary" data-action="export-csv">Export CSV</button>
+              <button type="button" class="btn-secondary account-action-btn" data-action="export-csv">Export CSV</button>
             </div>
-            <div class="setting-row">
+          </div>
+        </section>
+
+        <section class="card danger-zone-card">
+          <div class="section-head">
+            <h2 class="section-title danger-zone-title">Zona Bahaya</h2>
+          </div>
+          <div class="settings-group">
+            <div class="setting-row danger-setting-row">
+              <div class="setting-info">
+                <h4>Hapus Semua Data (Mulai dari Rp 0)</h4>
+                <p>Kosongkan seluruh data cashflow &amp; aset awal agar bisa mulai mencatat dari awal.</p>
+              </div>
+              <button type="button" class="btn-danger-soft account-action-btn" data-action="clear-all-data">Hapus Semua</button>
+            </div>
+            <div class="setting-row danger-setting-row">
               <div class="setting-info">
                 <h4>Reset ke Data Contoh</h4>
                 <p>Kembalikan ke 1 bulan data contoh awal.</p>
               </div>
-              <button class="btn-danger-soft" data-action="reset-seed">Reset Data</button>
+              <button type="button" class="btn-danger-soft account-action-btn" data-action="reset-seed">Reset Data</button>
             </div>
           </div>
         </section>
+
+        <footer class="account-footer">My Cashflow &bull; v1.0</footer>
       </div>
     `;
 
@@ -8902,25 +9037,29 @@
       } else if (action === 'trigger-import') {
         const inp = document.getElementById('import-file-input');
         if (inp) inp.click();
-      } else if (action === 'reset-seed') {
+      } else if (action === 'clear-all-data') {
         openModal(`
           <div class="sheet-handle"></div>
           <div class="sheet-head">
-            <h3 class="sheet-title">Reset ke Data Awal?</h3>
-            <button class="icon-btn" data-action="close-modal">&times;</button>
+            <h3 class="sheet-title">Hapus Semua Data?</h3>
+            <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
           </div>
-          <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;">
-            Semua perubahan lokal akan diganti dengan data contoh awal. Pastikan Anda sudah Export Backup JSON terlebih dahulu bila diperlukan.
+          <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;line-height:1.5;">
+            Seluruh data arus kas bulanan dan aset awal akan dikosongkan ke <strong>Rp 0</strong> agar Anda bisa mulai mencatat dari awal.${state.auth.user ? ' Perubahan ini juga akan tersinkron ke akun cloud Anda.' : ''} Pastikan Anda sudah Export Backup JSON terlebih dahulu bila diperlukan.
           </p>
           <div class="sheet-footer">
             <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
-            <button type="button" class="btn-danger-soft" id="confirm-reset" style="flex:1">Ya, Reset Data</button>
+            <button type="button" class="btn-danger-solid" id="confirm-clear-all" style="flex:1">Ya, Hapus Semua</button>
           </div>
         `);
-        document.getElementById('confirm-reset').addEventListener('click', () => {
-          pushUndoSnapshot('Reset Data Awal');
+        document.getElementById('confirm-clear-all').addEventListener('click', () => {
+          pushUndoSnapshot('Hapus Semua Data');
           state.months = createSeedData();
           state.initialAssets = createDefaultInitialAssets();
+          state.equitySnapshots = {};
+          try {
+            localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
+          } catch (err) {}
           state.selectedMonthId = getDefaultCashflowTargetId();
           state.selectedChartIdx = state.months.length - 1;
           state.sim.customInitial = null;
@@ -8929,10 +9068,43 @@
           saveState();
           closeModal();
           renderAll();
-          showToast('Data dikembalikan ke data awal', {
+          showToast('Semua data dikosongkan (mulai dari Rp 0)', {
             actionLabel: 'Urungkan',
             onAction: () => performUndo(),
-            duration: 4000
+            duration: 5000
+          });
+        });
+      } else if (action === 'reset-seed') {
+        openModal(`
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <h3 class="sheet-title">Reset ke Data Contoh?</h3>
+            <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
+          </div>
+          <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;line-height:1.5;">
+            Seluruh data saat ini akan diganti dengan 1 bulan data contoh awal.${state.auth.user ? ' Perubahan ini juga akan tersinkron ke akun cloud Anda.' : ''} Pastikan Anda sudah Export Backup JSON terlebih dahulu bila diperlukan.
+          </p>
+          <div class="sheet-footer">
+            <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+            <button type="button" class="btn-danger-soft" id="confirm-reset" style="flex:1">Ya, Reset Data</button>
+          </div>
+        `);
+        document.getElementById('confirm-reset').addEventListener('click', () => {
+          pushUndoSnapshot('Reset ke Data Contoh');
+          state.months = createSampleSeedData();
+          state.initialAssets = createDefaultInitialAssets();
+          state.selectedMonthId = state.months[0].id;
+          state.selectedChartIdx = state.months.length - 1;
+          state.sim.customInitial = null;
+          state.sim.customMonthly = null;
+          state.sim.selectedYear = null;
+          saveState();
+          closeModal();
+          renderAll();
+          showToast('Data dikembalikan ke data contoh awal', {
+            actionLabel: 'Urungkan',
+            onAction: () => performUndo(),
+            duration: 5000
           });
         });
       } else if (action === 'toggle-hide-balance') {
