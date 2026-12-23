@@ -6184,7 +6184,7 @@
   function renderAnalyticsPortfolioSubtab(summary) {
     const allInstruments = Array.isArray(summary.instruments) ? summary.instruments : [];
     const activePositiveAssets = allInstruments
-      .filter((inst) => inst && (Number(inst.amount) || 0) > 0)
+      .filter((inst) => inst && Math.round(Number(inst.amount) || 0) > 0)
       .map((inst) => ({
         key: inst.name,
         name: inst.name,
@@ -6196,26 +6196,35 @@
 
     const totalActiveAssets = activePositiveAssets.reduce((s, a) => s + a.amount, 0);
 
-    if (state.analytics.selectedPortfolioSlice && !activePositiveAssets.some((a) => a.key === state.analytics.selectedPortfolioSlice)) {
+    // Alokasi Aset & Profil Risiko — murni 7 instrumen investasi (keluarkan Sisa Kas & Dana Darurat termasuk IDR/USD Cash)
+    const activeInvestmentAssets = activePositiveAssets.filter((item) => isPortfolioInvestmentAsset(item.raw));
+    const totalInvestmentPortfolio = activeInvestmentAssets.reduce((s, a) => s + a.amount, 0);
+
+    if (state.analytics.selectedPortfolioSlice && !activeInvestmentAssets.some((a) => a.key === state.analytics.selectedPortfolioSlice)) {
       state.analytics.selectedPortfolioSlice = null;
     }
 
-    // Risk Profile & Currency Exposure aggregation
+    // Risk Profile aggregation — investment instruments only
     let aggressiveTotal = 0;
     let defensiveTotal = 0;
-    let idrTotal = 0;
-    let usdGlobalTotal = 0;
-
-    activePositiveAssets.forEach((item) => {
+    activeInvestmentAssets.forEach((item) => {
       const cls = classifyPortfolioAsset(item.raw);
       if (cls.isAggressive) aggressiveTotal += item.amount;
       else defensiveTotal += item.amount;
+    });
+
+    const aggrRatio = totalInvestmentPortfolio > 0 ? aggressiveTotal / totalInvestmentPortfolio : 0;
+    const defRatio = totalInvestmentPortfolio > 0 ? defensiveTotal / totalInvestmentPortfolio : 0;
+
+    // Currency Exposure aggregation
+    let idrTotal = 0;
+    let usdGlobalTotal = 0;
+    activePositiveAssets.forEach((item) => {
+      const cls = classifyPortfolioAsset(item.raw);
       if (cls.isUsdGlobal) usdGlobalTotal += item.amount;
       else idrTotal += item.amount;
     });
 
-    const aggrRatio = totalActiveAssets > 0 ? aggressiveTotal / totalActiveAssets : 0;
-    const defRatio = totalActiveAssets > 0 ? defensiveTotal / totalActiveAssets : 0;
     const idrRatio = totalActiveAssets > 0 ? idrTotal / totalActiveAssets : 0;
     const usdRatio = totalActiveAssets > 0 ? usdGlobalTotal / totalActiveAssets : 0;
 
@@ -6258,6 +6267,10 @@
       return `${sign}${Math.abs(pct).toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
     };
 
+    const riskProfileLabel = totalInvestmentPortfolio > 0
+      ? (aggrRatio >= 0.6 ? 'Agresif' : (aggrRatio >= 0.35 ? 'Moderat' : 'Defensif'))
+      : 'Belum Ada';
+
     return `
       <section class="card">
         <div class="section-head">
@@ -6265,21 +6278,21 @@
             <h2 class="section-title">Alokasi Aset &amp; Profil Risiko</h2>
             <p class="analytics-card-sub">Ketuk segmen donat atau aset untuk melihat detail</p>
           </div>
-          <span class="pct-chip tabular">${activePositiveAssets.length} Aset</span>
+          <span class="pct-chip tabular">${activeInvestmentAssets.length} Aset</span>
         </div>
-        ${activePositiveAssets.length > 0 ? `
+        ${activeInvestmentAssets.length > 0 ? `
           <div class="analytics-donut-layout">
             <div class="analytics-donut-col">
-              ${renderAnalyticsDonutSVG(activePositiveAssets, totalActiveAssets, state.analytics.selectedPortfolioSlice, {
+              ${renderAnalyticsDonutSVG(activeInvestmentAssets, totalInvestmentPortfolio, state.analytics.selectedPortfolioSlice, {
                 dataAttr: 'data-analytics-port-slice',
-                defaultLabel: 'TOTAL ASET',
-                defaultSub: '100% Portofolio',
+                defaultLabel: 'TOTAL PORTOFOLIO',
+                defaultSub: totalInvestmentPortfolio > 0 ? '100,0% Portofolio' : '0,0% Portofolio',
                 ariaLabel: 'Alokasi Aset Portofolio'
               })}
             </div>
             <div class="analytics-donut-list portfolio-alloc-list">
-              ${activePositiveAssets.map((a) => {
-                const ratio = totalActiveAssets > 0 ? a.amount / totalActiveAssets : 0;
+              ${activeInvestmentAssets.map((a) => {
+                const ratio = totalInvestmentPortfolio > 0 ? a.amount / totalInvestmentPortfolio : 0;
                 const isSel = state.analytics.selectedPortfolioSlice === a.key;
                 return `
                   <button
@@ -6300,44 +6313,42 @@
               }).join('')}
             </div>
           </div>
-
-          <div class="risk-profile-box">
-            <div class="risk-profile-head">
-              <span class="risk-profile-title">Profil Risiko Otomatis</span>
-              <span class="risk-profile-tag tabular">
-                ${aggrRatio >= 0.6 ? 'Agresif' : (aggrRatio >= 0.35 ? 'Moderat' : 'Defensif')}
-              </span>
-            </div>
-            <div class="stacked-bar-track" role="img" aria-label="Profil Risiko Agresif vs Defensif">
-              <div class="stacked-bar-seg is-aggr" style="width:${(aggrRatio * 100).toFixed(1)}%"></div>
-              <div class="stacked-bar-seg is-def" style="width:${(defRatio * 100).toFixed(1)}%"></div>
-            </div>
-            <div class="stacked-legend-grid">
-              <div class="stacked-legend-card">
-                <div class="stacked-legend-top">
-                  <span class="legend-dot" style="background:#2563EB"></span>
-                  <span class="stacked-legend-lbl">Agresif</span>
-                  <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(aggrRatio))}</strong>
-                </div>
-                <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(aggressiveTotal)))}</div>
-                <div class="stacked-legend-hint">Saham ID, US Stock, US ETF, BTC</div>
-              </div>
-              <div class="stacked-legend-card">
-                <div class="stacked-legend-top">
-                  <span class="legend-dot" style="background:#38BDF8"></span>
-                  <span class="stacked-legend-lbl">Defensif &amp; Likuid</span>
-                  <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(defRatio))}</strong>
-                </div>
-                <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(defensiveTotal)))}</div>
-                <div class="stacked-legend-hint">RDPU, Bonds, Gold, USD Cash, Dana Darurat, Sisa Kas</div>
-              </div>
-            </div>
-          </div>
         ` : `
           <div class="analytics-empty-state">
-            Belum ada aset aktif yang tercatat pada portofolio Anda.
+            Belum ada instrumen investasi aktif pada portofolio Anda.
           </div>
         `}
+
+        <div class="risk-profile-box">
+          <div class="risk-profile-head">
+            <span class="risk-profile-title">Profil Risiko Otomatis</span>
+            <span class="risk-profile-tag tabular">${riskProfileLabel}</span>
+          </div>
+          <div class="stacked-bar-track" role="img" aria-label="Profil Risiko Agresif vs Defensif">
+            <div class="stacked-bar-seg is-aggr" style="width:${(aggrRatio * 100).toFixed(1)}%"></div>
+            <div class="stacked-bar-seg is-def" style="width:${(defRatio * 100).toFixed(1)}%"></div>
+          </div>
+          <div class="stacked-legend-grid">
+            <div class="stacked-legend-card">
+              <div class="stacked-legend-top">
+                <span class="legend-dot" style="background:#2563EB"></span>
+                <span class="stacked-legend-lbl">Agresif</span>
+                <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(aggrRatio))}</strong>
+              </div>
+              <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(aggressiveTotal)))}</div>
+              <div class="stacked-legend-hint">Saham ID, US Stock, US ETF, BTC</div>
+            </div>
+            <div class="stacked-legend-card">
+              <div class="stacked-legend-top">
+                <span class="legend-dot" style="background:#38BDF8"></span>
+                <span class="stacked-legend-lbl">Defensif &amp; Likuid</span>
+                <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(defRatio))}</strong>
+              </div>
+              <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(defensiveTotal)))}</div>
+              <div class="stacked-legend-hint">RDPU, Bonds, Gold</div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="card">
