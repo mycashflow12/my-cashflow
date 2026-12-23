@@ -21,6 +21,9 @@
     getAuthUser: () => null,
     getAssetAllocationHistory: () => [],
     getEmergencyContext: () => null,
+    getIncludeRdpuInEmergency: () => false,
+    setIncludeRdpuInEmergency: () => {},
+    openAssetDetail: () => {},
     openRunwayTargetModal: () => {},
     onBackToHome: () => {},
     onGoToCashflow: () => {}
@@ -1875,11 +1878,17 @@
     const usdHolding = (usdData.holdings && usdData.holdings[0]) || null;
     const usdQty = usdHolding ? (Number(usdHolding.qty) || 0) : 0;
 
+    const includeRdpu = typeof ctx.getIncludeRdpuInEmergency === 'function'
+      ? Boolean(ctx.getIncludeRdpuInEmergency())
+      : Boolean(emCtx && emCtx.includeRdpuInEmergency);
+    const rdpuData = store.computeAssetPortfolio('RDPU', ctx.getUsdRate());
+    const rdpuHeroEquityVal = Math.max(0, Math.round((rdpuData.availableBalanceIdr || 0) + (rdpuData.totalEquityIdr || 0)));
+
     const otherItems = (emCtx && Array.isArray(emCtx.otherItems)) ? emCtx.otherItems : [];
     const othersTotalIdr = otherItems.reduce((s, it) => s + Math.max(0, Math.round(Number(it.amount) || 0)), 0);
     const hasOthers = otherItems.length > 0;
 
-    const totalCombinedIdr = currentBalIdr + usdHeroEquityVal + othersTotalIdr;
+    const totalCombinedIdr = currentBalIdr + usdHeroEquityVal + othersTotalIdr + (includeRdpu ? rdpuHeroEquityVal : 0);
 
     // Combined sync status across Dana Darurat IDR + USD Cash
     const user = ctx.getAuthUser();
@@ -2218,6 +2227,17 @@
         <section class="ad-summary-card">
           <div class="ad-summary-head">
             <span class="ad-group-chip">Kas Siaga Terpadu</span>
+            <button
+              type="button"
+              class="zero-toggle-btn ad-em-rdpu-toggle ${includeRdpu ? 'is-active' : ''}"
+              data-ad-action="toggle-include-rdpu"
+              role="switch"
+              aria-checked="${includeRdpu ? 'true' : 'false'}"
+              title="Hitung saldo RDPU ke dalam total & runway Dana Darurat tanpa memindahkan RDPU dari kategori Investasi"
+            >
+              <span class="zero-toggle-track" aria-hidden="true"><span class="zero-toggle-thumb"></span></span>
+              <span class="zero-toggle-label">Sertakan RDPU</span>
+            </button>
           </div>
 
           <div class="ad-hero-equity">
@@ -2235,6 +2255,18 @@
               <strong class="ad-em-mini-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(usdHeroEquityVal)))}</strong>
               ${usdQty > 0 ? `<span class="ad-em-mini-sub tabular">${ctx.escapeHtml(maskUsd(formatUsdVal(usdQty, 2)))}</span>` : ''}
             </div>
+            ${includeRdpu ? `
+              <button
+                type="button"
+                class="ad-em-mini-box is-clickable is-rdpu"
+                data-ad-action="open-asset-detail"
+                data-asset-name="RDPU"
+                title="Buka halaman detail RDPU"
+              >
+                <span class="ad-em-mini-lbl">RDPU (Investasi) <span class="ad-em-mini-arrow" aria-hidden="true">&rsaquo;</span></span>
+                <strong class="ad-em-mini-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(rdpuHeroEquityVal)))}</strong>
+              </button>
+            ` : ''}
             ${hasOthers ? `
               <div class="ad-em-mini-box">
                 <span class="ad-em-mini-lbl">Pos Lainnya</span>
@@ -6277,6 +6309,17 @@
       } else if (action === 'edit-runway-target') {
         if (typeof ctx.openRunwayTargetModal === 'function') {
           ctx.openRunwayTargetModal();
+        }
+      } else if (action === 'toggle-include-rdpu') {
+        const currentVal = typeof ctx.getIncludeRdpuInEmergency === 'function'
+          ? Boolean(ctx.getIncludeRdpuInEmergency())
+          : false;
+        if (typeof ctx.setIncludeRdpuInEmergency === 'function') {
+          ctx.setIncludeRdpuInEmergency(!currentVal);
+        }
+      } else if (action === 'open-asset-detail') {
+        if (explicitAsset && typeof ctx.openAssetDetail === 'function') {
+          ctx.openAssetDetail(explicitAsset);
         }
       } else if (action === 'switch-subtab') {
         const nextTab = target.dataset.subtab;

@@ -82,6 +82,7 @@
     activeTab: 'overview',      // 'overview' | 'cashflow' | 'analytics' | 'data'
     hideBalance: false,
     hideZeroInstruments: false,
+    includeRdpuInEmergency: false,
     selectedMonthId: null,
     cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
     cashflowPanel: 'list',    // 'list' (Daftar) | 'calendar' (Kalender Arus Kas)
@@ -132,6 +133,7 @@
 
   const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
   const HIDE_ZERO_INSTRUMENTS_STORAGE_KEY = 'my_cashflow_hide_zero_instruments_v1';
+  const INCLUDE_RDPU_EMERGENCY_STORAGE_KEY = 'my_cashflow_include_rdpu_emergency_v1';
   const STANDARD_HOME_INVESTMENT_NAMES = ['Saham ID', 'US Stock', 'US ETF', 'RDPU', 'Gold', 'Bonds', 'BTC'];
   const SIM_PREFS_STORAGE_KEY = 'my_cashflow_sim_prefs_v1';
   const ANALYTICS_PREFS_STORAGE_KEY = 'my_cashflow_analytics_prefs_v1';
@@ -1103,8 +1105,12 @@
         if (remoteInit && typeof remoteInit.hideZeroInstruments === 'boolean') {
           state.hideZeroInstruments = remoteInit.hideZeroInstruments;
         }
+        if (remoteInit && typeof remoteInit.includeRdpuInEmergency === 'boolean') {
+          state.includeRdpuInEmergency = remoteInit.includeRdpuInEmergency;
+        }
         try {
           localStorage.setItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY, state.hideZeroInstruments ? '1' : '0');
+          localStorage.setItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY, state.includeRdpuInEmergency ? '1' : '0');
         } catch (err) {}
         const yr = parseInt(remoteSettings.sim_years, 10);
         if (isFinite(yr)) state.sim.years = Math.min(SIM_MAX_YEARS, Math.max(1, yr));
@@ -1189,6 +1195,7 @@
       });
       normalizedInitForCloud.trashBin = normalizeTrashList(state.trash);
       normalizedInitForCloud.hideZeroInstruments = Boolean(state.hideZeroInstruments);
+      normalizedInitForCloud.includeRdpuInEmergency = Boolean(state.includeRdpuInEmergency);
       const settingsPayload = {
         user_id: userId,
         initial_assets: normalizedInitForCloud,
@@ -1468,11 +1475,13 @@
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(HIDE_BALANCE_STORAGE_KEY);
       localStorage.removeItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY);
+      localStorage.removeItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY);
       localStorage.removeItem(SIM_PREFS_STORAGE_KEY);
       localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
     } catch (err) {}
     state.hideBalance = false;
     state.hideZeroInstruments = false;
+    state.includeRdpuInEmergency = false;
     state.equitySnapshots = {};
     state.sim.years = 10;
     state.sim.cagr = 10;
@@ -2382,8 +2391,33 @@
     };
   }
 
-  function getEmergencyFundDetailContext() {
-    const summary = computePortfolioSummary();
+  function getRdpuEquityIdr(summary) {
+    if (window.AssetJournalStore && typeof window.AssetJournalStore.computeAssetPortfolio === 'function') {
+      const rdpuData = window.AssetJournalStore.computeAssetPortfolio('RDPU', state.fx.rate);
+      if (rdpuData) {
+        return Math.max(0, Math.round((Number(rdpuData.availableBalanceIdr) || 0) + (Number(rdpuData.totalEquityIdr) || 0)));
+      }
+    }
+    const insts = summary && Array.isArray(summary.instruments) ? summary.instruments : [];
+    const rdpuInst = insts.find((it) => it && String(it.name || '').trim() === 'RDPU');
+    return Math.max(0, Math.round(Number(rdpuInst && rdpuInst.amount) || 0));
+  }
+
+  function setIncludeRdpuInEmergency(enabled) {
+    state.includeRdpuInEmergency = Boolean(enabled);
+    try {
+      localStorage.setItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY, state.includeRdpuInEmergency ? '1' : '0');
+    } catch (err) {}
+    scheduleCloudSync();
+    if (state.activeTab === 'asset-detail' && window.AssetDetailUI) {
+      window.AssetDetailUI.render();
+    } else if (state.activeTab === 'analytics') {
+      renderAnalytics();
+    }
+  }
+
+  function getEmergencyFundDetailContext(precomputedSummary) {
+    const summary = precomputedSummary || computePortfolioSummary();
     const em = summary.emergencySummary || {
       totalIdr: 0,
       idrAmount: 0,
@@ -2397,18 +2431,24 @@
       subLabel: 'IDR',
       color: getCategoryColor({ name: 'Dana Darurat', type: 'emergency' })
     };
+    const includeRdpuInEmergency = Boolean(state.includeRdpuInEmergency);
+    const rdpuAmountIdr = getRdpuEquityIdr(summary);
+    const effectiveTotalIdr = em.totalIdr + (includeRdpuInEmergency ? rdpuAmountIdr : 0);
     const totalMonths = (summary.monthlySeries || []).length;
     const avgExpense = totalMonths > 0 ? (summary.totalExpenseAll / totalMonths) : 0;
     const targetMonths = Math.max(1, Number(state.analytics.runwayTargetMonths) || 6);
     const hasExpenseData = totalMonths > 0 && avgExpense > 0;
-    const runwayMonths = hasExpenseData ? (em.totalIdr / avgExpense) : 0;
+    const runwayMonths = hasExpenseData ? (effectiveTotalIdr / avgExpense) : 0;
     const runwayPct = Math.min(100, Math.max(0, (runwayMonths / targetMonths) * 100));
     const runwayReached = hasExpenseData && runwayMonths >= targetMonths;
     return {
       totalIdr: em.totalIdr,
+      effectiveTotalIdr,
       idrAmount: em.idrAmount,
       usdAmountIdr: em.usdAmountIdr,
       othersAmountIdr: em.othersAmountIdr,
+      includeRdpuInEmergency,
+      rdpuAmountIdr,
       subLabel: em.subLabel,
       otherItems: (em.otherItems || []).map((item) => ({
         ...item,
@@ -5767,12 +5807,15 @@
     const prevEquity = prevPt ? (prevPt.equity != null ? prevPt.equity : prevPt.cumulative) : null;
     const momAccum = computeMoMIndicator(currEquity, prevEquity, { invertGood: false });
 
-    // Runway Dana Darurat calculation (gabungan seluruh sub-kantong: Dana Darurat IDR + USD Cash + Pos Lainnya)
-    const emergencyBalance = summary.emergencySummary
+    // Runway Dana Darurat calculation (gabungan seluruh sub-kantong: Dana Darurat IDR + USD Cash + Pos Lainnya, opsional + RDPU)
+    const baseEmergencyBalance = summary.emergencySummary
       ? Math.max(0, Math.round(Number(summary.emergencySummary.totalIdr) || 0))
       : Math.max(0, Math.round((summary.instruments || [])
         .filter((inst) => isEmergencyCategoryInstrument(inst))
         .reduce((s, inst) => s + Math.max(0, Number(inst.amount) || 0), 0)));
+    const includeRdpuForRunway = Boolean(state.includeRdpuInEmergency);
+    const rdpuRunwayAdd = includeRdpuForRunway ? getRdpuEquityIdr(summary) : 0;
+    const emergencyBalance = baseEmergencyBalance + rdpuRunwayAdd;
     const runwayTarget = Math.max(1, Number(state.analytics.runwayTargetMonths) || 6);
     const hasExpenseData = totalMonths > 0 && avgExpense > 0;
     const runwayMonths = hasExpenseData ? (emergencyBalance / avgExpense) : 0;
@@ -5922,7 +5965,7 @@
         </div>
         <div class="runway-meta-grid">
           <div class="runway-meta-item">
-            <span class="runway-meta-lbl">Dana Darurat Saat Ini</span>
+            <span class="runway-meta-lbl">Dana Darurat Saat Ini${includeRdpuForRunway ? ' (+ RDPU)' : ''}</span>
             <strong class="runway-meta-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(emergencyBalance)))}</strong>
           </div>
           <div class="runway-meta-item">
@@ -9334,10 +9377,32 @@
       // Fallback safely to empty arrays if journal computation encounters unexpected local data
     }
 
+    const emCtx = getEmergencyFundDetailContext(summary);
+    const includeRdpuInEmergency = Boolean(emCtx && emCtx.includeRdpuInEmergency);
+    const emergencyFundTotal = Math.max(0, Math.round(Number(emCtx && emCtx.effectiveTotalIdr) || 0));
+    const runwayMonths = Math.round((Number(emCtx && emCtx.runway && emCtx.runway.runwayMonths) || 0) * 10) / 10;
+    const runwayTargetMonths = Math.max(1, Number(emCtx && emCtx.runway && emCtx.runway.targetMonths) || 6);
+
     return {
       today: todayIso,
       yesterday: yesterdayIso,
       usdToIdrRate: Math.round(Number(state.fx && state.fx.rate) || 16000),
+      includeRdpuInEmergency,
+      emergencyFundTotal,
+      runwayMonths,
+      runwayTargetMonths,
+      emergencyFund: {
+        totalIdr: emergencyFundTotal,
+        baseTotalIdr: Math.max(0, Math.round(Number(emCtx && emCtx.totalIdr) || 0)),
+        idrAmount: Math.max(0, Math.round(Number(emCtx && emCtx.idrAmount) || 0)),
+        usdAmountIdr: Math.max(0, Math.round(Number(emCtx && emCtx.usdAmountIdr) || 0)),
+        othersAmountIdr: Math.max(0, Math.round(Number(emCtx && emCtx.othersAmountIdr) || 0)),
+        includeRdpuInEmergency,
+        rdpuAmountIdr: Math.max(0, Math.round(Number(emCtx && emCtx.rdpuAmountIdr) || 0)),
+        avgMonthlyExpenseIdr: Math.max(0, Math.round(Number(emCtx && emCtx.runway && emCtx.runway.avgExpense) || 0)),
+        runwayMonths,
+        runwayTargetMonths
+      },
       todayExpenses,
       recentDailyExpenses,
       currentMonth: currentMonthSummary,
@@ -9699,6 +9764,7 @@
       }
       state.hideBalance = localStorage.getItem(HIDE_BALANCE_STORAGE_KEY) === '1';
       state.hideZeroInstruments = localStorage.getItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY) === '1';
+      state.includeRdpuInEmergency = localStorage.getItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY) === '1';
     } catch (err) {
       // ignore storage errors
     }
@@ -9751,6 +9817,9 @@
         getAuthUser: () => state.auth.user,
         getAssetAllocationHistory,
         getEmergencyContext: getEmergencyFundDetailContext,
+        getIncludeRdpuInEmergency: () => Boolean(state.includeRdpuInEmergency),
+        setIncludeRdpuInEmergency,
+        openAssetDetail: (assetName) => navigateToAssetDetail(assetName),
         openRunwayTargetModal: () => openAnalyticsTargetModal('runway'),
         onAssetTxDeleted: handleAssetTxDeleted,
         onBackToHome: () => {
