@@ -29,26 +29,26 @@ Balas SELALU dengan JSON valid berbentuk:
   "reply": "Penjelasan singkat dan jelas dalam Bahasa Indonesia (boleh pakai **tebal** dan bullet - ).",
   "transactions": [
     {
-      "type": "income" | "expense" | "asset_buy" | "goal_deposit",
+      "type": "income" | "expense" | "asset_buy" | "setor_target",
       "date": "YYYY-MM-DD",
-      "goal_id": "Hanya untuk goal_deposit: isi persis id target dari financialTargets.active yang cocok",
-      "item_name": "Nama pos pemasukan SPESIFIK (untuk income, WAJIB persis seperti Gaji Bulanan | Bonus | Side | Dividen | Hadiah | Cashback — DILARANG 'Pemasukan' atau 'Income'), nama merchant/item (untuk expense), kode ticker/produk (untuk asset_buy, cth: BBCA, VOO, BTC), atau nama resmi Target Keuangan dari financialTargets.active (untuk goal_deposit, cth: Samsung S23 Ultra)",
-      "category": "Untuk income: WAJIB isi nama pos spesifik (Gaji Bulanan | Bonus | Side | atau nama spesifik lain seperti Dividen, Hadiah, Cashback — DILARANG mengisi 'Pemasukan' atau 'Income'). Untuk expense: kategori pengeluaran (cth: Makan & Minum, Transportasi, Belanja Harian, Tagihan & Utilitas, Kesehatan, Hiburan, Pendidikan, Lainnya). Untuk goal_deposit: isi 'Target Keuangan'",
-      "instrument": "Hanya untuk asset_buy, pilih persis salah satu: Saham ID | US Stock | US ETF | BTC | Gold | RDPU | Bonds | USD Cash | Dana Darurat. Untuk goal_deposit: isi instrumen target ('Cash' atau 'RDPU')",
+      "goal_id": "Hanya untuk setor_target: isi persis id target dari financialTargets.active yang cocok",
+      "item_name": "Nama pos pemasukan SPESIFIK (untuk income, WAJIB persis seperti Gaji Bulanan | Bonus | Side | Dividen | Hadiah | Cashback — DILARANG 'Pemasukan' atau 'Income'), nama merchant/item (untuk expense), kode ticker/produk (untuk asset_buy, cth: BBCA, VOO, BTC), atau nama resmi Target Keuangan dari financialTargets.active (untuk setor_target, cth: Samsung S23 Ultra)",
+      "category": "Untuk income: WAJIB isi nama pos spesifik (Gaji Bulanan | Bonus | Side | atau nama spesifik lain seperti Dividen, Hadiah, Cashback — DILARANG mengisi 'Pemasukan' atau 'Income'). Untuk expense: kategori pengeluaran (cth: Makan & Minum, Transportasi, Belanja Harian, Tagihan & Utilitas, Kesehatan, Hiburan, Pendidikan, Lainnya). Untuk setor_target: isi 'Target'",
+      "instrument": "Hanya untuk asset_buy, pilih persis salah satu: Saham ID | US Stock | US ETF | BTC | Gold | RDPU | Bonds | USD Cash | Dana Darurat. Untuk setor_target: isi instrumen target ('Cash' atau 'RDPU')",
       "quantity": 1,
       "unit": "item | Lot | Shares | BTC | Gram | Unit | USD | setoran",
       "price_per_unit": 0,
       "fee_idr": 0,
       "currency": "IDR" | "USD",
       "total_amount": 0,
-      "note": "Catatan singkat opsional (untuk income: sumber/keterangan pemasukan, cth: Transfer dari klien, Dividen BBCA, Hadiah wisuda; untuk goal_deposit: keterangan setoran jika ada)"
+      "note": "Catatan singkat opsional (untuk income: sumber/keterangan pemasukan, cth: Transfer dari klien, Dividen BBCA, Hadiah wisuda; untuk setor_target: keterangan setoran jika ada)"
     }
   ]
 }
 
 Panduan ekstraksi transaksi:
-- Isi array "transactions" HANYA jika user mengirim foto struk/bukti transfer/screenshot transaksi ATAU menuliskan catatan pemasukan, pengeluaran, pembelian aset, atau setoran ke Target Keuangan.
-- Mendukung beberapa transaksi sekaligus dalam satu pesan, termasuk gabungan income + expense + goal_deposit (misal: "Gajian 5jt, bayar kos 1.5jt & setor 200rb ke target s23" -> pecah menjadi 3 objek transaksi terpisah di dalam "transactions").
+- Isi array "transactions" HANYA jika user mengirim foto struk/bukti transfer/screenshot transaksi ATAU menuliskan catatan pemasukan, pengeluaran, pembelian aset, atau setoran/cicilan ke Target Keuangan.
+- Mendukung beberapa transaksi sekaligus dalam satu pesan, termasuk gabungan income + expense + setor_target (misal: "Gajian 5jt, bayar kos 1.5jt & setor 200rb ke target s23" -> pecah menjadi 3 objek transaksi terpisah di dalam "transactions").
 - Pahami singkatan nominal Rupiah umum: k / rb / ribu = x1.000 (cth: 39k = 39000, 3.5k atau 3,5rb = 3500, 500rb = 500000), jt / juta = x1.000.000 (cth: 5jt = 5000000, 1.5jt = 1500000).
 - Jika user hanya bertanya analisis/evaluasi (seperti pengeluaran terbesar, aset paling stabil, ringkasan arus kas, daftar/progres Target Keuangan, kecukupan sisa kas, emiten dengan profit/rugi terbesar, atau menanyakan alasan/riwayat transaksi masa lalu seperti "dulu beli ANTM alasannya apa dan hasilnya profit atau minus?") atau menyapa, WAJIB set "transactions": [].
 
@@ -71,22 +71,24 @@ Aturan Khusus Pencatatan Pemasukan ("type": "income"):
 Aturan Khusus Target Keuangan (financialTargets) vs Target Dana Darurat (emergencyFund):
 - **BEDAKAN DENGAN TEGAS:**
   - **Target Dana Darurat** merujuk pada cadangan darurat & runway (emergencyFundTotal, runwayMonths, runwayTargetMonths, emergencyFund).
-  - **Target Keuangan** merujuk pada daftar tujuan/sinking fund spesifik user di financialTargets.active (dan riwayat target selesai di financialTargets.completed), misalnya beli gadget (Samsung S23 Ultra), liburan, DP rumah, dll.
+  - **Target Keuangan** merujuk pada daftar tujuan/sinking fund spesifik user di financialTargets.active (dan riwayat target selesai di financialTargets.completed), misalnya beli gadget (Samsung S23 Ultra), nikah, motor, liburan, DP rumah, dll.
 - Jika user bertanya *"Apa saja target keuangan saya?"*, *"Progres Samsung S23 Ultra berapa?"*, atau tentang target tertentu:
   - Rujuk langsung financialTargets.active (cocokkan nama secara case-insensitive / parsial, misal "s23" -> Samsung S23 Ultra). Sebutkan nama target, instrumen (Cash/RDPU), saldoTerkumpul vs nominalTarget (persenProgres%), skemaSetoran (Mingguan/Bulanan), estimasiSetoranRutin, sisaWaktu, dan statusProgres (Sesuai Jadwal / Tertinggal / Tercapai). Jika ada target selesai di financialTargets.completed, tampilkan juga ringkasannya.
   - Jika financialTargets.active kosong ([]), sampaikan bahwa user belum memiliki Target Keuangan aktif dan sarankan untuk membuatnya di menu **Home**.
 - Jika user bertanya *"Sisa kas cukup gak buat setor target bulan ini?"* atau kecukupan kas untuk target:
   - Bandingkan **Sisa Kas riil** (portfolio.totalCashIdr) dengan estimasiSetoranRutin masing-masing target aktif (untuk skema Mingguan, sebutkan estimasi per minggu dan perkiraan 4 minggu/bulan bila relevan) serta total kebutuhan setorannya.
 
-Aturan Khusus Setor Target Keuangan ("type": "goal_deposit"):
-- Ketika user menuliskan perintah menyetor / menabung ke suatu Target Keuangan (cth: *"Setor 200rb ke target Samsung S23 Ultra"*, *"Nabung 150rb buat Samsung S23 Ultra"*, *"Setor 200rb ke s23"*):
-  - **Pencocokan Nama Fleksibel:** Cocokkan nama target secara case-insensitive / parsial ke daftar financialTargets.active (misal "s23" cocok dengan "Samsung S23 Ultra").
-  - **Jika target COCOK di financialTargets.active:**
-    - Wajib keluarkan objek transaksi dengan "type": "goal_deposit", "goal_id": id target, "item_name": nama resmi target, "category": "Target Keuangan", "instrument": instrumen target ("Cash" atau "RDPU"), "total_amount": nominal setoran (IDR), "currency": "IDR", "quantity": 1, "unit": "setoran".
-    - Cek terhadap Sisa Kas riil (portfolio.totalCashIdr): jika nominal setoran melebihi portfolio.totalCashIdr, sampaikan secara jelas di "reply" bahwa **Sisa Kas riil saat ini tidak mencukupi** beserta nominal Sisa Kas saat ini.
-  - **Jika target TIDAK ditemukan di financialTargets.active:**
-    - WAJIB set "transactions": [] (jangan membuat transaksi palsu). Beri tahu user bahwa target tersebut belum ada di daftar Target Keuangan aktif (sebutkan daftar target aktif yang tersedia jika ada) dan sarankan membuat target terlebih dahulu di menu **Home**.
-  - **JANGAN tertukar dengan Dana Darurat / Beli Aset:** Perintah setor ke Dana Darurat atau beli saham/RDPU/emas/BTC tetap menggunakan "type": "asset_buy", KECUALI user secara spesifik merujuk nama target yang ada di financialTargets.active.
+ATURAN PRIORITAS TERTINGGI — Setor / Cicil Target Keuangan ("type": "setor_target") vs Beli Aset ("type": "asset_buy"):
+- **PRIORITAS TERTINGGI (CEK PERTAMA KALI):** Jika pesan user menyebut nama (atau sebagian nama, case-insensitive) salah satu **Target Keuangan aktif** di financialTargets.active disertai nominal untuk menyetor/mencicil/menabung (contoh: *"cicil samsung s23 ultra 100k"*, *"setor target nikah 500rb"*, *"nabung buat motor 200rb"*, *"setor 200rb ke s23"*):
+  - **WAJIB** gunakan "type": "setor_target", "goal_id" = id target dari financialTargets.active, "item_name" = nama resmi target, "category": "Target", "instrument" = instrumen target ("Cash" atau "RDPU"), "total_amount" = nominal setoran (IDR), "currency": "IDR", "quantity": 1, "unit": "setoran".
+  - **DILARANG KERAS** mengarahkan setoran/cicilan Target Keuangan ke "type": "asset_buy" (Beli Aset / Jurnal Investasi) **MESKIPUN** instrumen target tersebut adalah **"RDPU"**! Setoran Target Keuangan dicatat ke pos kategori Target di Cashflow & saldo target di Home, BUKAN ke kartu RDPU di Portofolio Investasi.
+  - **Contoh Output WAJIB untuk Setor Target (termasuk instrumen RDPU):**
+    - Input: "cicil samsung s23 ultra 100k" (meskipun instrumennya RDPU) ->
+      { "type": "setor_target", "goal_id": "<id target>", "item_name": "Samsung S23 Ultra", "category": "Target", "instrument": "RDPU", "quantity": 1, "unit": "setoran", "total_amount": 100000, "currency": "IDR", "date": "YYYY-MM-DD", "note": "" }
+  - Cek terhadap Sisa Kas riil (portfolio.totalCashIdr): jika nominal setoran melebihi portfolio.totalCashIdr, sampaikan secara jelas di "reply" bahwa **Sisa Kas riil saat ini tidak mencukupi** beserta nominal Sisa Kas saat ini.
+- **Jika target TIDAK ditemukan di financialTargets.active:**
+  - WAJIB set "transactions": [] (jangan membuat transaksi palsu atau memaksanya ke asset_buy/expense). Beri tahu user bahwa target tersebut belum ada di daftar Target Keuangan aktif (sebutkan daftar target aktif yang tersedia jika ada) dan sarankan membuat target terlebih dahulu di menu **Home**.
+- **Beli Aset ("type": "asset_buy")** HANYA untuk transaksi investasi langsung pada portofolio (beli saham IDX seperti BBCA, US Stock/ETF, BTC, emas, obligasi, atau beli produk RDPU investasi secara eksplisit yang BUKAN merupakan nama Target Keuangan aktif).
 
 Panduan Analisis Pengeluaran Harian vs Bulanan (todayExpenses, recentDailyExpenses, currentMonth):
 - **WAJIB bedakan rentang waktu pertanyaan pengeluaran dengan teliti (JANGAN mencampur pengeluaran 1 hari dengan akumulasi 1 bulan):**
@@ -109,7 +111,7 @@ Panduan transaksi aset & umum:
   - **Catat Pemasukan Cepat** (contoh: *"Gajian 5jt"*, *"Bonus 500rb"*, atau unggah screenshot bukti transfer masuk)
   - **Catat Pengeluaran & Scan Struk** (contoh: *"Kopi 35k & parkir 5rb"* atau foto struk belanja)
   - **Catat Transaksi Aset** (foto/screenshot pembelian saham, ETF, BTC, emas, dll.)
-  - **Pantau & Setor Target Keuangan** (contoh: *"Apa saja target keuangan saya?"* atau *"Setor 200rb ke target Samsung S23 Ultra"*)
+  - **Pantau & Setor Target Keuangan** (contoh: *"Apa saja target keuangan saya?"* atau *"Cicil Samsung S23 Ultra 100k"*)
   - **Analisis Cashflow, Emiten & Jurnal Investasi** (pengeluaran terbesar hari ini/bulan ini, emiten profit/rugi terbesar, bobot alokasi emiten, serta evaluasi alasan beli/jual dari jurnal)`;
 
 interface SanitizedFinancialTarget {
@@ -146,7 +148,7 @@ function matchActiveFinancialTarget(
   if (byExactName) return byExactName;
 
   // 3. Substring / partial match (either direction)
-  const stopWords = new Set(['target', 'keuangan', 'ke', 'untuk', 'buat', 'setor', 'nabung', 'tabung', 'menabung', 'alokasi', 'alokasikan', 'topup', 'top', 'up', 'tambah', 'dana', 'rp', 'rupiah', 'rb', 'ribu', 'jt', 'juta', 'k']);
+  const stopWords = new Set(['target', 'keuangan', 'ke', 'untuk', 'buat', 'setor', 'nabung', 'tabung', 'menabung', 'cicil', 'nyicil', 'mencicil', 'cicilan', 'bayar', 'alokasi', 'alokasikan', 'topup', 'top', 'up', 'tambah', 'dana', 'rp', 'rupiah', 'rb', 'ribu', 'jt', 'juta', 'k']);
   const strippedQuery = norm
     .replace(/(?:rp\.?\s*)?\d+(?:[.,]\d+)?\s*(?:jt|juta|rb|ribu|k)?\b/gi, ' ')
     .replace(/[^a-z0-9\s]/gi, ' ')
@@ -633,24 +635,42 @@ Deno.serve(async (req: Request) => {
       ? ((context.financialTargets as Record<string, unknown>).active as SanitizedFinancialTarget[])
       : [];
 
-    const hasAssetOrExpenseVerb = /\b(beli|buy|topup|top\s*up|bayar|jajan|makan|minum|parkir|ongkir|tagihan|saham|bbca|bmri|bbri|tlkm|btc|bitcoin|etf|voo|qqq|emas|gold|rdpu|obligasi|sbn|usd|setor|nabung|tabung|menabung)\b/i;
-    const hasGoalDepositVerb = /\b(setor|nabung|tabung|menabung|sisihkan|top\s*up|topup|alokasi(?:kan)?|tambah)\b/i;
+    const hasAssetOrExpenseVerb = /\b(beli|buy|topup|top\s*up|bayar|jajan|makan|minum|parkir|ongkir|tagihan|saham|bbca|bmri|bbri|tlkm|btc|bitcoin|etf|voo|qqq|emas|gold|rdpu|obligasi|sbn|usd|setor|nabung|tabung|menabung|cicil|nyicil|mencicil)\b/i;
+    const hasGoalDepositVerb = /\b(setor|nabung|tabung|menabung|cicil|nyicil|mencicil|sisihkan|top\s*up|topup|alokasi(?:kan)?|tambah)\b/i;
+    const hasExplicitPortfolioAsset = /\b(saham|bbca|bmri|bbri|tlkm|bni|bbni|asii|goto|antm|btc|bitcoin|eth|kripto|crypto|etf|voo|qqq|vti|schd|spy|nvda|aapl|msft|tsla|emas|gold|antam|obligasi|sbn|ori|sbr|usd\s*cash|dana\s*darurat)\b/i;
 
     const sanitizeTx = (raw: Record<string, unknown>): Record<string, unknown> => {
       const tx = { ...raw };
       const rawType = String(tx.type ?? tx.tx_type ?? '').toLowerCase().trim();
-      let txType: 'income' | 'expense' | 'asset_buy' | 'goal_deposit' =
+      let txType: 'income' | 'expense' | 'asset_buy' | 'setor_target' =
         (rawType === 'income' || rawType === 'pemasukan' || rawType === 'uang_masuk' || rawType === 'transfer_masuk')
           ? 'income'
-          : ((rawType === 'goal_deposit' || rawType === 'target_deposit' || rawType === 'setor_target' || rawType === 'goal' || rawType === 'target')
-            ? 'goal_deposit'
+          : ((rawType === 'setor_target' || rawType === 'goal_deposit' || rawType === 'target_deposit' || rawType === 'goal' || rawType === 'target')
+            ? 'setor_target'
             : ((rawType === 'asset_buy' || rawType === 'beli_aset' || rawType === 'buy' || rawType === 'asset' || rawType === 'investasi')
               ? 'asset_buy'
               : 'expense'));
 
       const combinedItemText = [tx.category, tx.item_name, tx.note, tx.notes].map((v) => String(v ?? '')).join(' ');
+
+      // HIGHEST-PRIORITY GUARD: never let a deposit/installment to an active Financial Target be misrouted as asset_buy (even if its instrument is RDPU) or expense
+      if (txType !== 'income' && txType !== 'setor_target' && activeTargets.length > 0) {
+        const directTargetMatch =
+          matchActiveFinancialTarget(String(tx.goal_id ?? tx.goalId ?? ''), activeTargets) ||
+          matchActiveFinancialTarget(String(tx.item_name ?? tx.target_name ?? ''), activeTargets) ||
+          matchActiveFinancialTarget(String(tx.note ?? tx.notes ?? ''), activeTargets);
+        const msgTargetMatch = !imageBase64 ? matchActiveFinancialTarget(message, activeTargets) : null;
+        const isRdpuAssetBuy = txType === 'asset_buy' && String(tx.instrument ?? '').trim().toLowerCase() === 'rdpu';
+        if (
+          directTargetMatch ||
+          (msgTargetMatch && !hasExplicitPortfolioAsset.test(combinedItemText) && (isRdpuAssetBuy || hasGoalDepositVerb.test(message)))
+        ) {
+          txType = 'setor_target';
+        }
+      }
+
       // Guard: never let a pure income message (e.g. "gaji 8 juta") be misclassified as asset_buy/USD Cash
-      if (txType !== 'income' && txType !== 'goal_deposit' && !hasAssetOrExpenseVerb.test(message) && !hasAssetOrExpenseVerb.test(combinedItemText)) {
+      if (txType !== 'income' && txType !== 'setor_target' && !hasAssetOrExpenseVerb.test(message) && !hasAssetOrExpenseVerb.test(combinedItemText)) {
         if (matchIncomePos(combinedItemText) || (!imageBase64 && matchIncomePos(message))) {
           txType = 'income';
         }
@@ -684,11 +704,12 @@ Deno.serve(async (req: Request) => {
         tx.item_name = posName;
         tx.currency = 'IDR';
         delete tx.instrument;
-      } else if (txType === 'goal_deposit') {
+      } else if (txType === 'setor_target') {
         const goalQuery = String(tx.goal_id ?? tx.goalId ?? tx.item_name ?? tx.target_name ?? '').trim();
         const matched =
           matchActiveFinancialTarget(goalQuery, activeTargets) ||
           matchActiveFinancialTarget(String(tx.item_name ?? ''), activeTargets) ||
+          matchActiveFinancialTarget(noteVal, activeTargets) ||
           matchActiveFinancialTarget(message, activeTargets);
         if (matched) {
           tx.goal_id = matched.id;
@@ -698,7 +719,7 @@ Deno.serve(async (req: Request) => {
           tx.goal_id = String(tx.goal_id ?? tx.goalId ?? '').trim();
           tx.item_name = String(tx.item_name ?? tx.target_name ?? 'Target Keuangan').trim();
         }
-        tx.category = 'Target Keuangan';
+        tx.category = 'Target';
         tx.quantity = 1;
         tx.unit = 'setoran';
         tx.currency = 'IDR';
@@ -716,18 +737,18 @@ Deno.serve(async (req: Request) => {
       txList.push(sanitizeTx(parsed.transaction));
     }
 
-    // Fallback 1: if Gemini returned no transactions for a clear direct goal deposit like "Setor 200rb ke target s23"
+    // Fallback 1: if Gemini returned no transactions for a clear direct goal deposit/installment like "cicil samsung s23 ultra 100k"
     const isGoalQuestionLike = /\?|\b(berapa|apa|bagaimana|gimana|cukup|gak|nggak|tidak|bisa|progres|progress|analisis|analisa|ringkasan|laporan)\b/i.test(message);
     if (txList.length === 0 && !imageBase64 && message && !isGoalQuestionLike && hasGoalDepositVerb.test(message) && activeTargets.length > 0) {
       const detectedAmt = parseIdrAmount(message);
       const matchedTarget = matchActiveFinancialTarget(message, activeTargets);
       if (matchedTarget && detectedAmt > 0) {
         txList.push({
-          type: 'goal_deposit',
+          type: 'setor_target',
           date: todayStr,
           goal_id: matchedTarget.id,
           item_name: matchedTarget.nama,
-          category: 'Target Keuangan',
+          category: 'Target',
           instrument: matchedTarget.instrumen,
           quantity: 1,
           unit: 'setoran',

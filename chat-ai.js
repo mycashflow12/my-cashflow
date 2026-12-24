@@ -236,8 +236,19 @@
     return 'Gaji Bulanan';
   }
 
-  const HAS_ASSET_OR_EXPENSE_VERB_RE = /\b(beli|buy|topup|top\s*up|bayar|jajan|makan|minum|parkir|ongkir|tagihan|saham|bbca|bmri|bbri|tlkm|btc|bitcoin|etf|voo|qqq|emas|gold|rdpu|obligasi|sbn|usd|setor|nabung|tabung|menabung)\b/i;
-  const HAS_GOAL_DEPOSIT_VERB_RE = /\b(setor|nabung|tabung|menabung|sisihkan|top\s*up|topup|alokasi(?:kan)?|tambah)\b/i;
+  const HAS_ASSET_OR_EXPENSE_VERB_RE = /\b(beli|buy|topup|top\s*up|bayar|jajan|makan|minum|parkir|ongkir|tagihan|saham|bbca|bmri|bbri|tlkm|btc|bitcoin|etf|voo|qqq|emas|gold|rdpu|obligasi|sbn|usd|setor|nabung|tabung|menabung|cicil|nyicil|mencicil)\b/i;
+  const HAS_GOAL_DEPOSIT_VERB_RE = /\b(setor|nabung|tabung|menabung|cicil|nyicil|mencicil|sisihkan|top\s*up|topup|alokasi(?:kan)?|tambah)\b/i;
+  const HAS_EXPLICIT_PORTFOLIO_ASSET_RE = /\b(saham|bbca|bmri|bbri|tlkm|bni|bbni|asii|goto|antm|btc|bitcoin|eth|kripto|crypto|etf|voo|qqq|vti|schd|spy|nvda|aapl|msft|tsla|emas|gold|antam|obligasi|sbn|ori|sbr|usd\s*cash|dana\s*darurat)\b/i;
+
+  const MONTH_FULL_ID = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  ];
+
+  function getCurrentMonthLabelId() {
+    const d = new Date();
+    return `${MONTH_FULL_ID[d.getMonth()] || MONTH_SHORT_ID[d.getMonth()]} ${d.getFullYear()}`;
+  }
 
   function getActiveGoalsList() {
     if (typeof hooks.getActiveFinancialGoals !== 'function') return [];
@@ -258,7 +269,7 @@
     const byExact = list.find((g) => g && String(g.name || g.nama || '').trim().toLowerCase().replace(/\s+/g, ' ') === norm);
     if (byExact) return byExact;
 
-    const stopWords = new Set(['target', 'keuangan', 'ke', 'untuk', 'buat', 'setor', 'nabung', 'tabung', 'menabung', 'alokasi', 'alokasikan', 'topup', 'top', 'up', 'tambah', 'dana', 'rp', 'rupiah', 'rb', 'ribu', 'jt', 'juta', 'k']);
+    const stopWords = new Set(['target', 'keuangan', 'ke', 'untuk', 'buat', 'setor', 'nabung', 'tabung', 'menabung', 'cicil', 'nyicil', 'mencicil', 'cicilan', 'bayar', 'alokasi', 'alokasikan', 'topup', 'top', 'up', 'tambah', 'dana', 'rp', 'rupiah', 'rb', 'ribu', 'jt', 'juta', 'k']);
     const stripped = norm
       .replace(/(?:rp\.?\s*)?\d+(?:[.,]\d+)?\s*(?:jt|juta|rb|ribu|k)?\b/gi, ' ')
       .replace(/[^a-z0-9\s]/gi, ' ')
@@ -340,11 +351,11 @@
     const matched = matchActiveGoalFlexible(str, activeGoals);
     if (!matched) return null;
     return normalizeTransaction({
-      type: 'goal_deposit',
+      type: 'setor_target',
       date: todayIso(),
       goal_id: matched.id,
       item_name: matched.name,
-      category: 'Target Keuangan',
+      category: 'Target',
       instrument: matched.instrument === 'rdpu' ? 'RDPU' : 'Cash',
       quantity: 1,
       unit: 'setoran',
@@ -383,8 +394,8 @@
     let type = 'expense';
     if (rawType === 'income' || rawType === 'pemasukan' || rawType === 'uang_masuk' || rawType === 'transfer_masuk') {
       type = 'income';
-    } else if (rawType === 'goal_deposit' || rawType === 'target_deposit' || rawType === 'setor_target' || rawType === 'goal' || rawType === 'target') {
-      type = 'goal_deposit';
+    } else if (rawType === 'setor_target' || rawType === 'goal_deposit' || rawType === 'target_deposit' || rawType === 'goal' || rawType === 'target') {
+      type = 'setor_target';
     } else if (rawType === 'asset_buy' || rawType === 'beli_aset' || rawType === 'buy' || rawType === 'asset' || rawType === 'investasi') {
       type = 'asset_buy';
     } else {
@@ -395,9 +406,26 @@
     let note = String(raw.note ?? raw.notes ?? '').trim();
     const combinedText = [raw.category, raw.pos, rawItemName, note].filter(Boolean).join(' ');
     const hintText = String(userHint || '').trim();
+    const activeGoals = getActiveGoalsList();
+
+    // HIGHEST-PRIORITY GUARD: never let a deposit/installment to an active Financial Target be misrouted as asset_buy (even for RDPU targets) or expense
+    if (type !== 'income' && type !== 'setor_target' && activeGoals.length > 0) {
+      const directTargetMatch =
+        matchActiveGoalFlexible(raw.goal_id || raw.goalId, activeGoals) ||
+        matchActiveGoalFlexible(rawItemName, activeGoals) ||
+        matchActiveGoalFlexible(note, activeGoals);
+      const hintTargetMatch = matchActiveGoalFlexible(hintText, activeGoals);
+      const isRdpuAssetBuy = type === 'asset_buy' && String(raw.instrument || raw.asset_name || raw.category || '').trim().toLowerCase() === 'rdpu';
+      if (
+        directTargetMatch ||
+        (hintTargetMatch && !HAS_EXPLICIT_PORTFOLIO_ASSET_RE.test(combinedText) && (isRdpuAssetBuy || HAS_GOAL_DEPOSIT_VERB_RE.test(hintText)))
+      ) {
+        type = 'setor_target';
+      }
+    }
 
     // Guard: prevent pure income inputs (e.g. "gaji 8 juta") from being misclassified as asset_buy (USD Cash) or expense
-    if (type !== 'income' && type !== 'goal_deposit' && !HAS_ASSET_OR_EXPENSE_VERB_RE.test(combinedText) && !HAS_ASSET_OR_EXPENSE_VERB_RE.test(hintText)) {
+    if (type !== 'income' && type !== 'setor_target' && !HAS_ASSET_OR_EXPENSE_VERB_RE.test(combinedText) && !HAS_ASSET_OR_EXPENSE_VERB_RE.test(hintText)) {
       if (matchIncomeKeyword(combinedText) || matchIncomeKeyword(hintText)) {
         type = 'income';
       }
@@ -405,7 +433,7 @@
 
     const isIncome = type === 'income';
     const isAsset = type === 'asset_buy';
-    const isGoal = type === 'goal_deposit';
+    const isGoal = type === 'setor_target';
     const date = /^\d{4}-\d{2}-\d{2}/.test(String(raw.date || raw.tx_date || ''))
       ? String(raw.date || raw.tx_date).slice(0, 10)
       : todayIso();
@@ -413,10 +441,10 @@
     let goalId = '';
     let matchedGoal = null;
     if (isGoal) {
-      const activeGoals = getActiveGoalsList();
       matchedGoal =
         matchActiveGoalFlexible(raw.goal_id || raw.goalId, activeGoals) ||
         matchActiveGoalFlexible(rawItemName, activeGoals) ||
+        matchActiveGoalFlexible(note, activeGoals) ||
         matchActiveGoalFlexible(hintText, activeGoals);
       goalId = matchedGoal ? String(matchedGoal.id || '') : String(raw.goal_id || raw.goalId || '').trim();
     }
@@ -609,7 +637,7 @@
     } else if (tx.type === 'asset_buy') {
       baseLabel = 'Beli Aset';
       badgeClass = 'is-asset';
-    } else if (tx.type === 'goal_deposit') {
+    } else if (tx.type === 'setor_target') {
       baseLabel = 'Setor Target';
       badgeClass = 'is-goal';
     }
@@ -627,7 +655,7 @@
                 <option value="income" selected>Pemasukan</option>
                 <option value="expense">Pengeluaran</option>
                 <option value="asset_buy">Beli Aset</option>
-                <option value="goal_deposit">Setor Target</option>
+                <option value="setor_target">Setor Target</option>
               </select>
             </div>
             <div class="ai-tx-edit-group">
@@ -673,7 +701,7 @@
                 <option value="income">Pemasukan</option>
                 <option value="expense" selected>Pengeluaran</option>
                 <option value="asset_buy">Beli Aset</option>
-                <option value="goal_deposit">Setor Target</option>
+                <option value="setor_target">Setor Target</option>
               </select>
             </div>
             <div class="ai-tx-edit-group">
@@ -724,7 +752,7 @@
                 <option value="income">Pemasukan</option>
                 <option value="expense">Pengeluaran</option>
                 <option value="asset_buy" selected>Beli Aset</option>
-                <option value="goal_deposit">Setor Target</option>
+                <option value="setor_target">Setor Target</option>
               </select>
             </div>
             <div class="ai-tx-edit-group">
@@ -765,7 +793,7 @@
             </div>
           </div>
         `;
-      } else if (tx.type === 'goal_deposit') {
+      } else if (tx.type === 'setor_target') {
         const activeGoals = getActiveGoalsList();
         const matchedGoal =
           matchActiveGoalFlexible(tx.goalId, activeGoals) ||
@@ -779,7 +807,7 @@
                 <option value="income">Pemasukan</option>
                 <option value="expense">Pengeluaran</option>
                 <option value="asset_buy">Beli Aset</option>
-                <option value="goal_deposit" selected>Setor Target</option>
+                <option value="setor_target" selected>Setor Target</option>
               </select>
             </div>
             <div class="ai-tx-edit-group">
@@ -805,7 +833,7 @@
           <div class="ai-tx-edit-row is-single">
             <div class="ai-tx-edit-group">
               <label>Catatan (opsional)</label>
-              <input type="text" name="note" value="${esc(tx.note)}" placeholder="cth: Setoran rutin bulan ini" />
+              <input type="text" name="note" value="${esc(tx.note)}" placeholder="cth: Cicilan rutin bulan ini" />
             </div>
           </div>
         `;
@@ -900,7 +928,7 @@
         </div>
         ${tx.note ? `<p class="ai-tx-note">Catatan: ${esc(tx.note)}</p>` : ''}
       `;
-    } else if (tx.type === 'goal_deposit') {
+    } else if (tx.type === 'setor_target') {
       const activeGoals = getActiveGoalsList();
       const matchedGoal =
         matchActiveGoalFlexible(tx.goalId, activeGoals) ||
@@ -908,27 +936,21 @@
       const goalName = matchedGoal ? matchedGoal.name : (tx.itemName || '-');
       const goalInstr = matchedGoal
         ? (matchedGoal.instrument === 'rdpu' ? 'RDPU' : 'Cash')
-        : (tx.categoryOrInstrument || 'Cash');
-      const progressText = matchedGoal
-        ? `${Number(matchedGoal.progressPct || 0).toFixed(1)}% (${hooks.formatRp(matchedGoal.currentValue)} / ${hooks.formatRp(matchedGoal.targetAmount)})`
-        : 'Belum terdaftar';
+        : (String(tx.categoryOrInstrument || '').toLowerCase() === 'rdpu' ? 'RDPU' : 'Cash');
+      const instrBadgeClass = goalInstr === 'RDPU' ? 'is-rdpu' : 'is-cash';
+      const currentMonthLabel = getCurrentMonthLabelId();
       gridHtml = `
         <div class="ai-tx-grid">
-          <div class="ai-tx-field">
-            <span class="ai-tx-label">Target Keuangan</span>
-            <span class="ai-tx-value" title="${esc(goalName)}">${esc(goalName)}</span>
+          <div class="ai-tx-field is-goal-target">
+            <span class="ai-tx-label">Target</span>
+            <div class="ai-tx-target-row">
+              <span class="ai-tx-value" title="${esc(goalName)}">${esc(goalName)}</span>
+              <span class="ai-tx-inst-badge ${instrBadgeClass}">${esc(goalInstr)}</span>
+            </div>
           </div>
           <div class="ai-tx-field">
-            <span class="ai-tx-label">Instrumen</span>
-            <span class="ai-tx-value" title="${esc(goalInstr)}">${esc(goalInstr)}</span>
-          </div>
-          <div class="ai-tx-field">
-            <span class="ai-tx-label">Progres Saat Ini</span>
-            <span class="ai-tx-value tabular" title="${esc(progressText)}">${esc(progressText)}</span>
-          </div>
-          <div class="ai-tx-field">
-            <span class="ai-tx-label">Tanggal</span>
-            <span class="ai-tx-value tabular">${esc(formatDateId(tx.date))}</span>
+            <span class="ai-tx-label">Bulan Cashflow</span>
+            <span class="ai-tx-value tabular">${esc(currentMonthLabel)}</span>
           </div>
           <div class="ai-tx-field is-full">
             <span class="ai-tx-label">Nominal Setoran</span>
@@ -943,7 +965,7 @@
     const isSaveDisabled = tx.isSaving || balanceCheck.locked;
     const saveBtnLabel = tx.isSaving
       ? 'Menyimpan...'
-      : (tx.type === 'goal_deposit' ? 'Setor ke Target' : 'Simpan ke Jurnal');
+      : (tx.type === 'setor_target' ? 'Simpan Setoran' : 'Simpan ke Jurnal');
 
     return `
       <div class="ai-tx-card ${tx.saved ? 'is-saved' : ''}" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
@@ -1029,8 +1051,8 @@
   }
 
   function getGoalDepositCheck(tx) {
-    if (!tx || tx.type !== 'goal_deposit' || tx.saved) {
-      return { locked: false, kind: 'goal_deposit', reason: '', isZero: false, itemLabel: '', availableIdr: 0, neededIdr: 0, message: '', ctaAction: 'go-cashflow', ctaLabel: 'Cek Sisa Kas di Cashflow →' };
+    if (!tx || tx.type !== 'setor_target' || tx.saved) {
+      return { locked: false, kind: 'setor_target', reason: '', isZero: false, itemLabel: '', availableIdr: 0, neededIdr: 0, message: '', ctaAction: 'go-cashflow', ctaLabel: 'Cek Sisa Kas di Cashflow →' };
     }
     const activeGoals = getActiveGoalsList();
     const matchedGoal =
@@ -1044,7 +1066,7 @@
     if (!matchedGoal) {
       return {
         locked: true,
-        kind: 'goal_deposit',
+        kind: 'setor_target',
         reason: 'goal_not_found',
         isZero: true,
         itemLabel,
@@ -1062,7 +1084,7 @@
     if (realSisaKas <= 0) {
       return {
         locked: true,
-        kind: 'goal_deposit',
+        kind: 'setor_target',
         reason: 'insufficient_cash',
         isZero: true,
         itemLabel,
@@ -1076,7 +1098,7 @@
     if (neededIdr > 0 && neededIdr > realSisaKas) {
       return {
         locked: true,
-        kind: 'goal_deposit',
+        kind: 'setor_target',
         reason: 'insufficient_cash',
         isZero: false,
         itemLabel,
@@ -1090,7 +1112,7 @@
 
     return {
       locked: false,
-      kind: 'goal_deposit',
+      kind: 'setor_target',
       reason: '',
       isZero: false,
       itemLabel,
@@ -1107,7 +1129,7 @@
       return { locked: false, kind: '', isZero: false, message: '', ctaAction: 'go-cashflow', ctaLabel: '' };
     }
     if (tx.type === 'asset_buy') return getAssetBuyBalanceCheck(tx);
-    if (tx.type === 'goal_deposit') return getGoalDepositCheck(tx);
+    if (tx.type === 'setor_target') return getGoalDepositCheck(tx);
     return { locked: false, kind: tx.type, isZero: false, message: '', ctaAction: 'go-cashflow', ctaLabel: '' };
   }
 
@@ -1115,7 +1137,7 @@
     if (!Array.isArray(blockedChecks) || blockedChecks.length === 0) return '';
     if (blockedChecks.length === 1) {
       const b = blockedChecks[0];
-      if (b.kind === 'goal_deposit') {
+      if (b.kind === 'setor_target') {
         if (b.reason === 'goal_not_found') {
           return `Target Keuangan **${b.itemLabel}** belum ditemukan di daftar target aktif Anda. Silakan buat target tersebut terlebih dahulu di menu **Home**.`;
         }
@@ -1124,7 +1146,7 @@
       return `Saldo alokasi **${b.instrumentName}** Anda tidak cukup untuk membeli **${b.itemLabel}** sebesar **${hooks.formatRp(b.neededIdr)}** (Tersedia: **${hooks.formatRp(b.availableIdr)}**). Silakan periksa dan isi kembali alokasi dana di menu Cashflow terlebih dahulu.`;
     }
     const lines = blockedChecks.map((b) => {
-      if (b.kind === 'goal_deposit') {
+      if (b.kind === 'setor_target') {
         if (b.reason === 'goal_not_found') {
           return `- **Setor Target ${b.itemLabel}**: target belum dibuat di menu Home`;
         }
@@ -1427,7 +1449,7 @@
         }
       }
 
-      // Mandatory pre-save interception for asset_buy (instrument allocation) and goal_deposit (target & real Sisa Kas)
+      // Mandatory pre-save interception for asset_buy (instrument allocation) and setor_target (target & real Sisa Kas)
       const blockedChecks = normalizedTxs
         .map((t) => getTransactionLockCheck(t))
         .filter((c) => c.locked);
@@ -1495,7 +1517,7 @@
         res = await hooks.saveIncomeTransaction(tx);
       } else if (tx.type === 'asset_buy') {
         res = await hooks.saveAssetTransaction(tx);
-      } else if (tx.type === 'goal_deposit') {
+      } else if (tx.type === 'setor_target') {
         res = await hooks.saveGoalDepositTransaction(tx);
       } else {
         res = await hooks.saveExpenseTransaction(tx);
@@ -1654,8 +1676,8 @@
         const rawVal = sel.value;
         const nextType = rawVal === 'income'
           ? 'income'
-          : (rawVal === 'goal_deposit'
-            ? 'goal_deposit'
+          : ((rawVal === 'setor_target' || rawVal === 'goal_deposit')
+            ? 'setor_target'
             : (rawVal === 'asset_buy' ? 'asset_buy' : 'expense'));
         tx.type = nextType;
         if (nextType === 'income') {
@@ -1667,7 +1689,7 @@
           tx.itemName = tx.categoryOrInstrument;
           tx.unit = 'transaksi';
           tx.currency = 'IDR';
-        } else if (nextType === 'goal_deposit') {
+        } else if (nextType === 'setor_target') {
           const activeGoals = getActiveGoalsList();
           const matched =
             matchActiveGoalFlexible(tx.goalId, activeGoals) ||
@@ -1731,8 +1753,8 @@
         const rawType = fd.get('type');
         const nextType = rawType === 'income'
           ? 'income'
-          : (rawType === 'goal_deposit'
-            ? 'goal_deposit'
+          : ((rawType === 'setor_target' || rawType === 'goal_deposit')
+            ? 'setor_target'
             : (rawType === 'asset_buy' ? 'asset_buy' : 'expense'));
         const nextDate = String(fd.get('date') || todayIso()).slice(0, 10);
         const nextItem = String(fd.get('itemName') || '').trim();
@@ -1751,7 +1773,7 @@
           tx.quantity = 1;
           tx.unit = 'transaksi';
           tx.currency = 'IDR';
-        } else if (nextType === 'goal_deposit') {
+        } else if (nextType === 'setor_target') {
           const activeGoals = getActiveGoalsList();
           const matched =
             matchActiveGoalFlexible(nextGoalId, activeGoals) ||
