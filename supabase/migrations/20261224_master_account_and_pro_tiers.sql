@@ -6,6 +6,18 @@
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
+-- 0. Pastikan tabel public.ai_chat_usage tersedia (idempotent)
+-- ----------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS public.ai_chat_usage (
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  usage_date DATE NOT NULL,
+  request_count INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0),
+  last_request_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, usage_date)
+);
+
+-- ----------------------------------------------------------------------------
 -- 1. Tabel public.user_profiles
 -- ----------------------------------------------------------------------------
 
@@ -649,3 +661,6 @@ $$;
 
 REVOKE ALL ON FUNCTION public.record_ai_usage_for_user(UUID, INTEGER, BOOLEAN) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.record_ai_usage_for_user(UUID, INTEGER, BOOLEAN) TO service_role;
+
+-- Paksa PostgREST memperbarui schema cache agar RPC langsung terbaca
+NOTIFY pgrst, 'reload schema';
