@@ -114,6 +114,7 @@
   const state = {
     months: [],
     initialAssets: createDefaultInitialAssets(),
+    financialGoals: [],
     activeTab: 'overview',      // 'overview' | 'cashflow' | 'analytics' | 'data'
     hideBalance: false,
     hideZeroInstruments: false,
@@ -583,6 +584,67 @@
       || (state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID);
   }
 
+  function isGoalType(type) {
+    return type === 'goal';
+  }
+
+  function normalizeFinancialGoal(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const now = new Date();
+    const defaultTargetDate = new Date(now.getFullYear() + 1, now.getMonth(), 1);
+    const name = String(raw.name || '').trim();
+    if (!name) return null;
+    const targetAmount = Math.max(0, Math.round(Number(raw.targetAmount) || 0));
+    const targetYear = Math.min(2100, Math.max(2000, parseInt(raw.targetYear, 10) || defaultTargetDate.getFullYear()));
+    const targetMonth = Math.min(12, Math.max(1, parseInt(raw.targetMonth, 10) || (defaultTargetDate.getMonth() + 1)));
+    const instrument = raw.instrument === 'rdpu' ? 'rdpu' : 'cash';
+    const scheme = raw.scheme === 'weekly' ? 'weekly' : 'monthly';
+    const rawReturn = parseFloat(raw.expectedReturnPct);
+    const expectedReturnPct = Number.isFinite(rawReturn)
+      ? Math.min(50, Math.max(0, Math.round(rawReturn * 100) / 100))
+      : 4.5;
+    const manualYieldDelta = Number.isFinite(Number(raw.manualYieldDelta))
+      ? Math.round(Number(raw.manualYieldDelta))
+      : 0;
+    const hasManualVal = raw.manualCurrentValue !== null && raw.manualCurrentValue !== undefined && raw.manualCurrentValue !== '' && Number.isFinite(Number(raw.manualCurrentValue));
+    const manualCurrentValue = hasManualVal ? Math.max(0, Math.round(Number(raw.manualCurrentValue))) : null;
+    const status = (raw.status === 'completed' || raw.status === 'returned') ? raw.status : 'active';
+    const settledMode = (raw.settledMode === 'spent' || raw.settledMode === 'return_cash')
+      ? raw.settledMode
+      : (status === 'completed' ? 'spent' : (status === 'returned' ? 'return_cash' : null));
+    const settledAmount = Math.max(0, Math.round(Number(raw.settledAmount) || 0));
+    return {
+      id: String(raw.id || ('goal_' + uid())),
+      name,
+      targetAmount,
+      targetYear,
+      targetMonth,
+      instrument,
+      scheme,
+      expectedReturnPct,
+      manualYieldDelta: instrument === 'rdpu' ? manualYieldDelta : 0,
+      manualCurrentValue: instrument === 'rdpu' ? manualCurrentValue : null,
+      status,
+      createdAt: String(raw.createdAt || now.toISOString()),
+      settledAt: raw.settledAt ? String(raw.settledAt) : null,
+      settledAmount,
+      settledMode
+    };
+  }
+
+  function normalizeFinancialGoals(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    const out = [];
+    list.forEach((raw) => {
+      const g = normalizeFinancialGoal(raw);
+      if (!g || seen.has(g.id)) return;
+      seen.add(g.id);
+      out.push(g);
+    });
+    return out;
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -591,6 +653,7 @@
         if (Array.isArray(parsed.months) && parsed.months.length > 0) {
           state.months = parsed.months;
           state.initialAssets = normalizeInitialAssets(parsed.initialAssets);
+          state.financialGoals = normalizeFinancialGoals(parsed.financialGoals);
           const labelsChanged = cleanLegacySeedNotes(state.months);
           const btcAdded = ensureDefaultBtcAllocation(state.months);
           if (labelsChanged || btcAdded) {
@@ -610,6 +673,7 @@
     }
     state.months = createSeedData();
     state.initialAssets = createDefaultInitialAssets();
+    state.financialGoals = [];
     state.selectedMonthId = getDefaultCashflowTargetId();
     try {
       localStorage.setItem(BTC_MIGRATION_KEY, '1');
@@ -624,6 +688,7 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         months: state.months,
         initialAssets: state.initialAssets,
+        financialGoals: state.financialGoals,
         selectedMonthId: state.selectedMonthId
       }));
     } catch (err) {
@@ -646,6 +711,7 @@
     return {
       months: JSON.parse(JSON.stringify(state.months || [])),
       initialAssets: JSON.parse(JSON.stringify(state.initialAssets || createDefaultInitialAssets())),
+      financialGoals: JSON.parse(JSON.stringify(state.financialGoals || [])),
       selectedMonthId: state.selectedMonthId || null
     };
   }
@@ -704,6 +770,11 @@
     state.initialAssets = normalizeInitialAssets(
       JSON.parse(JSON.stringify(snapshot.initialAssets || createDefaultInitialAssets()))
     );
+    if (Array.isArray(snapshot.financialGoals)) {
+      state.financialGoals = normalizeFinancialGoals(
+        JSON.parse(JSON.stringify(snapshot.financialGoals))
+      );
+    }
     const nextCash = Math.round(Number(state.initialAssets && state.initialAssets.cash) || 0);
     shiftEquitySnapshotsByCashDelta(nextCash - prevCash);
     state.selectedMonthId = snapshot.selectedMonthId || getDefaultCashflowTargetId();
@@ -1098,6 +1169,7 @@
   }
 
   function isLocalDataUntouchedSeed() {
+    if (Array.isArray(state.financialGoals) && state.financialGoals.length > 0) return false;
     if (window.AssetJournalStore && typeof window.AssetJournalStore.getAllEntries === 'function') {
       const journalEntries = window.AssetJournalStore.getAllEntries();
       if (Array.isArray(journalEntries) && journalEntries.length > 0) return false;
@@ -1180,6 +1252,11 @@
           state.trash = normalizeTrashList(remoteSettings.initial_assets.trashBin);
           saveTrashLocal();
         }
+        if (remoteSettings.initial_assets && Array.isArray(remoteSettings.initial_assets.financialGoals)) {
+          state.financialGoals = normalizeFinancialGoals(remoteSettings.initial_assets.financialGoals);
+        } else {
+          state.financialGoals = [];
+        }
         state.hideBalance = Boolean(remoteSettings.hide_balance);
         // "Sembunyikan Rp 0": follow the account's last saved choice. If the account has no
         // saved choice yet, keep the current value (defaults to false = show all instruments).
@@ -1227,6 +1304,7 @@
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
           months: state.months,
           initialAssets: state.initialAssets,
+          financialGoals: state.financialGoals,
           selectedMonthId: state.selectedMonthId
         }));
       } catch (err) {}
@@ -1276,6 +1354,7 @@
         runwayTargetMonths: state.analytics.runwayTargetMonths
       });
       normalizedInitForCloud.trashBin = normalizeTrashList(state.trash);
+      normalizedInitForCloud.financialGoals = normalizeFinancialGoals(state.financialGoals);
       normalizedInitForCloud.hideZeroInstruments = Boolean(state.hideZeroInstruments);
       normalizedInitForCloud.includeRdpuInEmergency = Boolean(state.includeRdpuInEmergency);
       const settingsPayload = {
@@ -1413,12 +1492,14 @@
           isApplyingRemote = true;
           state.months = createSeedData();
           state.initialAssets = createDefaultInitialAssets();
+          state.financialGoals = [];
           state.selectedMonthId = getDefaultCashflowTargetId();
           state.selectedChartIdx = state.months.length - 1;
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify({
               months: state.months,
               initialAssets: state.initialAssets,
+              financialGoals: state.financialGoals,
               selectedMonthId: state.selectedMonthId
             }));
           } catch (err) {}
@@ -1596,12 +1677,14 @@
     state.sim.selectedYear = null;
     state.months = createSeedData();
     state.initialAssets = createDefaultInitialAssets();
+    state.financialGoals = [];
     state.selectedMonthId = getDefaultCashflowTargetId();
     state.selectedChartIdx = state.months.length - 1;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         months: state.months,
         initialAssets: state.initialAssets,
+        financialGoals: state.financialGoals,
         selectedMonthId: state.selectedMonthId
       }));
     } catch (err) {}
@@ -1828,6 +1911,9 @@
 
   function getCategoryColor(item, idx = 0) {
     const name = (item.name || '').toLowerCase();
+    if (isGoalType(item.type)) {
+      return '#7C3AED';
+    }
     if (item.type === 'emergency' || isUsdCashName(item.name)) {
       if (isUsdCashName(item.name) || name.includes('dollar') || name.includes('dolar') || name.includes('usd')) return '#06B6D4';
       return '#2563EB';
@@ -1929,6 +2015,7 @@
 
   function isPortfolioInvestmentAsset(inst) {
     if (!inst) return false;
+    if (isGoalType(inst.type)) return false;
     if (inst.isCash || inst.type === 'cash') return false;
     if (inst.isUsdCash || isUsdCashName(inst.name)) return false;
     if (inst.type === 'emergency' || isEmergencyIdrName(inst.name) || /^dana\s+darurat/i.test(String(inst.name || '').trim())) return false;
@@ -1937,6 +2024,7 @@
 
   function isEmergencyCategoryInstrument(inst) {
     if (!inst) return false;
+    if (isGoalType(inst.type)) return false;
     if (inst.isCash || inst.type === 'cash') return false;
     if (inst.type === 'emergency') return true;
     if (inst.isUsdCash || isUsdCashName(inst.name)) return true;
@@ -1948,7 +2036,7 @@
     const totalIncome = month.income.reduce((s, it) => s + (Number(it.amount) || 0), 0);
     const totalAllocation = month.allocations.reduce((s, it) => s + (Number(it.amount) || 0), 0);
     const totalInvested = month.allocations
-      .filter((it) => isInvestmentType(it.type))
+      .filter((it) => isInvestmentType(it.type) || isGoalType(it.type))
       .reduce((s, it) => s + (Number(it.amount) || 0), 0);
     const dailyList = Array.isArray(month.dailyExpenses) ? month.dailyExpenses : [];
     const totalDailyExpenses = dailyList.reduce((s, it) => s + (Number(it.amount) || 0), 0);
@@ -1973,6 +2061,300 @@
       expenseRate,
       netCashRate
     };
+  }
+
+  function matchAllocationToGoal(alloc, goal) {
+    if (!alloc || !goal || !isGoalType(alloc.type)) return false;
+    if (alloc.goalId && goal.id) return String(alloc.goalId) === String(goal.id);
+    return String(alloc.name || '').trim().toLowerCase() === String(goal.name || '').trim().toLowerCase();
+  }
+
+  function getGoalCashflowContributions(goal) {
+    let principalTotal = 0;
+    const history = [];
+    (Array.isArray(state.months) ? state.months : []).forEach((m) => {
+      if (!m || !Array.isArray(m.allocations)) return;
+      const rmy = resolveMonthYear(m);
+      m.allocations.forEach((alloc) => {
+        if (!matchAllocationToGoal(alloc, goal)) return;
+        const amt = Math.round(Number(alloc.amount) || 0);
+        if (amt <= 0) return;
+        principalTotal += amt;
+        history.push({
+          monthId: m.id,
+          monthLabel: m.label || `${MONTH_NAMES[rmy.month - 1]} ${rmy.year}`,
+          year: rmy.year,
+          month: rmy.month,
+          itemId: alloc.id,
+          amount: amt,
+          note: String(alloc.note || '').trim()
+        });
+      });
+    });
+    history.sort((a, b) => (b.year * 100 + b.month) - (a.year * 100 + a.month));
+    return { principalTotal, history };
+  }
+
+  function formatGoalRemainingTime(monthsRemaining, isPast) {
+    if (isPast) return 'Jatuh tempo';
+    if (monthsRemaining <= 0) return 'Bulan ini';
+    const yrs = Math.floor(monthsRemaining / 12);
+    const mos = monthsRemaining % 12;
+    if (yrs > 0 && mos > 0) return `${yrs} thn ${mos} bln`;
+    if (yrs > 0) return `${yrs} thn`;
+    return `${mos} bln`;
+  }
+
+  function computeGoalPlanMetrics(params) {
+    const now = params.nowDate instanceof Date ? params.nowDate : new Date();
+    const targetAmount = Math.max(0, Math.round(Number(params.targetAmount) || 0));
+    const currentValue = Math.max(0, Math.round(Number(params.currentValue) || 0));
+    const targetYear = parseInt(params.targetYear, 10) || now.getFullYear();
+    const targetMonth = Math.min(12, Math.max(1, parseInt(params.targetMonth, 10) || (now.getMonth() + 1)));
+    const instrument = params.instrument === 'rdpu' ? 'rdpu' : 'cash';
+    const scheme = params.scheme === 'weekly' ? 'weekly' : 'monthly';
+    const rawRet = parseFloat(params.expectedReturnPct);
+    const expectedReturnPct = Number.isFinite(rawRet) ? Math.min(50, Math.max(0, rawRet)) : 4.5;
+
+    const nowYM = now.getFullYear() * 12 + (now.getMonth() + 1);
+    const tgtYM = targetYear * 12 + targetMonth;
+    const isPast = tgtYM < nowYM;
+    const monthsRemaining = Math.max(0, tgtYM - nowYM);
+    const effMonths = Math.max(1, monthsRemaining);
+
+    const endOfTargetMonth = new Date(targetYear, targetMonth, 0, 23, 59, 59);
+    const diffDays = Math.ceil((endOfTargetMonth.getTime() - now.getTime()) / 86400000);
+    const weeksRemaining = diffDays > 0 ? Math.max(1, Math.ceil(diffDays / 7)) : 0;
+    const effWeeks = Math.max(1, weeksRemaining);
+
+    const remainingAmount = Math.max(0, targetAmount - currentValue);
+    const monthlyNeeded = remainingAmount > 0 ? Math.ceil(remainingAmount / effMonths) : 0;
+    const weeklyNeeded = remainingAmount > 0 ? Math.ceil(remainingAmount / effWeeks) : 0;
+    const routineDeposit = scheme === 'weekly' ? weeklyNeeded : monthlyNeeded;
+    const routineUnit = scheme === 'weekly' ? 'mgg' : 'bln';
+
+    let rdpuRoutineDeposit = routineDeposit;
+    let rdpuSavingsPerPeriod = 0;
+    let rdpuEstimatedYield = 0;
+    if (instrument === 'rdpu' && expectedReturnPct > 0 && remainingAmount > 0) {
+      const periods = scheme === 'weekly' ? effWeeks : effMonths;
+      const r = (expectedReturnPct / 100) / (scheme === 'weekly' ? 52 : 12);
+      if (r > 0 && periods > 0) {
+        const growthFactor = Math.pow(1 + r, periods);
+        const fvOfCurrent = currentValue * growthFactor;
+        const fvNeeded = Math.max(0, targetAmount - fvOfCurrent);
+        const annuityFactor = (growthFactor - 1) / r;
+        rdpuRoutineDeposit = annuityFactor > 0 ? Math.ceil(fvNeeded / annuityFactor) : routineDeposit;
+        rdpuSavingsPerPeriod = Math.max(0, routineDeposit - rdpuRoutineDeposit);
+        const totalPrincipalNeeded = rdpuRoutineDeposit * periods;
+        rdpuEstimatedYield = Math.max(0, Math.round(targetAmount - currentValue - totalPrincipalNeeded));
+      }
+    }
+
+    const progressRatio = targetAmount > 0 ? Math.min(1, currentValue / targetAmount) : (currentValue > 0 ? 1 : 0);
+    const progressPct = targetAmount > 0 ? Math.min(100, (currentValue / targetAmount) * 100) : (currentValue > 0 ? 100 : 0);
+    const targetMonthLabel = `${MONTH_SHORT_NAMES[targetMonth - 1] || ''} ${targetYear}`;
+    const remainingTimeLabel = remainingAmount <= 0 && targetAmount > 0
+      ? 'Tercapai'
+      : formatGoalRemainingTime(monthsRemaining, isPast);
+
+    return {
+      targetAmount,
+      currentValue,
+      remainingAmount,
+      monthsRemaining,
+      weeksRemaining,
+      effMonths,
+      effWeeks,
+      isPast,
+      monthlyNeeded,
+      weeklyNeeded,
+      routineDeposit,
+      routineUnit,
+      rdpuRoutineDeposit,
+      rdpuSavingsPerPeriod,
+      rdpuEstimatedYield,
+      progressRatio,
+      progressPct,
+      targetMonthLabel,
+      remainingTimeLabel
+    };
+  }
+
+  function computeGoalScheduleStatus(goal, currentValue, nowDate = new Date()) {
+    const targetAmount = Math.max(0, Math.round(Number(goal.targetAmount) || 0));
+    if (targetAmount > 0 && currentValue >= targetAmount) {
+      return { status: 'achieved', label: 'Tercapai', shortfall: 0, expectedNow: targetAmount };
+    }
+    const created = new Date(goal.createdAt || nowDate.toISOString());
+    const validCreated = Number.isFinite(created.getTime()) ? created : nowDate;
+    let expectedNow = 0;
+
+    if (goal.scheme === 'weekly') {
+      const endTarget = new Date(goal.targetYear, goal.targetMonth, 0, 23, 59, 59);
+      const totalDays = Math.max(7, (endTarget.getTime() - validCreated.getTime()) / 86400000);
+      const elapsedDays = Math.max(0, Math.min(totalDays, (nowDate.getTime() - validCreated.getTime()) / 86400000));
+      const elapsedWeeks = Math.floor(elapsedDays / 7);
+      const totalWeeks = Math.max(1, Math.ceil(totalDays / 7));
+      expectedNow = elapsedWeeks <= 0
+        ? 0
+        : Math.min(targetAmount, Math.round(targetAmount * (elapsedWeeks / totalWeeks)));
+    } else {
+      const startYM = validCreated.getFullYear() * 12 + (validCreated.getMonth() + 1);
+      const nowYM = nowDate.getFullYear() * 12 + (nowDate.getMonth() + 1);
+      const tgtYM = goal.targetYear * 12 + goal.targetMonth;
+      const totalMonths = Math.max(1, tgtYM - startYM);
+      const elapsedMonths = Math.max(0, Math.min(totalMonths, nowYM - startYM));
+      expectedNow = elapsedMonths <= 0
+        ? 0
+        : Math.min(targetAmount, Math.round(targetAmount * (elapsedMonths / totalMonths)));
+    }
+
+    if (currentValue >= expectedNow) {
+      return { status: 'on_track', label: 'Sesuai Jadwal', shortfall: 0, expectedNow };
+    }
+    const shortfall = Math.max(0, Math.round(expectedNow - currentValue));
+    return {
+      status: 'behind',
+      label: `Tertinggal ${formatRp(shortfall)}`,
+      shortfall,
+      expectedNow
+    };
+  }
+
+  function computeFinancialGoalsSummary() {
+    const rawGoals = Array.isArray(state.financialGoals) ? state.financialGoals : [];
+    const nowDate = new Date();
+    const all = [];
+    const active = [];
+    const history = [];
+
+    let totalActiveValue = 0;
+    let totalActiveTarget = 0;
+    let totalActivePrincipal = 0;
+    let totalActiveRdpuYieldDelta = 0;
+    let totalSpentPrincipal = 0;
+    let totalReturnedCashIn = 0;
+    let totalReturnedPrincipal = 0;
+
+    rawGoals.forEach((goal) => {
+      if (!goal) return;
+      const contrib = getGoalCashflowContributions(goal);
+      const principal = contrib.principalTotal;
+      const isRdpu = goal.instrument === 'rdpu';
+      const yieldDelta = isRdpu ? (Math.round(Number(goal.manualYieldDelta) || 0)) : 0;
+      const computedActiveVal = Math.max(0, Math.round(principal + yieldDelta));
+      const isActive = goal.status === 'active';
+      const displayValue = isActive
+        ? computedActiveVal
+        : Math.max(0, Math.round(Number(goal.settledAmount) || computedActiveVal));
+
+      const plan = computeGoalPlanMetrics({
+        targetAmount: goal.targetAmount,
+        currentValue: displayValue,
+        targetYear: goal.targetYear,
+        targetMonth: goal.targetMonth,
+        instrument: goal.instrument,
+        scheme: goal.scheme,
+        expectedReturnPct: goal.expectedReturnPct,
+        nowDate
+      });
+      const schedule = computeGoalScheduleStatus(goal, displayValue, nowDate);
+
+      const enriched = {
+        ...goal,
+        principal,
+        yieldDelta,
+        currentValue: displayValue,
+        history: contrib.history,
+        plan,
+        schedule
+      };
+      all.push(enriched);
+
+      if (isActive) {
+        active.push(enriched);
+        totalActiveValue += displayValue;
+        totalActiveTarget += goal.targetAmount;
+        totalActivePrincipal += principal;
+        totalActiveRdpuYieldDelta += (displayValue - principal);
+      } else {
+        history.push(enriched);
+        if (goal.settledMode === 'return_cash' || goal.status === 'returned') {
+          const retAmt = Math.max(0, Math.round(Number(goal.settledAmount) || computedActiveVal));
+          totalReturnedCashIn += retAmt;
+          totalReturnedPrincipal += principal;
+        } else {
+          // Gunakan Dana (Selesai) -> keluar dari Total Aset
+          totalSpentPrincipal += principal;
+        }
+      }
+    });
+
+    active.sort((a, b) => (a.targetYear * 100 + a.targetMonth) - (b.targetYear * 100 + b.targetMonth));
+    history.sort((a, b) => String(b.settledAt || '').localeCompare(String(a.settledAt || '')));
+
+    return {
+      all,
+      active,
+      history,
+      totalActiveValue,
+      totalActiveTarget,
+      totalActivePrincipal,
+      totalActiveRdpuYieldDelta,
+      totalSpentPrincipal,
+      totalReturnedCashIn,
+      totalReturnedPrincipal
+    };
+  }
+
+  function depositToGoalInCurrentMonth(goalId, amount, note = '') {
+    const goal = (state.financialGoals || []).find((g) => g.id === goalId && g.status === 'active');
+    if (!goal) return { ok: false, error: 'Target tidak ditemukan atau sudah selesai' };
+    const cleanAmt = Math.round(Number(amount) || 0);
+    if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) {
+      return { ok: false, error: 'Nominal setoran harus lebih dari Rp 0' };
+    }
+    const summary = computePortfolioSummary();
+    const realSisaKas = Math.round(Number(summary.totalCashWithInitial) || 0);
+    if (cleanAmt > realSisaKas) {
+      return { ok: false, error: `Melebihi Sisa Kas tersedia (${formatRp(Math.max(0, realSisaKas))})` };
+    }
+
+    let targetMonth = findCurrentCalendarMonth();
+    if (!targetMonth) {
+      state.months = createSeedData();
+      targetMonth = state.months[0];
+    }
+    if (!Array.isArray(targetMonth.allocations)) targetMonth.allocations = [];
+
+    pushUndoSnapshot(`Setor Target ${goal.name}`);
+    const existing = targetMonth.allocations.find((alloc) => matchAllocationToGoal(alloc, goal));
+    const trimmedNote = String(note || '').trim();
+    if (existing) {
+      existing.amount = Math.round(Number(existing.amount) || 0) + cleanAmt;
+      existing.name = goal.name;
+      existing.goalId = goal.id;
+      existing.type = 'goal';
+      if (trimmedNote) {
+        existing.note = existing.note ? `${existing.note}; ${trimmedNote}` : trimmedNote;
+      }
+    } else {
+      targetMonth.allocations.push({
+        id: uid(),
+        name: goal.name,
+        amount: cleanAmt,
+        type: 'goal',
+        goalId: goal.id,
+        note: trimmedNote
+      });
+    }
+    if (goal.instrument === 'rdpu' && goal.manualCurrentValue !== null) {
+      goal.manualCurrentValue = Math.max(0, Math.round(Number(goal.manualCurrentValue) || 0) + cleanAmt);
+    }
+    saveState();
+    renderAll();
+    return { ok: true, monthLabel: targetMonth.label, amount: cleanAmt };
   }
 
   function computeMonthAvailableFunds(month) {
@@ -2012,7 +2394,10 @@
       });
     }
 
-    const accumulatedPriorCash = initialCash + prevMonthsNetCash + journalCashIn;
+    const goalsSum = computeFinancialGoalsSummary();
+    const goalReturnedCashIn = Math.round(goalsSum.totalReturnedCashIn || 0);
+
+    const accumulatedPriorCash = initialCash + prevMonthsNetCash + journalCashIn + goalReturnedCashIn;
     const availablePriorCash = Math.max(0, accumulatedPriorCash);
     const totalAvailableFunds = monthIncome + availablePriorCash;
     const isLocked = rawMonthIncome <= 0 && accumulatedPriorCash <= 0;
@@ -2025,6 +2410,7 @@
       prevMonthsNetCash,
       hasLaterMonths,
       journalCashIn,
+      goalReturnedCashIn,
       accumulatedPriorCash,
       availablePriorCash,
       totalAvailableFunds,
@@ -2166,6 +2552,7 @@
     initAssetsList.forEach((item) => {
       if (!item) return;
       const amt = Number(item.amount) || 0;
+      if (isGoalType(item.type)) return;
       if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
       initialInvestedTotal += amt;
       const key = canonicalInstrumentKey(item.name);
@@ -2205,6 +2592,7 @@
 
       let monthPortfolioInvested = 0;
       m.allocations.forEach((item) => {
+        if (isGoalType(item.type)) return;
         if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
         const key = canonicalInstrumentKey(item.name);
         const amt = Number(item.amount) || 0;
@@ -2356,7 +2744,28 @@
       }
     }
 
-    // Total Modal Investasi, Nilai Portofolio Investasi, & Unrealized PnL murni (mengeluarkan Sisa Kas & Dana Darurat)
+    // Sync Target Keuangan (Financial Goals / Sinking Fund):
+    // - Berdiri sendiri di seksi Target Keuangan (terpisah dari Portofolio Investasi & Total PnL)
+    // - Total Aset = Portofolio Investasi + Dana Darurat + Sisa Kas + Total Saldo Target Aktif
+    const goalsSummary = computeFinancialGoalsSummary();
+    if (goalsSummary.totalActiveRdpuYieldDelta !== 0) {
+      cumulative += goalsSummary.totalActiveRdpuYieldDelta;
+      pureModalTotal += goalsSummary.totalActiveRdpuYieldDelta;
+    }
+    if (goalsSummary.totalSpentPrincipal > 0) {
+      cumulative -= goalsSummary.totalSpentPrincipal;
+      pureModalTotal -= goalsSummary.totalSpentPrincipal;
+    }
+    if (goalsSummary.totalReturnedCashIn > 0) {
+      totalCashWithInitial += goalsSummary.totalReturnedCashIn;
+      const returnedDelta = goalsSummary.totalReturnedCashIn - goalsSummary.totalReturnedPrincipal;
+      if (returnedDelta !== 0) {
+        cumulative += returnedDelta;
+        pureModalTotal += returnedDelta;
+      }
+    }
+
+    // Total Modal Investasi, Nilai Portofolio Investasi, & Unrealized PnL murni (mengeluarkan Sisa Kas, Dana Darurat, & Target Keuangan)
     let totalInvestmentModalIdr = 0;
     let totalInvestmentValueIdr = 0;
     let totalPortfolioUnrealizedPlIdr = 0;
@@ -2557,6 +2966,7 @@
       totalCashWithInitial,
       instruments,
       emergencySummary,
+      goalsSummary,
       monthlySeries,
       totalIncomeAll,
       totalExpenseAll,
@@ -4553,9 +4963,7 @@
               return String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' });
             });
 
-            if (!visibleCashEmergency.length && !visibleInvestments.length) {
-              return '<div class="empty-state">Belum ada alokasi investasi atau dana darurat.</div>';
-            }
+            // Always render instrument-groups so Target Keuangan remains accessible even when Sembunyikan Rp 0 hides zero instruments
 
             const safeTotalPortfolio = (Number.isFinite(Number(summary.totalPortfolio)) && Number(summary.totalPortfolio) > 0)
               ? Number(summary.totalPortfolio)
@@ -4616,6 +5024,52 @@
               `;
             };
 
+            const goalsSum = summary.goalsSummary || computeFinancialGoalsSummary();
+            const activeGoals = Array.isArray(goalsSum.active) ? goalsSum.active : [];
+            const historyGoals = Array.isArray(goalsSum.history) ? goalsSum.history : [];
+            const activeGoalsSubtotal = Math.round(Number(goalsSum.totalActiveValue) || 0);
+
+            const renderGoalCard = (g) => {
+              const plan = g.plan || computeGoalPlanMetrics(g);
+              const pctText = `${Math.round(plan.progressPct * 10) / 10}%`.replace('.', ',');
+              const pctBarWidth = Math.max(0, Math.min(100, plan.progressPct));
+              const collectedDisp = maskOverviewMoney(formatRpCompact(g.currentValue));
+              const targetDisp = maskOverviewMoney(formatRpCompact(g.targetAmount));
+              const routineVal = g.instrument === 'rdpu' && g.expectedReturnPct > 0 && plan.rdpuRoutineDeposit < plan.routineDeposit
+                ? plan.rdpuRoutineDeposit
+                : plan.routineDeposit;
+              const routineText = plan.remainingAmount <= 0 && g.targetAmount > 0
+                ? 'Target tercapai'
+                : `${maskOverviewMoney(formatRpCompact(routineVal))}/${plan.routineUnit}`;
+              const instBadge = g.instrument === 'rdpu' ? 'RDPU' : 'Cash';
+              const instClass = g.instrument === 'rdpu' ? 'is-rdpu' : 'is-cash';
+              const isAchieved = plan.remainingAmount <= 0 && g.targetAmount > 0;
+              return `
+                <div class="goal-card ${isAchieved ? 'is-achieved' : ''}" role="button" tabindex="0"
+                  data-action="open-goal-detail" data-goal-id="${escapeHtml(g.id)}">
+                  <div class="goal-card-top">
+                    <span class="goal-card-name">${escapeHtml(g.name)}</span>
+                    <div class="goal-card-badges">
+                      <span class="goal-inst-badge ${instClass}">${instBadge}</span>
+                    </div>
+                  </div>
+                  <div class="goal-card-amounts tabular">
+                    <span class="goal-card-collected">${escapeHtml(collectedDisp)}</span>
+                    <span class="goal-card-sep">/</span>
+                    <span class="goal-card-target">${escapeHtml(targetDisp)}</span>
+                    <span class="goal-card-pct">${escapeHtml(pctText)}</span>
+                  </div>
+                  <div class="goal-progress-track" aria-hidden="true">
+                    <div class="goal-progress-fill ${isAchieved ? 'is-achieved' : ''}" style="width:${pctBarWidth.toFixed(1)}%"></div>
+                  </div>
+                  <div class="goal-card-foot tabular">
+                    <span class="goal-card-routine">${escapeHtml(routineText)}</span>
+                    <span class="goal-card-time">${escapeHtml(plan.remainingTimeLabel)}</span>
+                  </div>
+                </div>
+              `;
+            };
+
             return `
             <div class="instrument-groups">
               ${visibleCashEmergency.length ? `
@@ -4640,6 +5094,31 @@
                   </div>
                 </div>
               ` : ''}
+              <div class="instrument-group">
+                <div class="instrument-group-head">
+                  <span class="instrument-group-title">Target Keuangan</span>
+                  <div class="goal-group-head-right">
+                    <span class="instrument-group-subtotal tabular">${escapeHtml(maskOverviewMoney(formatRp(activeGoalsSubtotal)))}</span>
+                    <button type="button" class="btn-add-goal-mini" data-action="add-goal">+ Target</button>
+                  </div>
+                </div>
+                ${activeGoals.length ? `
+                  <div class="goal-cards-grid">
+                    ${activeGoals.map(renderGoalCard).join('')}
+                  </div>
+                ` : `
+                  <div class="goal-empty-strip">
+                    <span>Belum ada target aktif. Mulai sisihkan dana untuk tujuan spesifik (nikah, motor, liburan, dll).</span>
+                  </div>
+                `}
+                ${historyGoals.length ? `
+                  <div class="goal-history-link-row">
+                    <button type="button" class="goal-history-link-btn" data-action="open-goal-history">
+                      Riwayat Target Selesai (${historyGoals.length}) &rsaquo;
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
             </div>
             `;
           })()}
@@ -4863,8 +5342,8 @@
       expenseSub = 'Dari pos alokasi';
     }
 
-    const activeInvestCount = month.allocations.filter((it) => isInvestmentType(it.type) && (Number(it.amount) || 0) > 0).length;
-    const investSub = activeInvestCount > 0 ? `${activeInvestCount} pos investasi & darurat` : 'Investasi & dana darurat';
+    const activeInvestCount = month.allocations.filter((it) => (isInvestmentType(it.type) || isGoalType(it.type)) && (Number(it.amount) || 0) > 0).length;
+    const investSub = activeInvestCount > 0 ? `${activeInvestCount} pos • Investasi, Darurat & Target` : 'Investasi, Darurat & Target';
 
     const incomeFmt = formatRp(met.totalIncome);
     const expenseFmt = formatRp(met.totalExpenses);
@@ -5755,13 +6234,14 @@
         if (amt <= 0) return;
         const iso = extractCalendarIsoDate(it.date || it.tx_date || it.createdAt, fallbackIso);
         const isInv = isInvestmentType(it.type);
+        const isGoal = isGoalType(it.type);
         const isEmergency = it.type === 'emergency';
         addTx(iso, {
           id: it.id || uid(),
           date: iso,
-          txType: isInv ? 'investment' : 'expense',
-          title: String(it.name || '').trim() || (isEmergency ? 'Dana Darurat' : (isInv ? 'Investasi' : 'Pengeluaran')),
-          category: isEmergency ? 'Dana Darurat' : (isInv ? 'Investasi' : 'Alokasi Pengeluaran'),
+          txType: (isInv || isGoal) ? 'investment' : 'expense',
+          title: String(it.name || '').trim() || (isGoal ? 'Target Keuangan' : (isEmergency ? 'Dana Darurat' : (isInv ? 'Investasi' : 'Pengeluaran'))),
+          category: isGoal ? 'Target Keuangan' : (isEmergency ? 'Dana Darurat' : (isInv ? 'Investasi' : 'Alokasi Pengeluaran')),
           note: String(it.note || '').trim(),
           amount: amt
         });
@@ -6072,7 +6552,7 @@
     let scopeExpenseTotal = 0;
     expenseSourceMonths.forEach((m) => {
       (Array.isArray(m.allocations) ? m.allocations : []).forEach((it, idx) => {
-        if (isInvestmentType(it.type)) return;
+        if (isInvestmentType(it.type) || isGoalType(it.type)) return;
         const amt = Number(it.amount) || 0;
         if (amt <= 0) return;
         const rawName = String(it.name || '').trim() || 'Lainnya';
@@ -7780,7 +8260,821 @@
     });
   }
 
-  function openItemEditor(monthId, section, itemId = null) {
+  // ==========================================================================
+  // Financial Goals (Target Keuangan / Sinking Fund) Modals
+  // ==========================================================================
+
+  function openGoalEditorModal(goalId = null, opts = {}) {
+    const goalsSum = computeFinancialGoalsSummary();
+    const existing = goalId ? goalsSum.all.find((g) => g.id === goalId) : null;
+    const rawExisting = goalId ? (state.financialGoals || []).find((g) => g.id === goalId) : null;
+    const now = new Date();
+    const defaultDate = new Date(now.getFullYear() + 1, now.getMonth(), 1);
+
+    const initName = existing ? existing.name : '';
+    const initTarget = existing ? String(existing.targetAmount) : '';
+    const initMonth = existing ? existing.targetMonth : (defaultDate.getMonth() + 1);
+    const initYear = existing ? existing.targetYear : defaultDate.getFullYear();
+    const initInst = existing ? existing.instrument : 'cash';
+    const initScheme = existing ? existing.scheme : 'monthly';
+    const initReturn = existing ? String(existing.expectedReturnPct).replace('.', ',') : '4,5';
+    const currentValueForCalc = existing ? existing.currentValue : 0;
+
+    const minYear = now.getFullYear();
+    const maxYear = Math.max(initYear + 2, now.getFullYear() + 20);
+    const yearOptions = [];
+    for (let y = minYear; y <= maxYear; y++) yearOptions.push(y);
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">${existing ? 'Edit Target Keuangan' : 'Tambah Target Keuangan'}</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="goal-editor-form" class="form-stack">
+        <div class="field">
+          <label for="g-name">Nama Target</label>
+          <input id="g-name" class="input-control" type="text" maxlength="60"
+            placeholder="Contoh: Nikah, Beli Motor, Naik Gunung"
+            value="${escapeHtml(initName)}" />
+        </div>
+
+        <div class="field">
+          <label for="g-target-amount">Nominal Target (Rp)</label>
+          <div class="amount-input-row">
+            <input id="g-target-amount" class="input-control tabular" type="text" inputmode="numeric"
+              placeholder="Contoh: 25000000"
+              value="${escapeHtml(initTarget)}" />
+          </div>
+          <div class="math-preview">
+            <span>Target nominal:</span>
+            <strong id="g-target-preview" class="tabular">${escapeHtml(formatRp(existing ? existing.targetAmount : 0))}</strong>
+          </div>
+          <div class="quick-chips">
+            <button type="button" class="quick-chip" data-goal-add="1000000">+1jt</button>
+            <button type="button" class="quick-chip" data-goal-add="5000000">+5jt</button>
+            <button type="button" class="quick-chip" data-goal-add="10000000">+10jt</button>
+            <button type="button" class="quick-chip" data-goal-add="25000000">+25jt</button>
+            <button type="button" class="quick-chip" data-goal-add="50000000">+50jt</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Target Waktu</label>
+          <div class="goal-date-row">
+            <select id="g-target-month" class="input-control" aria-label="Bulan Target">
+              ${MONTH_NAMES.map((mn, i) => `
+                <option value="${i + 1}" ${i + 1 === initMonth ? 'selected' : ''}>${mn.charAt(0) + mn.slice(1).toLowerCase()}</option>
+              `).join('')}
+            </select>
+            <select id="g-target-year" class="input-control tabular" aria-label="Tahun Target">
+              ${yearOptions.map((y) => `<option value="${y}" ${y === initYear ? 'selected' : ''}>${y}</option>`).join('')}
+            </select>
+          </div>
+          <div class="quick-chips">
+            <button type="button" class="quick-chip" data-goal-dur="6">+6 bln</button>
+            <button type="button" class="quick-chip" data-goal-dur="12">+1 thn</button>
+            <button type="button" class="quick-chip" data-goal-dur="24">+2 thn</button>
+            <button type="button" class="quick-chip" data-goal-dur="36">+3 thn</button>
+            <button type="button" class="quick-chip" data-goal-dur="60">+5 thn</button>
+          </div>
+        </div>
+
+        <div class="goal-two-col-fields">
+          <div class="field">
+            <label>Instrumen</label>
+            <div class="segmented is-two-col" id="g-inst-group">
+              <button type="button" class="seg-btn ${initInst === 'cash' ? 'active' : ''}" data-goal-inst="cash">Cash</button>
+              <button type="button" class="seg-btn ${initInst === 'rdpu' ? 'active' : ''}" data-goal-inst="rdpu">RDPU</button>
+            </div>
+            <input type="hidden" id="g-instrument" value="${escapeHtml(initInst)}" />
+          </div>
+
+          <div class="field">
+            <label>Skema Setoran</label>
+            <div class="segmented is-two-col" id="g-scheme-group">
+              <button type="button" class="seg-btn ${initScheme === 'weekly' ? 'active' : ''}" data-goal-scheme="weekly">Mingguan</button>
+              <button type="button" class="seg-btn ${initScheme === 'monthly' ? 'active' : ''}" data-goal-scheme="monthly">Bulanan</button>
+            </div>
+            <input type="hidden" id="g-scheme" value="${escapeHtml(initScheme)}" />
+          </div>
+        </div>
+
+        <div class="field" id="g-rdpu-return-field" ${initInst === 'rdpu' ? '' : 'hidden'}>
+          <label for="g-return-pct">Asumsi Return Tahunan RDPU (%) — opsional</label>
+          <input id="g-return-pct" class="input-control tabular" type="text" inputmode="decimal"
+            placeholder="4,5"
+            value="${escapeHtml(initReturn)}" />
+          <span class="field-helper-text">Hanya sebagai simulasi perbandingan. Terpisah dari kartu RDPU di Portofolio Investasi.</span>
+        </div>
+
+        <div id="g-calc-box" class="goal-calc-box" aria-live="polite"></div>
+
+        <div class="sheet-footer">
+          ${existing && existing.currentValue === 0 ? `<button type="button" class="btn-danger-soft" id="btn-delete-goal">Hapus</button>` : ''}
+          <button type="submit" class="btn-primary is-cat-goal">${existing ? 'Simpan Perubahan' : 'Buat Target'}</button>
+        </div>
+      </form>
+    `);
+
+    const nameEl = document.getElementById('g-name');
+    const amountEl = document.getElementById('g-target-amount');
+    const previewEl = document.getElementById('g-target-preview');
+    const monthEl = document.getElementById('g-target-month');
+    const yearEl = document.getElementById('g-target-year');
+    const instInput = document.getElementById('g-instrument');
+    const schemeInput = document.getElementById('g-scheme');
+    const rdpuField = document.getElementById('g-rdpu-return-field');
+    const returnEl = document.getElementById('g-return-pct');
+    const calcBox = document.getElementById('g-calc-box');
+
+    const parseReturnPct = () => {
+      const s = String(returnEl.value || '').trim().replace(',', '.');
+      if (!s) return 0;
+      const n = parseFloat(s);
+      return Number.isFinite(n) ? Math.min(50, Math.max(0, n)) : 4.5;
+    };
+
+    const updateCalculator = () => {
+      const targetAmt = parseAmountExpression(amountEl.value);
+      const validAmt = !isNaN(targetAmt) && targetAmt > 0 ? targetAmt : 0;
+      if (isNaN(targetAmt)) {
+        previewEl.textContent = 'Format angka tidak valid';
+        previewEl.style.color = 'var(--danger)';
+      } else {
+        previewEl.textContent = formatRp(validAmt);
+        previewEl.style.color = '#7C3AED';
+      }
+
+      const tMonth = parseInt(monthEl.value, 10) || (now.getMonth() + 1);
+      const tYear = parseInt(yearEl.value, 10) || now.getFullYear();
+      const inst = instInput.value === 'rdpu' ? 'rdpu' : 'cash';
+      const scheme = schemeInput.value === 'weekly' ? 'weekly' : 'monthly';
+      const retPct = parseReturnPct();
+
+      const plan = computeGoalPlanMetrics({
+        targetAmount: validAmt,
+        currentValue: currentValueForCalc,
+        targetYear: tYear,
+        targetMonth: tMonth,
+        instrument: inst,
+        scheme,
+        expectedReturnPct: retPct
+      });
+
+      const unitLong = scheme === 'weekly' ? 'minggu' : 'bulan';
+      const unitShort = plan.routineUnit;
+      const periodCountText = scheme === 'weekly'
+        ? `${plan.effWeeks} minggu (${plan.remainingTimeLabel})`
+        : `${plan.effMonths} bulan (${plan.remainingTimeLabel})`;
+
+      if (validAmt <= 0) {
+        calcBox.innerHTML = `
+          <div class="goal-calc-title">Kalkulator Setoran Otomatis</div>
+          <div class="goal-calc-empty">Masukkan nominal target untuk menghitung kebutuhan setoran rutin per ${unitLong}.</div>
+        `;
+        return;
+      }
+
+      const rdpuNoteHtml = (inst === 'rdpu' && retPct > 0 && plan.remainingAmount > 0) ? `
+        <div class="goal-calc-rdpu-compare">
+          <div class="goal-calc-rdpu-row">
+            <span>Simulasi RDPU (${String(retPct).replace('.', ',')}%/thn)</span>
+            <strong class="tabular">${escapeHtml(formatRp(plan.rdpuRoutineDeposit))}/${unitShort}</strong>
+          </div>
+          <div class="goal-calc-rdpu-sub tabular">
+            ${plan.rdpuSavingsPerPeriod > 0
+              ? `Lebih ringan ~${escapeHtml(formatRp(plan.rdpuSavingsPerPeriod))}/${unitShort} (est. imbal hasil ${escapeHtml(formatRp(plan.rdpuEstimatedYield))})`
+              : `Est. imbal hasil ${escapeHtml(formatRp(plan.rdpuEstimatedYield))} selama tenor`}
+          </div>
+        </div>
+      ` : '';
+
+      calcBox.innerHTML = `
+        <div class="goal-calc-head">
+          <span class="goal-calc-title">Kalkulator Setoran Otomatis</span>
+          <span class="goal-calc-tenor tabular">${escapeHtml(periodCountText)}</span>
+        </div>
+        <div class="goal-calc-main tabular">
+          <span class="goal-calc-lbl">Kebutuhan setoran rutin (${inst === 'rdpu' ? 'tanpa return' : 'Cash'}):</span>
+          <strong class="goal-calc-val">${escapeHtml(formatRp(plan.routineDeposit))}/${unitShort}</strong>
+        </div>
+        ${existing && currentValueForCalc > 0 ? `
+          <div class="goal-calc-sub tabular">Sisa kebutuhan: ${escapeHtml(formatRp(plan.remainingAmount))} (sudah terkumpul ${escapeHtml(formatRp(currentValueForCalc))})</div>
+        ` : ''}
+        ${rdpuNoteHtml}
+      `;
+    };
+
+    amountEl.addEventListener('input', updateCalculator);
+    monthEl.addEventListener('change', updateCalculator);
+    yearEl.addEventListener('change', updateCalculator);
+    returnEl.addEventListener('input', updateCalculator);
+
+    document.querySelectorAll('[data-goal-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cur = parseAmountExpression(amountEl.value);
+        const base = isNaN(cur) ? 0 : cur;
+        amountEl.value = String(base + Number(btn.dataset.goalAdd));
+        updateCalculator();
+      });
+    });
+
+    document.querySelectorAll('[data-goal-dur]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const addMonths = parseInt(btn.dataset.goalDur, 10) || 12;
+        const d = new Date(now.getFullYear(), now.getMonth() + addMonths, 1);
+        const y = d.getFullYear();
+        const m = d.getMonth() + 1;
+        if (!Array.from(yearEl.options).some((o) => Number(o.value) === y)) {
+          const opt = document.createElement('option');
+          opt.value = String(y);
+          opt.textContent = String(y);
+          yearEl.appendChild(opt);
+        }
+        monthEl.value = String(m);
+        yearEl.value = String(y);
+        updateCalculator();
+      });
+    });
+
+    document.querySelectorAll('[data-goal-inst]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.goalInst === 'rdpu' ? 'rdpu' : 'cash';
+        instInput.value = val;
+        document.querySelectorAll('[data-goal-inst]').forEach((b) => b.classList.toggle('active', b === btn));
+        if (rdpuField) rdpuField.hidden = val !== 'rdpu';
+        updateCalculator();
+      });
+    });
+
+    document.querySelectorAll('[data-goal-scheme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = btn.dataset.goalScheme === 'weekly' ? 'weekly' : 'monthly';
+        schemeInput.value = val;
+        document.querySelectorAll('[data-goal-scheme]').forEach((b) => b.classList.toggle('active', b === btn));
+        updateCalculator();
+      });
+    });
+
+    const delBtn = document.getElementById('btn-delete-goal');
+    if (delBtn && rawExisting) {
+      delBtn.addEventListener('click', () => {
+        pushUndoSnapshot(`Hapus Target ${rawExisting.name}`);
+        state.financialGoals = (state.financialGoals || []).filter((g) => g.id !== rawExisting.id);
+        saveState();
+        closeModal();
+        renderAll();
+        showToast(`Target "${rawExisting.name}" dihapus`, {
+          actionLabel: 'Urungkan',
+          onAction: () => performUndo(),
+          duration: 3500
+        });
+      });
+    }
+
+    document.getElementById('goal-editor-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = nameEl.value.trim();
+      const targetAmount = parseAmountExpression(amountEl.value);
+      const targetMonth = parseInt(monthEl.value, 10) || (now.getMonth() + 1);
+      const targetYear = parseInt(yearEl.value, 10) || now.getFullYear();
+      const instrument = instInput.value === 'rdpu' ? 'rdpu' : 'cash';
+      const scheme = schemeInput.value === 'weekly' ? 'weekly' : 'monthly';
+      const expectedReturnPct = instrument === 'rdpu' ? parseReturnPct() : 4.5;
+
+      if (!name) {
+        showToast('Nama target wajib diisi');
+        nameEl.focus();
+        return;
+      }
+      if (isNaN(targetAmount) || targetAmount <= 0) {
+        showToast('Nominal target harus lebih dari Rp 0');
+        amountEl.focus();
+        return;
+      }
+
+      const duplicate = (state.financialGoals || []).find(
+        (g) => g.status === 'active'
+          && g.id !== (rawExisting && rawExisting.id)
+          && g.name.trim().toLowerCase() === name.toLowerCase()
+      );
+      if (duplicate) {
+        showToast('Nama target aktif tersebut sudah ada');
+        nameEl.focus();
+        return;
+      }
+
+      pushUndoSnapshot(rawExisting ? `Ubah Target ${rawExisting.name}` : `Tambah Target ${name}`);
+      let savedGoalId = null;
+      if (rawExisting) {
+        const oldName = rawExisting.name;
+        rawExisting.name = name;
+        rawExisting.targetAmount = targetAmount;
+        rawExisting.targetMonth = targetMonth;
+        rawExisting.targetYear = targetYear;
+        rawExisting.instrument = instrument;
+        rawExisting.scheme = scheme;
+        rawExisting.expectedReturnPct = expectedReturnPct;
+        if (instrument !== 'rdpu') {
+          rawExisting.manualYieldDelta = 0;
+          rawExisting.manualCurrentValue = null;
+        }
+        // Sync renamed goal label across linked Cashflow allocations
+        if (oldName !== name) {
+          (state.months || []).forEach((m) => {
+            (Array.isArray(m.allocations) ? m.allocations : []).forEach((alloc) => {
+              if (isGoalType(alloc.type) && (alloc.goalId === rawExisting.id || String(alloc.name || '').trim().toLowerCase() === oldName.trim().toLowerCase())) {
+                alloc.name = name;
+                alloc.goalId = rawExisting.id;
+              }
+            });
+          });
+        }
+        savedGoalId = rawExisting.id;
+        showToast(`Target "${name}" diperbarui`);
+      } else {
+        const newGoal = normalizeFinancialGoal({
+          id: 'goal_' + uid(),
+          name,
+          targetAmount,
+          targetMonth,
+          targetYear,
+          instrument,
+          scheme,
+          expectedReturnPct,
+          status: 'active',
+          createdAt: new Date().toISOString()
+        });
+        if (!Array.isArray(state.financialGoals)) state.financialGoals = [];
+        state.financialGoals.push(newGoal);
+        savedGoalId = newGoal.id;
+        showToast(`Target "${name}" ditambahkan`);
+      }
+      saveState();
+      renderAll();
+
+      if (opts.returnToCashflowMonthId) {
+        openItemEditor(opts.returnToCashflowMonthId, 'allocations', null, {
+          initialType: 'goal',
+          initialGoalId: savedGoalId
+        });
+      } else if (opts.returnToDetail && savedGoalId) {
+        openGoalDetailModal(savedGoalId);
+      } else {
+        closeModal();
+      }
+    });
+
+    updateCalculator();
+    setTimeout(() => nameEl.focus(), 60);
+  }
+
+  function openGoalDetailModal(goalId) {
+    const goalsSum = computeFinancialGoalsSummary();
+    const goal = goalsSum.all.find((g) => g.id === goalId);
+    if (!goal) {
+      showToast('Target tidak ditemukan');
+      return;
+    }
+
+    const isActive = goal.status === 'active';
+    const isRdpu = goal.instrument === 'rdpu';
+    const plan = goal.plan;
+    const schedule = goal.schedule;
+    const pctText = `${Math.round(plan.progressPct * 10) / 10}%`.replace('.', ',');
+    const pctBarWidth = Math.max(0, Math.min(100, plan.progressPct));
+    const routineVal = isRdpu && goal.expectedReturnPct > 0 && plan.rdpuRoutineDeposit < plan.routineDeposit
+      ? plan.rdpuRoutineDeposit
+      : plan.routineDeposit;
+    const routineLabel = plan.remainingAmount <= 0 && goal.targetAmount > 0
+      ? 'Target tercapai'
+      : `${formatRp(routineVal)}/${plan.routineUnit}`;
+
+    const scheduleClass = schedule.status === 'behind' ? 'is-behind' : 'is-ontrack';
+    const settledStatusText = goal.settledMode === 'return_cash' || goal.status === 'returned'
+      ? 'Dikembalikan ke Sisa Kas'
+      : 'Selesai · Dana Digunakan';
+    const settledDateText = goal.settledAt
+      ? new Date(goal.settledAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
+      : '';
+
+    const yieldSignedText = goal.yieldDelta === 0
+      ? 'Rp 0'
+      : `${goal.yieldDelta > 0 ? '+' : '-'}${formatRp(Math.abs(goal.yieldDelta))}`;
+    const yieldToneClass = goal.yieldDelta > 0 ? 'is-pos' : (goal.yieldDelta < 0 ? 'is-neg' : '');
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="goal-detail-head-title">
+          <h3 class="sheet-title">${escapeHtml(goal.name)}</h3>
+          <div class="goal-detail-badges">
+            <span class="goal-inst-badge ${isRdpu ? 'is-rdpu' : 'is-cash'}">${isRdpu ? 'RDPU' : 'Cash'}</span>
+            ${isActive
+              ? `<span class="goal-sched-badge ${scheduleClass}">${escapeHtml(schedule.label)}</span>`
+              : `<span class="goal-settled-badge">${escapeHtml(settledStatusText)}</span>`}
+          </div>
+        </div>
+        <div class="goal-detail-head-actions">
+          ${isActive ? `
+            <button type="button" class="icon-btn" id="btn-goal-edit" title="Edit Target" aria-label="Edit Target">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+            </button>
+          ` : ''}
+          <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+        </div>
+      </div>
+
+      <div class="goal-detail-body">
+        <div class="goal-detail-hero">
+          <div class="goal-detail-hero-top tabular">
+            <div>
+              <div class="goal-detail-hero-lbl">Terkumpul</div>
+              <div class="goal-detail-hero-val">${escapeHtml(maskOverviewMoney(formatRp(goal.currentValue)))}</div>
+            </div>
+            <div class="goal-detail-hero-right">
+              <div class="goal-detail-hero-lbl">Target</div>
+              <div class="goal-detail-hero-target">${escapeHtml(maskOverviewMoney(formatRp(goal.targetAmount)))}</div>
+            </div>
+          </div>
+
+          <div class="goal-progress-track is-lg" aria-hidden="true">
+            <div class="goal-progress-fill ${plan.remainingAmount <= 0 && goal.targetAmount > 0 ? 'is-achieved' : ''}" style="width:${pctBarWidth.toFixed(1)}%"></div>
+          </div>
+
+          <div class="goal-detail-hero-meta tabular">
+            <span><strong>${escapeHtml(pctText)}</strong> tercapai</span>
+            <span>Sisa: <strong>${escapeHtml(maskOverviewMoney(formatRp(plan.remainingAmount)))}</strong></span>
+          </div>
+        </div>
+
+        <div class="goal-detail-stats-grid">
+          <div class="goal-stat-tile">
+            <span class="goal-stat-lbl">Estimasi Setoran</span>
+            <strong class="goal-stat-val tabular">${escapeHtml(maskOverviewMoney(routineLabel))}</strong>
+            <span class="goal-stat-sub">Skema ${goal.scheme === 'weekly' ? 'Mingguan' : 'Bulanan'}</span>
+          </div>
+          <div class="goal-stat-tile">
+            <span class="goal-stat-lbl">Target Waktu</span>
+            <strong class="goal-stat-val tabular">${escapeHtml(plan.targetMonthLabel)}</strong>
+            <span class="goal-stat-sub">${escapeHtml(isActive ? plan.remainingTimeLabel : settledDateText)}</span>
+          </div>
+        </div>
+
+        ${isRdpu && isActive ? `
+          <div class="goal-rdpu-panel">
+            <div class="goal-rdpu-panel-head">
+              <span class="goal-rdpu-panel-title">Update Nilai RDPU (Manual)</span>
+              <span class="goal-rdpu-return-chip tabular">Asumsi ${escapeHtml(String(goal.expectedReturnPct).replace('.', ','))}%/thn</span>
+            </div>
+            <div class="goal-rdpu-meta-row tabular">
+              <span>Pokok Setoran: <strong>${escapeHtml(maskOverviewMoney(formatRp(goal.principal)))}</strong></span>
+              <span>Imbal Hasil: <strong class="${yieldToneClass}">${escapeHtml(maskOverviewMoney(yieldSignedText))}</strong></span>
+            </div>
+            <form id="goal-rdpu-value-form" class="goal-rdpu-update-row">
+              <input id="g-rdpu-cur-val" class="input-control tabular" type="text" inputmode="numeric"
+                placeholder="Nilai Saat Ini (Rp)"
+                value="${escapeHtml(String(goal.currentValue))}" />
+              <button type="submit" class="btn-secondary">Update Nilai</button>
+            </form>
+            <div class="goal-rdpu-hint">Perbarui nilai RDPU saat ini secara berkala tanpa jurnal NAB/unit. Terpisah dari kartu RDPU di Portofolio Investasi &amp; Total PnL.</div>
+          </div>
+        ` : ''}
+
+        ${isActive ? `
+          <div class="goal-detail-actions">
+            <button type="button" class="btn-primary is-cat-goal" id="btn-goal-deposit">+ Setor</button>
+            <button type="button" class="btn-secondary" id="btn-goal-settle">Cairkan / Selesaikan</button>
+          </div>
+        ` : `
+          <div class="goal-settled-info">
+            Target ini sudah ditutup (${escapeHtml(settledStatusText)})${settledDateText ? ` pada ${escapeHtml(settledDateText)}` : ''}.
+          </div>
+        `}
+
+        <div class="goal-history-block">
+          <div class="goal-history-head">
+            <span>Riwayat Setoran (Sinkron Cashflow)</span>
+            <span class="tabular">${goal.history.length} transaksi</span>
+          </div>
+          ${goal.history.length ? `
+            <div class="goal-history-list">
+              ${goal.history.map((h) => `
+                <div class="goal-history-row">
+                  <div class="goal-history-row-left">
+                    <span class="goal-history-month">${escapeHtml(h.monthLabel)}</span>
+                    ${h.note ? `<span class="goal-history-note">${escapeHtml(h.note)}</span>` : ''}
+                  </div>
+                  <strong class="goal-history-amt tabular">+${escapeHtml(maskOverviewMoney(formatRp(h.amount)))}</strong>
+                </div>
+              `).join('')}
+            </div>
+          ` : `
+            <div class="goal-history-empty">
+              Belum ada setoran. Klik <strong>+ Setor</strong> di atas atau tambahkan alokasi kategori <strong>Target</strong> di menu Cashflow.
+            </div>
+          `}
+        </div>
+
+        ${!isActive ? `
+          <div class="sheet-footer">
+            <button type="button" class="btn-danger-soft" id="btn-delete-settled-goal" style="flex:1">Hapus dari Riwayat</button>
+          </div>
+        ` : ''}
+      </div>
+    `);
+
+    const editBtn = document.getElementById('btn-goal-edit');
+    if (editBtn) {
+      editBtn.addEventListener('click', () => openGoalEditorModal(goal.id, { returnToDetail: true }));
+    }
+
+    const depositBtn = document.getElementById('btn-goal-deposit');
+    if (depositBtn) {
+      depositBtn.addEventListener('click', () => openGoalDepositModal(goal.id));
+    }
+
+    const settleBtn = document.getElementById('btn-goal-settle');
+    if (settleBtn) {
+      settleBtn.addEventListener('click', () => openGoalSettleModal(goal.id));
+    }
+
+    const rdpuForm = document.getElementById('goal-rdpu-value-form');
+    if (rdpuForm) {
+      rdpuForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const rawInput = document.getElementById('g-rdpu-cur-val').value.trim();
+        const rawGoal = (state.financialGoals || []).find((g) => g.id === goal.id);
+        if (!rawGoal) return;
+        if (!rawInput) {
+          pushUndoSnapshot(`Reset Nilai RDPU ${rawGoal.name}`);
+          rawGoal.manualCurrentValue = null;
+          rawGoal.manualYieldDelta = 0;
+          saveState();
+          renderAll();
+          openGoalDetailModal(goal.id);
+          showToast('Nilai RDPU dikembalikan ke pokok setoran');
+          return;
+        }
+        const parsed = parseAmountExpression(rawInput);
+        if (isNaN(parsed) || parsed < 0) {
+          showToast('Format nominal Nilai Saat Ini tidak valid');
+          return;
+        }
+        pushUndoSnapshot(`Update Nilai RDPU ${rawGoal.name}`);
+        rawGoal.manualCurrentValue = Math.round(parsed);
+        rawGoal.manualYieldDelta = Math.round(parsed) - goal.principal;
+        saveState();
+        renderAll();
+        openGoalDetailModal(goal.id);
+        showToast(`Nilai Saat Ini "${rawGoal.name}" diperbarui`);
+      });
+    }
+
+    const delSettledBtn = document.getElementById('btn-delete-settled-goal');
+    if (delSettledBtn) {
+      delSettledBtn.addEventListener('click', () => {
+        pushUndoSnapshot(`Hapus Riwayat Target ${goal.name}`);
+        state.financialGoals = (state.financialGoals || []).filter((g) => g.id !== goal.id);
+        saveState();
+        closeModal();
+        renderAll();
+        showToast(`Riwayat "${goal.name}" dihapus`, {
+          actionLabel: 'Urungkan',
+          onAction: () => performUndo(),
+          duration: 3500
+        });
+      });
+    }
+  }
+
+  function openGoalDepositModal(goalId) {
+    const summary = computePortfolioSummary();
+    const goalsSum = summary.goalsSummary || computeFinancialGoalsSummary();
+    const goal = goalsSum.active.find((g) => g.id === goalId);
+    if (!goal) {
+      showToast('Target aktif tidak ditemukan');
+      return;
+    }
+    const realSisaKas = Math.max(0, Math.round(Number(summary.totalCashWithInitial) || 0));
+    const curMonth = findCurrentCalendarMonth();
+    const curMonthLabel = curMonth ? curMonth.label : 'Bulan Berjalan';
+    const suggestedRoutine = Math.min(realSisaKas, Math.max(0, goal.plan.routineDeposit || 0));
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">Setor ke ${escapeHtml(goal.name)}</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <form id="goal-deposit-form" class="form-stack">
+        <div class="goal-deposit-info-banner">
+          <span>Otomatis tercatat di pos <strong>Target</strong> bulan <strong>${escapeHtml(curMonthLabel)}</strong> (menu Cashflow) &amp; memotong Sisa Kas tanpa double counting.</span>
+        </div>
+
+        <div class="field">
+          <label for="gd-amount">Nominal Setoran (Rp)</label>
+          <div class="amount-input-row">
+            <input id="gd-amount" class="input-control tabular" type="text" inputmode="numeric"
+              placeholder="Contoh: 500000" value="" />
+            <div class="math-op-group">
+              <button type="button" class="math-op-btn is-plus" data-math-op="+" aria-label="Tambah (+)">+</button>
+              <button type="button" class="math-op-btn is-minus" data-math-op="-" aria-label="Kurang (-)">&minus;</button>
+            </div>
+          </div>
+          <div class="math-preview">
+            <span>Nominal disetor:</span>
+            <strong id="gd-amount-preview" class="tabular">Rp 0</strong>
+          </div>
+          <div class="alloc-limit-hint tabular">
+            Sisa Kas tersedia: <strong>${escapeHtml(formatRp(realSisaKas))}</strong>
+          </div>
+          <div class="quick-chips">
+            ${suggestedRoutine > 0 ? `<button type="button" class="quick-chip" data-gd-set="${suggestedRoutine}">Rutin (${escapeHtml(formatRpCompact(suggestedRoutine))})</button>` : ''}
+            <button type="button" class="quick-chip" data-gd-add="100000">+100rb</button>
+            <button type="button" class="quick-chip" data-gd-add="250000">+250rb</button>
+            <button type="button" class="quick-chip" data-gd-add="500000">+500rb</button>
+            <button type="button" class="quick-chip" data-gd-add="1000000">+1jt</button>
+            <button type="button" class="quick-chip is-max" data-gd-set="${realSisaKas}">Maks</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="gd-note">Catatan (opsional)</label>
+          <input id="gd-note" class="input-control" type="text" placeholder="Misal: setoran minggu ke-2" />
+        </div>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn-secondary" id="btn-gd-back">Kembali</button>
+          <button type="submit" class="btn-primary is-cat-goal" ${realSisaKas <= 0 ? 'disabled' : ''}>Simpan Setoran</button>
+        </div>
+      </form>
+    `);
+
+    const amountEl = document.getElementById('gd-amount');
+    const previewEl = document.getElementById('gd-amount-preview');
+    const noteEl = document.getElementById('gd-note');
+
+    const updatePreview = () => {
+      const val = parseAmountExpression(amountEl.value);
+      if (isNaN(val)) {
+        previewEl.textContent = 'Format angka tidak valid';
+        previewEl.style.color = 'var(--danger)';
+      } else if (val > realSisaKas) {
+        previewEl.textContent = `${formatRp(val)} (Melebihi Sisa Kas ${formatRp(realSisaKas)})`;
+        previewEl.style.color = 'var(--danger)';
+      } else {
+        previewEl.textContent = formatRp(Math.max(0, val));
+        previewEl.style.color = '#7C3AED';
+      }
+    };
+
+    amountEl.addEventListener('input', updatePreview);
+    bindMathOpButtons(amountEl, updatePreview);
+
+    document.querySelectorAll('[data-gd-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cur = parseAmountExpression(amountEl.value);
+        const base = isNaN(cur) ? 0 : cur;
+        amountEl.value = String(base + Number(btn.dataset.gdAdd));
+        updatePreview();
+      });
+    });
+
+    document.querySelectorAll('[data-gd-set]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        amountEl.value = btn.dataset.gdSet;
+        updatePreview();
+      });
+    });
+
+    document.getElementById('btn-gd-back').addEventListener('click', () => openGoalDetailModal(goal.id));
+
+    document.getElementById('goal-deposit-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = parseAmountExpression(amountEl.value);
+      if (isNaN(val) || val <= 0) {
+        showToast('Masukkan nominal setoran yang valid');
+        amountEl.focus();
+        return;
+      }
+      const res = depositToGoalInCurrentMonth(goal.id, val, noteEl.value);
+      if (!res.ok) {
+        showToast(res.error || 'Gagal menyimpan setoran');
+        return;
+      }
+      openGoalDetailModal(goal.id);
+      showToast(`Setor ${formatRp(res.amount)} ke "${goal.name}" (${res.monthLabel})`, {
+        actionLabel: 'Urungkan',
+        onAction: () => performUndo(),
+        duration: 3500
+      });
+    });
+
+    setTimeout(() => amountEl.focus(), 60);
+  }
+
+  function openGoalSettleModal(goalId) {
+    const goalsSum = computeFinancialGoalsSummary();
+    const goal = goalsSum.active.find((g) => g.id === goalId);
+    if (!goal) {
+      showToast('Target aktif tidak ditemukan');
+      return;
+    }
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">Cairkan / Selesaikan Target</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="goal-settle-wrap">
+        <div class="goal-settle-summary">
+          <span>Saldo terkumpul <strong>${escapeHtml(goal.name)}</strong>:</span>
+          <strong class="tabular">${escapeHtml(formatRp(goal.currentValue))}</strong>
+        </div>
+        <p class="goal-settle-prompt">Pilih perlakuan dana untuk menutup target ini:</p>
+
+        <button type="button" class="goal-settle-option is-spent" id="btn-settle-spent">
+          <div class="goal-settle-opt-title">Gunakan Dana (Selesai)</div>
+          <div class="goal-settle-opt-desc">Pindahkan target ke riwayat selesai dan keluarkan <strong>${escapeHtml(formatRp(goal.currentValue))}</strong> dari <strong>Total Aset</strong> (uang sudah dibelanjakan untuk tujuan ini).</div>
+        </button>
+
+        <button type="button" class="goal-settle-option is-return" id="btn-settle-return">
+          <div class="goal-settle-opt-title">Kembalikan ke Sisa Kas</div>
+          <div class="goal-settle-opt-desc">Kembalikan <strong>${escapeHtml(formatRp(goal.currentValue))}</strong> ke <strong>Sisa Kas</strong>. Total Aset tetap sama, target ditutup/dibatalkan.</div>
+        </button>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn-secondary" id="btn-settle-back" style="flex:1">Batal</button>
+        </div>
+      </div>
+    `);
+
+    const applySettle = (mode) => {
+      const rawGoal = (state.financialGoals || []).find((g) => g.id === goal.id);
+      if (!rawGoal) return;
+      pushUndoSnapshot(`${mode === 'spent' ? 'Selesaikan' : 'Kembalikan'} Target ${rawGoal.name}`);
+      rawGoal.status = mode === 'spent' ? 'completed' : 'returned';
+      rawGoal.settledMode = mode;
+      rawGoal.settledAmount = goal.currentValue;
+      rawGoal.settledAt = new Date().toISOString();
+      saveState();
+      closeModal();
+      renderAll();
+      showToast(
+        mode === 'spent'
+          ? `Target "${rawGoal.name}" selesai & dana dikeluarkan dari Total Aset`
+          : `Saldo "${rawGoal.name}" (${formatRp(goal.currentValue)}) dikembalikan ke Sisa Kas`,
+        {
+          actionLabel: 'Urungkan',
+          onAction: () => performUndo(),
+          duration: 4000
+        }
+      );
+    };
+
+    document.getElementById('btn-settle-spent').addEventListener('click', () => applySettle('spent'));
+    document.getElementById('btn-settle-return').addEventListener('click', () => applySettle('return_cash'));
+    document.getElementById('btn-settle-back').addEventListener('click', () => openGoalDetailModal(goal.id));
+  }
+
+  function openGoalHistoryModal() {
+    const goalsSum = computeFinancialGoalsSummary();
+    const list = goalsSum.history || [];
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <h3 class="sheet-title">Riwayat Target Keuangan</h3>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="goal-history-modal-list">
+        ${list.length ? list.map((g) => {
+          const isReturned = g.settledMode === 'return_cash' || g.status === 'returned';
+          const dt = g.settledAt ? new Date(g.settledAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+          return `
+            <div class="goal-history-card" role="button" tabindex="0" data-action="open-goal-detail" data-goal-id="${escapeHtml(g.id)}">
+              <div class="goal-history-card-top">
+                <span class="goal-card-name">${escapeHtml(g.name)}</span>
+                <span class="goal-inst-badge ${g.instrument === 'rdpu' ? 'is-rdpu' : 'is-cash'}">${g.instrument === 'rdpu' ? 'RDPU' : 'Cash'}</span>
+              </div>
+              <div class="goal-history-card-mid tabular">
+                <strong>${escapeHtml(maskOverviewMoney(formatRp(g.currentValue)))}</strong>
+                <span>/ ${escapeHtml(maskOverviewMoney(formatRp(g.targetAmount)))}</span>
+              </div>
+              <div class="goal-history-card-foot">
+                <span class="goal-settled-badge ${isReturned ? 'is-returned' : ''}">${isReturned ? 'Dikembalikan ke Sisa Kas' : 'Selesai · Dana Digunakan'}</span>
+                <span class="goal-history-date">${escapeHtml(dt)}</span>
+              </div>
+            </div>
+          `;
+        }).join('') : '<div class="goal-history-empty">Belum ada riwayat target yang selesai.</div>'}
+      </div>
+    `);
+  }
+
+  function openItemEditor(monthId, section, itemId = null, editorOpts = {}) {
     const isInitialAsset = monthId === INITIAL_ASSETS_TAB_ID;
     const month = isInitialAsset ? null : state.months.find((m) => m.id === monthId);
     if (!isInitialAsset && !month) return;
@@ -7834,14 +9128,18 @@
 
     const initialType = isInitialAsset
       ? (existing && existing.type === 'emergency' ? 'emergency' : 'investment')
-      : (existing ? (existing.type || 'expense') : 'expense');
+      : (existing ? (existing.type || 'expense') : (editorOpts && editorOpts.initialType ? editorOpts.initialType : 'expense'));
     const initialAmount = existing ? String(existing.amount) : '';
     const initialName = existing ? (existing.name || '') : '';
+    const initialGoalId = existing && existing.goalId
+      ? existing.goalId
+      : (editorOpts && editorOpts.initialGoalId ? editorOpts.initialGoalId : null);
 
     const getNamePlaceholder = (type) => {
       if (!isAlloc) return 'Contoh: Gaji Bulanan, Bonus, Side';
       if (type === 'emergency') return 'Ketik nama pos dana darurat kustom...';
       if (type === 'investment') return 'Ketik nama pos investasi kustom...';
+      if (type === 'goal') return 'Pilih target aktif di atas...';
       return 'Contoh: Biaya Hidup, Tempat Tinggal, Lifestyle & Hobi';
     };
 
@@ -7849,6 +9147,7 @@
       if (!isAlloc) return 'btn-primary';
       if (type === 'investment') return 'btn-primary is-cat-investment';
       if (type === 'emergency') return 'btn-primary is-cat-emergency';
+      if (type === 'goal') return 'btn-primary is-cat-goal';
       return 'btn-primary is-cat-expense';
     };
 
@@ -7862,7 +9161,7 @@
         ${isAlloc ? `
           <div class="field">
             <label>${isInitialAsset ? 'Kategori Aset' : 'Kategori Alokasi'}</label>
-            <div class="segmented" id="f-type-group">
+            <div class="segmented ${isInitialAsset ? 'is-two-col' : 'is-grid-2x2'}" id="f-type-group">
               ${isInitialAsset ? `
                 <button type="button" class="seg-btn ${initialType === 'investment' ? 'active' : ''}" data-type-val="investment">Investasi</button>
                 <button type="button" class="seg-btn ${initialType === 'emergency' ? 'active' : ''}" data-type-val="emergency">Dana Darurat</button>
@@ -7870,6 +9169,7 @@
                 <button type="button" class="seg-btn ${initialType === 'expense' ? 'active' : ''}" data-type-val="expense">Pengeluaran</button>
                 <button type="button" class="seg-btn ${initialType === 'emergency' ? 'active' : ''}" data-type-val="emergency">Dana Darurat</button>
                 <button type="button" class="seg-btn ${initialType === 'investment' ? 'active' : ''}" data-type-val="investment">Investasi</button>
+                <button type="button" class="seg-btn ${initialType === 'goal' ? 'active' : ''}" data-type-val="goal">Target</button>
               `}
             </div>
             <input type="hidden" id="f-type" value="${escapeHtml(initialType)}" />
@@ -7938,11 +9238,17 @@
     const typeInput = document.getElementById('f-type');
 
     let selectedPreset = null; // preset string, '__other__', or null
+    let selectedGoalId = initialGoalId;
+
+    const getActiveGoals = () => (Array.isArray(state.financialGoals) ? state.financialGoals : []).filter((g) => g && g.status === 'active');
 
     const syncPresetChipsUi = () => {
       if (!presetsWrap) return;
       presetsWrap.querySelectorAll('[data-preset-val]').forEach((chip) => {
         chip.classList.toggle('active', chip.dataset.presetVal === selectedPreset);
+      });
+      presetsWrap.querySelectorAll('[data-goal-pick-id]').forEach((chip) => {
+        chip.classList.toggle('active', chip.dataset.goalPickId === selectedGoalId);
       });
     };
 
@@ -7950,9 +9256,59 @@
       ALL_ALLOC_PRESET_NAMES.some((p) => p.toLowerCase() === val.toLowerCase()) || isEmergencyIdrName(val)
     );
 
+    const renderGoalChips = () => {
+      if (!presetsWrap) return;
+      const activeGoals = getActiveGoals();
+      presetsWrap.classList.remove('is-emergency');
+      presetsWrap.classList.add('is-goal');
+
+      if (!activeGoals.length) {
+        presetsWrap.innerHTML = `
+          <div class="goal-picker-empty">
+            <span>Belum ada target keuangan aktif.</span>
+            <button type="button" class="btn-add-goal-shortcut" id="btn-shortcut-new-goal">+ Buat Target Baru</button>
+          </div>
+        `;
+        const shortcutBtn = document.getElementById('btn-shortcut-new-goal');
+        if (shortcutBtn) {
+          shortcutBtn.addEventListener('click', () => {
+            openGoalEditorModal(null, { returnToCashflowMonthId: monthId });
+          });
+        }
+        return;
+      }
+
+      presetsWrap.innerHTML = [
+        ...activeGoals.map((g) => `
+          <button type="button" class="preset-chip goal-pick-chip" data-goal-pick-id="${escapeHtml(g.id)}" data-goal-pick-name="${escapeHtml(g.name)}">
+            <span>${escapeHtml(g.name)}</span>
+            <span class="goal-pick-inst">${g.instrument === 'rdpu' ? 'RDPU' : 'Cash'}</span>
+          </button>
+        `),
+        '<button type="button" class="preset-chip goal-pick-new" id="btn-shortcut-new-goal">+ Target Baru</button>'
+      ].join('');
+
+      presetsWrap.querySelectorAll('[data-goal-pick-id]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          selectedGoalId = chip.dataset.goalPickId;
+          nameInput.value = chip.dataset.goalPickName || '';
+          nameInput.hidden = true;
+          syncPresetChipsUi();
+        });
+      });
+
+      const shortcutBtn = document.getElementById('btn-shortcut-new-goal');
+      if (shortcutBtn) {
+        shortcutBtn.addEventListener('click', () => {
+          openGoalEditorModal(null, { returnToCashflowMonthId: monthId });
+        });
+      }
+    };
+
     const renderPresetChipsForType = (type) => {
       if (!presetsWrap) return;
       const presets = ALLOC_NAME_PRESETS[type] || [];
+      presetsWrap.classList.remove('is-goal');
       presetsWrap.classList.toggle('is-emergency', type === 'emergency');
       presetsWrap.innerHTML = [
         ...presets.map((preset) => `<button type="button" class="preset-chip" data-preset-val="${escapeHtml(preset)}">${escapeHtml(preset)}</button>`),
@@ -7984,6 +9340,34 @@
       if (submitBtn) submitBtn.className = getSubmitBtnClass(type);
       nameInput.placeholder = getNamePlaceholder(type);
 
+      if (type === 'goal') {
+        selectedPreset = null;
+        renderGoalChips();
+        if (presetsWrap) presetsWrap.hidden = false;
+        nameInput.classList.add('preset-custom-input');
+        const activeGoals = getActiveGoals();
+        const trimmed = nameInput.value.trim();
+        let matchedGoal = selectedGoalId ? activeGoals.find((g) => g.id === selectedGoalId) : null;
+        if (!matchedGoal && trimmed) {
+          matchedGoal = activeGoals.find((g) => g.name.trim().toLowerCase() === trimmed.toLowerCase()) || null;
+        }
+        if (matchedGoal) {
+          selectedGoalId = matchedGoal.id;
+          nameInput.value = matchedGoal.name;
+          nameInput.hidden = true;
+        } else if (existing && isGoalType(existing.type) && trimmed && isInitial) {
+          // Editing an allocation linked to a previously settled goal
+          nameInput.hidden = false;
+        } else {
+          selectedGoalId = null;
+          if (!isInitial) nameInput.value = '';
+          nameInput.hidden = true;
+        }
+        syncPresetChipsUi();
+        return;
+      }
+
+      if (presetsWrap) presetsWrap.classList.remove('is-goal');
       const presets = ALLOC_NAME_PRESETS[type];
       if (presets && presets.length) {
         renderPresetChipsForType(type);
@@ -8009,10 +9393,11 @@
       } else {
         if (presetsWrap) presetsWrap.hidden = true;
         nameInput.classList.remove('preset-custom-input');
-        if (!isInitial && selectedPreset && selectedPreset !== '__other__') {
+        if (!isInitial && (selectedPreset && selectedPreset !== '__other__' || selectedGoalId)) {
           nameInput.value = '';
         }
         selectedPreset = null;
+        selectedGoalId = null;
         nameInput.hidden = false;
       }
     };
@@ -8076,7 +9461,8 @@
         const typeLabelMap = {
           investment: 'Investasi',
           emergency: 'Dana Darurat',
-          expense: 'Pengeluaran'
+          expense: 'Pengeluaran',
+          goal: 'Target'
         };
         const trashRec = isInitialAsset
           ? addToTrash({
@@ -8131,17 +9517,25 @@
         ? (currentType === 'emergency' ? 'emergency' : 'investment')
         : currentType;
       const hasPresets = Boolean(isAlloc && safeType && ALLOC_NAME_PRESETS[safeType]);
-      const name = (hasPresets && selectedPreset && selectedPreset !== '__other__')
-        ? selectedPreset
-        : nameInput.value.trim();
+      const activeGoals = getActiveGoals();
+      const pickedGoal = safeType === 'goal'
+        ? (activeGoals.find((g) => g.id === selectedGoalId) || null)
+        : null;
+      const name = safeType === 'goal'
+        ? (pickedGoal ? pickedGoal.name : nameInput.value.trim())
+        : ((hasPresets && selectedPreset && selectedPreset !== '__other__')
+          ? selectedPreset
+          : nameInput.value.trim());
       const amount = parseAmountExpression(amountInput.value);
       const note = document.getElementById('f-note').value.trim();
       if (!name) {
-        const emptyMsg = safeType === 'investment'
-          ? 'Pilih atau isi nama pos investasi terlebih dahulu'
-          : (safeType === 'emergency'
-            ? 'Pilih atau isi nama pos dana darurat terlebih dahulu'
-            : 'Nama pos wajib diisi');
+        const emptyMsg = safeType === 'goal'
+          ? 'Pilih target aktif terlebih dahulu (atau buat target baru)'
+          : (safeType === 'investment'
+            ? 'Pilih atau isi nama pos investasi terlebih dahulu'
+            : (safeType === 'emergency'
+              ? 'Pilih atau isi nama pos dana darurat terlebih dahulu'
+              : 'Nama pos wajib diisi'));
         showToast(emptyMsg);
         if (!nameInput.hidden) nameInput.focus();
         return;
@@ -8167,11 +9561,23 @@
         existing.name = name;
         existing.amount = amount;
         existing.note = note;
-        if (isAlloc) existing.type = safeType;
+        if (isAlloc) {
+          existing.type = safeType;
+          if (safeType === 'goal') {
+            if (pickedGoal) existing.goalId = pickedGoal.id;
+          } else {
+            delete existing.goalId;
+          }
+        }
         showToast(isInitialAsset ? 'Aset awal diperbarui' : 'Pos diperbarui');
       } else {
         const newItem = { id: uid(), name, amount, note };
-        if (isAlloc) newItem.type = safeType;
+        if (isAlloc) {
+          newItem.type = safeType;
+          if (safeType === 'goal' && pickedGoal) {
+            newItem.goalId = pickedGoal.id;
+          }
+        }
         targetList.push(newItem);
         showToast(isInitialAsset ? 'Aset awal ditambahkan' : 'Pos baru ditambahkan');
       }
@@ -8729,6 +10135,7 @@
       exportedAt: new Date().toISOString(),
       initialAssets: state.initialAssets,
       months: state.months,
+      financialGoals: state.financialGoals || [],
       equitySnapshots: state.equitySnapshots || {}
     };
     downloadFile('my-cashflow-backup.json', JSON.stringify(payload, null, 2), 'application/json');
@@ -8770,6 +10177,7 @@
         pushUndoSnapshot('Import JSON');
         state.months = parsed.months;
         state.initialAssets = normalizeInitialAssets(parsed.initialAssets);
+        state.financialGoals = normalizeFinancialGoals(parsed.financialGoals);
         if (parsed.equitySnapshots && typeof parsed.equitySnapshots === 'object') {
           state.equitySnapshots = normalizeEquitySnapshots(parsed.equitySnapshots);
           saveEquitySnapshots();
@@ -9145,6 +10553,7 @@
           pushUndoSnapshot('Hapus Semua Data');
           state.months = createSeedData();
           state.initialAssets = createDefaultInitialAssets();
+          state.financialGoals = [];
           state.equitySnapshots = {};
           try {
             localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
@@ -9182,6 +10591,7 @@
           pushUndoSnapshot('Reset ke Data Contoh');
           state.months = createSampleSeedData();
           state.initialAssets = createDefaultInitialAssets();
+          state.financialGoals = [];
           state.selectedMonthId = state.months[0].id;
           state.selectedChartIdx = state.months.length - 1;
           state.sim.customInitial = null;
@@ -9277,6 +10687,13 @@
         if (assetName && window.AssetDetailUI) {
           navigateToAssetDetail(assetName);
         }
+      } else if (action === 'add-goal') {
+        openGoalEditorModal(null);
+      } else if (action === 'open-goal-detail') {
+        const gId = actionEl.dataset.goalId;
+        if (gId) openGoalDetailModal(gId);
+      } else if (action === 'open-goal-history') {
+        openGoalHistoryModal();
       } else if (action === 'sync-cloud-now') {
         if (state.auth.user) {
           if (pendingCloudSync) {
@@ -9492,7 +10909,7 @@
       });
       (Array.isArray(currentMonthObj.allocations) ? currentMonthObj.allocations : []).forEach((a) => {
         const amt = Number(a.amount) || 0;
-        if (!isInvestmentType(a.type) && amt > 0) {
+        if (!isInvestmentType(a.type) && !isGoalType(a.type) && amt > 0) {
           const key = String(a.name || 'Pengeluaran Tetap').trim();
           catTotals.set(key, (catTotals.get(key) || 0) + amt);
           fixedExpenses.push({ name: key, amount: Math.round(amt) });
