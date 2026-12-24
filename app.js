@@ -13551,7 +13551,8 @@
             } catch (err) {}
             renderAll();
           } else if (stepId === 'analytics-calendar') {
-            navigateToTab('analytics');
+            state.cashflowPanel = 'calendar';
+            navigateToTab('cashflow');
           } else if (stepId === 'ai-assistant') {
             navigateToTab('ai');
           }

@@ -11874,9 +11874,7 @@ button, input, select {
 .gf-ob-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.26);
-  backdrop-filter: blur(2.5px);
-  -webkit-backdrop-filter: blur(2.5px);
+  background: rgba(15, 23, 42, 0.14);
   pointer-events: auto;
 }
 
