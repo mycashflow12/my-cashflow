@@ -1323,22 +1323,43 @@ button, input, select {
    Compounding Asset Simulation Card (CAGR)
    ========================================================================== */
 
-.sim-title-group {
-  display: inline-flex;
-  flex-wrap: wrap;
+.sim-header {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  flex-wrap: nowrap;
+  margin-bottom: 10px;
+}
+
+.sim-title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sim-title svg {
+  flex-shrink: 0;
+}
+
+.sim-title span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sim-reset-btn {
   border: 1px solid #DBEAFE;
   background: #EFF6FF;
   color: var(--blue-primary);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 2.5px 9px;
+  padding: 2.5px 8px;
   border-radius: var(--radius-full);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
@@ -1347,38 +1368,45 @@ button, input, select {
   border-color: #93C5FD;
 }
 
-.sim-controls-grid {
+.sim-controls-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sim-money-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  margin-bottom: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .sim-control-box {
   background: #F8FAFC;
   border: 1px solid rgba(226, 232, 240, 0.9);
-  border-radius: 12px;
-  padding: 10px 12px;
+  border-radius: 11px;
+  padding: 7.5px 9.5px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .sim-control-label {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   color: #475569;
+  line-height: 1.2;
 }
 
 .sim-money-field {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   background: #FFFFFF;
   border: 1px solid #E2E8F0;
-  border-radius: 9px;
-  padding: 6.5px 10px;
+  border-radius: 8px;
+  padding: 5px 8px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -1388,10 +1416,11 @@ button, input, select {
 }
 
 .sim-money-prefix {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   color: #64748B;
   user-select: none;
+  flex-shrink: 0;
 }
 
 .sim-money-input {
@@ -1400,16 +1429,31 @@ button, input, select {
   background: transparent;
   width: 100%;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: clamp(12px, 3.3vw, 13.5px);
   font-weight: 700;
   color: #0F172A;
   padding: 0;
 }
 
-.sim-control-hint {
-  font-size: 10.5px;
-  color: #94A3B8;
-  line-height: 1.2;
+.sim-sliders-box {
+  background: #F8FAFC;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 11px;
+  padding: 8px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sim-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sim-slider-row + .sim-slider-row {
+  padding-top: 7px;
+  border-top: 1px solid rgba(226, 232, 240, 0.78);
 }
 
 .sim-slider-top {
@@ -1426,9 +1470,9 @@ button, input, select {
   background: #EFF6FF;
   border: 1px solid #BFDBFE;
   color: #1D4ED8;
-  border-radius: 8px;
-  padding: 2.5px 8px;
-  font-size: 11px;
+  border-radius: 7px;
+  padding: 2px 7px;
+  font-size: 10.5px;
   font-weight: 700;
   transition: box-shadow 0.15s ease, border-color 0.15s ease;
 }
@@ -1453,9 +1497,9 @@ button, input, select {
   border: 0;
   outline: none;
   background: transparent;
-  width: 42px;
+  width: 38px;
   text-align: right;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 800;
   color: inherit;
   padding: 0;
@@ -1468,7 +1512,7 @@ button, input, select {
   height: 6px;
   border-radius: 999px;
   outline: none;
-  margin: 6px 0 2px;
+  margin: 4px 0 1px;
   cursor: pointer;
   background: linear-gradient(90deg, var(--blue-primary) 0%, var(--blue-primary) var(--pct, 31%), #E2E8F0 var(--pct, 31%), #E2E8F0 100%);
 }
@@ -1516,89 +1560,197 @@ button, input, select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 9.5px;
+  line-height: 1.1;
   color: #94A3B8;
   font-weight: 500;
 }
 
-.sim-summary-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.sim-sum-card {
-  background: #F8FAFC;
-  border: 1px solid rgba(226, 232, 240, 0.9);
+.sim-summary-box {
+  background: linear-gradient(135deg, #FFFFFF 0%, #F0FDF4 100%);
+  border: 1px solid #A7F3D0;
   border-radius: 12px;
-  padding: 11px 13px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 4px;
+  gap: 8px;
+  margin-bottom: 10px;
+  box-shadow: 0 1px 3px rgba(16, 185, 129, 0.06);
+}
+
+.sim-summary-top {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5px;
   min-width: 0;
 }
 
-.sim-sum-card.is-profit {
-  background: rgba(236, 253, 245, 0.55);
-  border-color: #A7F3D0;
+.sim-summary-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
 }
 
-.sim-sum-card.is-final {
-  background: linear-gradient(135deg, #FFFFFF 0%, #F0FDF4 100%);
-  border-color: #6EE7B7;
-  box-shadow: 0 1px 3px rgba(16, 185, 129, 0.08);
+.sim-sum-hero-val {
+  font-size: clamp(18px, 5vw, 22px);
+  font-weight: 800;
+  color: #0F172A;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.sim-sum-hero-val.is-long {
+  font-size: clamp(15.5px, 4.3vw, 19px);
+}
+
+.sim-sum-hero-val.is-xlong {
+  font-size: clamp(14px, 3.8vw, 17px);
+}
+
+.sim-sum-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.sim-summary-bottom {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(16, 185, 129, 0.2);
+}
+
+.sim-sum-col {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5px;
+  min-width: 0;
 }
 
 .sim-sum-label {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   color: #64748B;
+  line-height: 1.2;
 }
 
-.sim-sum-card.is-profit .sim-sum-label,
-.sim-sum-card.is-final .sim-sum-label {
+.sim-sum-label.is-final-lbl {
   color: #047857;
 }
 
 .sim-sum-val {
-  font-size: 16.5px;
+  font-size: clamp(12px, 3.3vw, 15px);
   font-weight: 800;
   color: #0F172A;
   letter-spacing: -0.025em;
+  line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .sim-sum-val.is-long {
-  font-size: 14.5px;
+  font-size: clamp(11px, 2.95vw, 14px);
+}
+
+.sim-sum-val.is-xlong {
+  font-size: clamp(10px, 2.65vw, 12.8px);
 }
 
 .sim-sum-val.is-emerald {
   color: #059669;
 }
 
-.sim-sum-val.is-final-val {
-  color: #0F172A;
+.sim-chart-stage {
+  position: relative;
 }
 
-.sim-sum-sub {
+.sim-chart-legend {
+  margin-bottom: 4px;
+  justify-content: flex-start;
+  gap: 4px 14px;
   font-size: 11px;
-  color: #64748B;
-  font-weight: 500;
 }
 
-.sim-sum-badge {
+.sim-chart-tooltip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  pointer-events: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px 10px;
+  padding: 5.5px 9.5px;
+  border-radius: 9px;
+  background: rgba(236, 253, 245, 0.96);
+  border: 1px solid #A7F3D0;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  font-size: 11px;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-2px);
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+}
+
+.sim-chart-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.sim-tooltip-head {
   display: inline-flex;
-  align-self: flex-start;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: rgba(16, 185, 129, 0.14);
-  color: #047857;
-  font-size: 10.5px;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.sim-tooltip-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 9px;
+}
+
+.sim-tooltip-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.sim-tooltip-item strong {
+  font-size: 11.5px;
   font-weight: 700;
+}
+
+.sim-tooltip-item strong.is-blue-slate {
+  color: #334155;
+}
+
+.sim-tooltip-item strong.is-emerald {
+  color: #059669;
+}
+
+.sim-tooltip-item strong.is-emerald-deep {
+  color: #047857;
 }
 
 /* Quick Month List in Overview */
@@ -3774,14 +3926,12 @@ button, input, select {
     display: inline-block;
   }
 
-  .sim-controls-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+  .sim-money-grid {
+    gap: 10px;
   }
 
-  .sim-summary-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
+  .sim-summary-box {
+    padding: 11px 14px;
   }
 
   .analytics-kpis {
@@ -3952,16 +4102,20 @@ button, input, select {
 }
 
 @media (min-width: 1040px) {
-  .sim-controls-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  .sim-sliders-box {
+    padding: 10px 14px;
+  }
+
+  .sim-sum-hero-val {
+    font-size: 23px;
   }
 
   .sim-sum-val {
-    font-size: 18px;
+    font-size: 16px;
   }
 
   .sim-sum-val.is-long {
-    font-size: 15.5px;
+    font-size: 14.5px;
   }
 }
 
