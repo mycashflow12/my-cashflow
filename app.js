@@ -158,6 +158,7 @@
       saveRateTargetPct: 20,       // editable target % (1-100)
       runwayTargetMonths: 6,       // editable runway target in months (1-36)
       selectedExpenseSlice: null,
+      showAllExpenseCategories: false,
       selectedPortfolioSlice: null,
       calendarYear: new Date().getFullYear(),
       calendarMonth: new Date().getMonth() + 1,
@@ -2018,6 +2019,43 @@
     'Makanan', 'Minuman', 'Bensin', 'Transport', 'Belanja',
     'Kecantikan', 'Pendidikan', 'Tagihan', 'Hiburan', 'Kesehatan', 'Lainnya'
   ];
+
+  const DAILY_CATEGORY_LOOKUP = new Map(
+    DAILY_CATEGORIES.map((c) => [c.toLowerCase(), c])
+  );
+
+  function normalizeDailyExpenseCategory(rawCategory, opts = {}) {
+    const strict = Boolean(opts.strict);
+    const fallbackText = String(opts.fallbackText || '').trim();
+    const raw = String(rawCategory || '').trim();
+    if (!raw && !fallbackText) return 'Lainnya';
+
+    const matchCanonical = (text) => {
+      const s = String(text || '').trim();
+      if (!s) return null;
+      const low = s.toLowerCase().replace(/\s+/g, ' ');
+      const exact = DAILY_CATEGORY_LOOKUP.get(low);
+      if (exact) return exact;
+
+      if (/makan\s*(?:&|dan|\/)\s*minum|food\s*(?:&|and|\/)\s*beverage|\bf&b\b/i.test(low)) return 'Makanan';
+      if (/\b(bensin|bbm|pertamax|pertalite|pertamina|solar|spbu|shell|fuel|dexlite)\b/i.test(low)) return 'Bensin';
+      if (/\b(minum|minuman|kopi|coffee|teh|tea|boba|jus|juice|cafe|kafe|starbucks|kenangan|janji\s*jiwa|fore|matcha|es\s*teh|es\s*jeruk|air\s*mineral|galon|beverage|drink)\b/i.test(low)) return 'Minuman';
+      if (/\b(makan|makanan|food|kuliner|sarapan|lunch|dinner|breakfast|jajan|snack|camilan|sate|bakso|mie|mi\s*ayam|nasi|ayam|bebek|ikan|soto|rawon|pecel|warteg|padang|restoran|resto|warung|burger|pizza|ramen|sushi|roti|kue|martabak|seblak|gado|ketoprak|siomay|batagor|gorengan|gofood|grabfood|shopeefood)\b/i.test(low)) return 'Makanan';
+      if (/\b(transport|transportasi|transportation|ojol|ojek|gojek|grab|maxim|taksi|taxi|bluebird|parkir|tol|etoll|e-toll|krl|mrt|lrt|kereta|commuter|transjakarta|busway|bus|angkot|pesawat|travel|ongkir|pengiriman|kurir|servis|service\s*motor|cuci\s*motor|cuci\s*mobil)\b/i.test(low)) return 'Transport';
+      if (/\b(kecantikan|skincare|kosmetik|cosmetic|beauty|salon|barbershop|potong\s*rambut|cukur|parfum|makeup|perawatan|bodycare|haircare|sunscreen|serum|facial)\b/i.test(low)) return 'Kecantikan';
+      if (/\b(pendidikan|education|buku|kursus|course|les|kuliah|sekolah|spp|seminar|workshop|bootcamp|alat\s*tulis|atk|ebook|e-book|pelatihan)\b/i.test(low)) return 'Pendidikan';
+      if (/\b(tagihan|utilitas|utilities|bill|bills|listrik|pln|token|pdam|internet|wifi|indihome|biznet|pulsa|paket\s*data|kuota|bpjs|asuransi|cicilan|sewa|kos|kost|kontrakan|ipl|pajak|langganan|subscription|icloud|google\s*one)\b/i.test(low)) return 'Tagihan';
+      if (/\b(kesehatan|health|medical|obat|apotek|dokter|rumah\s*sakit|klinik|vitamin|suplemen|lab|checkup|gigi|dentist|kacamata|halodoc)\b/i.test(low)) return 'Kesehatan';
+      if (/\b(hiburan|entertainment|nonton|bioskop|cinema|xxi|cgv|netflix|spotify|youtube|game|gaming|steam|konser|liburan|wisata|rekreasi|hobi|hobby|olahraga|gym|futsal|badminton|karaoke|billiard)\b/i.test(low)) return 'Hiburan';
+      if (/\b(belanja|shopping|groceries|sembako|minimarket|supermarket|indomaret|alfamart|alfamidi|superindo|hypermart|tokopedia|shopee|lazada|blibli|pakaian|baju|celana|sepatu|sandal|tas|elektronik|gadget|kebutuhan\s*rumah|rumah\s*tangga|perlengkapan|sabun|shampo|detergen|tisu)\b/i.test(low)) return 'Belanja';
+      if (/^(lain-lain|lainnya|other|others|misc|miscellaneous|umum|pengeluaran|expense)$/i.test(low)) return 'Lainnya';
+      return null;
+    };
+
+    const matched = matchCanonical(raw) || matchCanonical(fallbackText);
+    if (matched) return matched;
+    return strict ? 'Lainnya' : (raw || 'Lainnya');
+  }
 
   function getDailyCategoryColor(category) {
     const low = (category || '').toLowerCase();
@@ -6469,7 +6507,7 @@
     const currentVal = isRunway
       ? state.analytics.runwayTargetMonths
       : state.analytics.saveRateTargetPct;
-    const title = isRunway ? 'Target Runway Dana Darurat' : 'Target Rasio Investasi & Tabungan';
+    const title = isRunway ? 'Target Runway Dana Darurat' : 'Target Rasio Surplus / Saving Rate';
     const label = isRunway ? 'Target ideal (bulan pengeluaran)' : 'Target persentase dari income (%)';
     const unit = isRunway ? 'bln' : '%';
     const presets = isRunway ? [3, 6, 9, 12] : [10, 20, 30, 50];
@@ -6706,7 +6744,7 @@
         const amt = Math.round(Number(d && d.amount) || 0);
         if (amt <= 0) return;
         const iso = extractCalendarIsoDate(d.date, fallbackIso);
-        const cat = String(d.category || 'Lainnya').trim() || 'Lainnya';
+        const cat = normalizeDailyExpenseCategory(d.category, { fallbackText: d.note });
         const rawNote = String(d.note || '').trim();
         addTx(iso, {
           id: d.id || uid(),
@@ -6951,6 +6989,7 @@
     // MoM comparison from latest 2 recorded months
     const currPt = allSeries.length >= 1 ? allSeries[allSeries.length - 1] : null;
     const prevPt = allSeries.length >= 2 ? allSeries[allSeries.length - 2] : null;
+    const showMoM = allSeries.length >= 2;
     const momIncome = computeMoMIndicator(currPt ? currPt.income : 0, prevPt ? prevPt.income : null, { invertGood: false });
     const momInvest = computeMoMIndicator(currPt ? currPt.investedOnly : 0, prevPt ? prevPt.investedOnly : null, { invertGood: false });
     const momExpense = computeMoMIndicator(currPt ? currPt.expenses : 0, prevPt ? prevPt.expenses : null, { invertGood: true });
@@ -7023,7 +7062,7 @@
       (Array.isArray(m.dailyExpenses) ? m.dailyExpenses : []).forEach((d) => {
         const amt = Number(d.amount) || 0;
         if (amt <= 0) return;
-        const cat = String(d.category || 'Lainnya').trim() || 'Lainnya';
+        const cat = normalizeDailyExpenseCategory(d.category, { fallbackText: d.note });
         const prev = expMap.get(cat) || { key: cat, name: cat, amount: 0, color: getDailyCategoryColor(cat) };
         prev.amount += amt;
         expMap.set(cat, prev);
@@ -7037,6 +7076,13 @@
     if (state.analytics.selectedExpenseSlice && !expensesSorted.some((e) => e.key === state.analytics.selectedExpenseSlice)) {
       state.analytics.selectedExpenseSlice = null;
     }
+
+    const TOP_EXPENSE_LIMIT = 5;
+    const hasMoreExpenses = expensesSorted.length > TOP_EXPENSE_LIMIT;
+    const showAllExpenses = Boolean(state.analytics.showAllExpenseCategories);
+    const visibleExpenses = (hasMoreExpenses && !showAllExpenses)
+      ? expensesSorted.slice(0, TOP_EXPENSE_LIMIT)
+      : expensesSorted;
 
     const periods = [
       { id: '3m', label: '3B' },
@@ -7067,25 +7113,25 @@
           <div class="stat-label">Rata-rata Income</div>
           <div class="stat-value tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(avgIncome)))}</div>
           <div class="stat-sub">per bulan</div>
-          <div class="stat-mom ${momIncome.toneClass} tabular">${escapeHtml(momIncome.text)}</div>
+          ${showMoM ? `<div class="stat-mom ${momIncome.toneClass} tabular">${escapeHtml(momIncome.text)}</div>` : ''}
         </div>
         <div class="stat-card">
           <div class="stat-label">Rata-rata Investasi</div>
           <div class="stat-value blue tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(avgInvest)))}</div>
           <div class="stat-sub tabular">${escapeHtml(formatPct(summary.avgInvestRate))} dari income</div>
-          <div class="stat-mom ${momInvest.toneClass} tabular">${escapeHtml(momInvest.text)}</div>
+          ${showMoM ? `<div class="stat-mom ${momInvest.toneClass} tabular">${escapeHtml(momInvest.text)}</div>` : ''}
         </div>
         <div class="stat-card">
           <div class="stat-label">Rata-rata Pengeluaran</div>
           <div class="stat-value tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(avgExpense)))}</div>
           <div class="stat-sub">non-investasi</div>
-          <div class="stat-mom ${momExpense.toneClass} tabular">${escapeHtml(momExpense.text)}</div>
+          ${showMoM ? `<div class="stat-mom ${momExpense.toneClass} tabular">${escapeHtml(momExpense.text)}</div>` : ''}
         </div>
         <div class="stat-card">
-          <div class="stat-label">Total Akumulasi</div>
+          <div class="stat-label">Total Aset</div>
           <div class="stat-value blue tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(summary.totalPortfolio)))}</div>
           <div class="stat-sub">${totalMonths} bulan tercatat</div>
-          <div class="stat-mom ${momAccum.toneClass} tabular">${escapeHtml(momAccum.text)}</div>
+          ${showMoM ? `<div class="stat-mom ${momAccum.toneClass} tabular">${escapeHtml(momAccum.text)}</div>` : ''}
         </div>
       </div>
 
@@ -7157,7 +7203,7 @@
 
       <section class="card">
         <div class="section-head">
-          <h2 class="section-title">Rasio Investasi &amp; Tabungan per Bulan</h2>
+          <h2 class="section-title">Rasio Surplus / Saving Rate per Bulan</h2>
           <button
             type="button"
             class="pct-chip is-interactive"
@@ -7232,7 +7278,7 @@
               })}
             </div>
             <div class="analytics-donut-list bar-list">
-              ${expensesSorted.map((e) => {
+              ${visibleExpenses.map((e) => {
                 const ratio = scopeExpenseTotal > 0 ? e.amount / scopeExpenseTotal : 0;
                 const isSel = state.analytics.selectedExpenseSlice === e.key;
                 return `
@@ -7247,6 +7293,14 @@
                   </div>
                 `;
               }).join('')}
+              ${hasMoreExpenses ? `
+                <button
+                  type="button"
+                  class="analytics-exp-toggle-btn"
+                  data-action="toggle-analytics-expense-all"
+                  aria-expanded="${showAllExpenses ? 'true' : 'false'}"
+                >${showAllExpenses ? 'Sembunyikan' : `Lihat Semua (${expensesSorted.length})`}</button>
+              ` : ''}
             </div>
           </div>
         ` : `
@@ -10392,8 +10446,11 @@
     const initialCategory = existing ? (existing.category || 'Makanan') : 'Makanan';
     const initialAmount = existing ? String(existing.amount) : '';
     const initialNote = existing ? (existing.note || '') : '';
-    const met = computeMonthMetrics(month);
-    const availableBeforeThis = met.netCash + (existing ? (Number(existing.amount) || 0) : 0);
+    const summary = computePortfolioSummary();
+    const realSisaKas = Number.isFinite(Number(summary.totalCashWithInitial))
+      ? Math.round(Number(summary.totalCashWithInitial))
+      : 0;
+    const availableBeforeThis = realSisaKas + (existing ? (Number(existing.amount) || 0) : 0);
 
     openModal(`
       <div class="sheet-handle"></div>
@@ -11205,8 +11262,12 @@
         if (state.analytics.expenseScope !== nextScope) {
           state.analytics.expenseScope = nextScope;
           state.analytics.selectedExpenseSlice = null;
+          state.analytics.showAllExpenseCategories = false;
           renderAnalytics();
         }
+      } else if (action === 'toggle-analytics-expense-all') {
+        state.analytics.showAllExpenseCategories = !state.analytics.showAllExpenseCategories;
+        renderAnalytics();
       } else if (action === 'edit-runway-target') {
         openAnalyticsTargetModal('runway');
       } else if (action === 'edit-save-target') {
@@ -11469,7 +11530,7 @@
       const catTotals = new Map();
       const fixedExpenses = [];
       (Array.isArray(currentMonthObj.dailyExpenses) ? currentMonthObj.dailyExpenses : []).forEach((d) => {
-        const key = String(d.category || 'Lainnya').trim() || 'Lainnya';
+        const key = normalizeDailyExpenseCategory(d.category, { fallbackText: d.note });
         catTotals.set(key, (catTotals.get(key) || 0) + (Number(d.amount) || 0));
       });
       (Array.isArray(currentMonthObj.allocations) ? currentMonthObj.allocations : []).forEach((a) => {
@@ -11516,7 +11577,7 @@
         if (amt <= 0) return;
         const rawDate = String(d.date || '').slice(0, 10);
         const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getDefaultDailyDate(m);
-        const category = String(d.category || 'Lainnya').trim() || 'Lainnya';
+        const category = normalizeDailyExpenseCategory(d.category, { fallbackText: d.note });
         const note = String(d.note || '').replace(/\s+/g, ' ').trim().slice(0, 100);
         allDailyItems.push({ date: dateStr, category, amount: amt, note, _idx: idx });
       });
@@ -11987,12 +12048,15 @@
     }
     if (!Array.isArray(targetMonth.dailyExpenses)) targetMonth.dailyExpenses = [];
 
-    const category = String(tx.categoryOrInstrument || 'Lainnya').trim() || 'Lainnya';
     const itemName = String(tx.itemName || '').trim();
     const extraNote = String(tx.note || '').trim();
+    const category = normalizeDailyExpenseCategory(tx.categoryOrInstrument, {
+      strict: true,
+      fallbackText: `${itemName} ${extraNote}`
+    });
     const noteParts = [];
     if (itemName && itemName.toLowerCase() !== category.toLowerCase()) noteParts.push(itemName);
-    if (extraNote) noteParts.push(extraNote);
+    if (extraNote && !noteParts.some((p) => p.toLowerCase() === extraNote.toLowerCase())) noteParts.push(extraNote);
 
     pushUndoSnapshot(`AI Catat ${category}`);
     targetMonth.dailyExpenses.push({

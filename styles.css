@@ -7584,6 +7584,25 @@ button, input, select {
   background: var(--bg-blue-wash);
 }
 
+.analytics-exp-toggle-btn {
+  margin-top: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle, #E2E8F0);
+  background: var(--surface-subtle, #F8FAFC);
+  color: var(--blue-primary, #2563EB);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.analytics-exp-toggle-btn:hover {
+  background: var(--bg-blue-wash, #EFF6FF);
+  border-color: rgba(37, 99, 235, 0.25);
+}
+
 /* Portfolio Allocation List */
 .portfolio-alloc-list {
   display: flex;

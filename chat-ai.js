@@ -30,15 +30,71 @@
   ];
 
   const EXPENSE_CATEGORIES = [
-    'Makan & Minum',
-    'Transportasi',
-    'Belanja Harian',
-    'Tagihan & Utilitas',
-    'Kesehatan',
-    'Hiburan',
+    'Makanan',
+    'Minuman',
+    'Bensin',
+    'Transport',
+    'Belanja',
+    'Kecantikan',
     'Pendidikan',
+    'Tagihan',
+    'Hiburan',
+    'Kesehatan',
     'Lainnya'
   ];
+
+  const EXPENSE_CATEGORY_LOOKUP = new Map(
+    EXPENSE_CATEGORIES.map((c) => [c.toLowerCase(), c])
+  );
+
+  const LEGACY_EXPENSE_CATEGORY_ALIASES = new Set([
+    'makan & minum',
+    'makan dan minum',
+    'makan/minum',
+    'food & beverage',
+    'f&b',
+    'transportasi',
+    'transportation',
+    'belanja harian',
+    'belanja bulanan',
+    'tagihan & utilitas',
+    'tagihan dan utilitas',
+    'utilitas',
+    'utilities',
+    'lain-lain',
+    'other',
+    'others',
+    'misc',
+    'pengeluaran',
+    'expense'
+  ]);
+
+  function normalizeExpenseCategory(rawCategory, fallbackContext) {
+    const raw = String(rawCategory || '').trim();
+    const tryMatch = (text) => {
+      const s = String(text || '').trim();
+      if (!s) return null;
+      const low = s.toLowerCase().replace(/\s+/g, ' ');
+      const exact = EXPENSE_CATEGORY_LOOKUP.get(low);
+      if (exact) return exact;
+
+      if (/makan\s*(?:&|dan|\/)\s*minum|food\s*(?:&|and|\/)\s*beverage|\bf&b\b/i.test(low)) return 'Makanan';
+      if (/\b(bensin|bbm|pertamax|pertalite|pertamina|solar|spbu|shell|fuel|dexlite)\b/i.test(low)) return 'Bensin';
+      if (/\b(minum|minuman|kopi|coffee|teh|tea|boba|jus|juice|cafe|kafe|starbucks|kenangan|janji\s*jiwa|fore|matcha|es\s*teh|es\s*jeruk|air\s*mineral|galon|beverage|drink)\b/i.test(low)) return 'Minuman';
+      if (/\b(makan|makanan|food|kuliner|sarapan|lunch|dinner|breakfast|jajan|snack|camilan|sate|bakso|mie|mi\s*ayam|nasi|ayam|bebek|ikan|soto|rawon|pecel|warteg|padang|restoran|resto|warung|burger|pizza|ramen|sushi|roti|kue|martabak|seblak|gado|ketoprak|siomay|batagor|gorengan|gofood|grabfood|shopeefood)\b/i.test(low)) return 'Makanan';
+      if (/\b(transport|transportasi|transportation|ojol|ojek|gojek|grab|maxim|taksi|taxi|bluebird|parkir|tol|etoll|e-toll|krl|mrt|lrt|kereta|commuter|transjakarta|busway|bus|angkot|pesawat|travel|ongkir|pengiriman|kurir|servis|service\s*motor|cuci\s*motor|cuci\s*mobil)\b/i.test(low)) return 'Transport';
+      if (/\b(kecantikan|skincare|kosmetik|cosmetic|beauty|salon|barbershop|potong\s*rambut|cukur|parfum|makeup|perawatan|bodycare|haircare|sunscreen|serum|facial)\b/i.test(low)) return 'Kecantikan';
+      if (/\b(pendidikan|education|buku|kursus|course|les|kuliah|sekolah|spp|seminar|workshop|bootcamp|alat\s*tulis|atk|ebook|e-book|pelatihan)\b/i.test(low)) return 'Pendidikan';
+      if (/\b(tagihan|utilitas|utilities|bill|bills|listrik|pln|token|pdam|internet|wifi|indihome|biznet|pulsa|paket\s*data|kuota|bpjs|asuransi|cicilan|sewa|kos|kost|kontrakan|ipl|pajak|langganan|subscription|icloud|google\s*one)\b/i.test(low)) return 'Tagihan';
+      if (/\b(kesehatan|health|medical|obat|apotek|dokter|rumah\s*sakit|klinik|vitamin|suplemen|lab|checkup|gigi|dentist|kacamata|halodoc)\b/i.test(low)) return 'Kesehatan';
+      if (/\b(hiburan|entertainment|nonton|bioskop|cinema|xxi|cgv|netflix|spotify|youtube|game|gaming|steam|konser|liburan|wisata|rekreasi|hobi|hobby|olahraga|gym|futsal|badminton|karaoke|billiard)\b/i.test(low)) return 'Hiburan';
+      if (/\b(belanja|shopping|groceries|sembako|minimarket|supermarket|indomaret|alfamart|alfamidi|superindo|hypermart|tokopedia|shopee|lazada|blibli|pakaian|baju|celana|sepatu|sandal|tas|elektronik|gadget|kebutuhan\s*rumah|rumah\s*tangga|perlengkapan|sabun|shampo|detergen|tisu)\b/i.test(low)) return 'Belanja';
+      if (/^(lain-lain|lainnya|other|others|misc|miscellaneous|umum)$/i.test(low)) return 'Lainnya';
+      return null;
+    };
+
+    return tryMatch(raw) || tryMatch(fallbackContext) || 'Lainnya';
+  }
 
   const INCOME_QUICK_PILLS = [
     'Gaji Bulanan',
@@ -457,6 +513,7 @@
       goalId = matchedGoal ? String(matchedGoal.id || '') : String(raw.goal_id || raw.goalId || '').trim();
     }
 
+    const rawExpenseCategory = String(raw.category || raw.instrument || '').trim();
     const categoryOrInstrument = isIncome
       ? normalizeIncomePos(raw.category || raw.pos, rawItemName, note, hintText)
       : (isGoal
@@ -465,13 +522,23 @@
           : formatGoalInstLabel(raw.instrument))
         : (isAsset
           ? normalizeInstrument(raw.instrument || raw.asset_name || raw.category)
-          : (String(raw.category || raw.instrument || 'Lainnya').trim() || 'Lainnya')));
+          : normalizeExpenseCategory(rawExpenseCategory, [rawItemName, note, hintText].filter(Boolean).join(' '))));
+
+    const rawExpCatLow = rawExpenseCategory.toLowerCase().replace(/\s+/g, ' ');
+    const isRawExpCatSpecificItem =
+      !isIncome && !isGoal && !isAsset &&
+      Boolean(rawExpenseCategory) &&
+      !EXPENSE_CATEGORY_LOOKUP.has(rawExpCatLow) &&
+      !LEGACY_EXPENSE_CATEGORY_ALIASES.has(rawExpCatLow);
 
     const itemName = isIncome
       ? categoryOrInstrument
       : (isGoal
         ? (matchedGoal ? String(matchedGoal.name || '') : (rawItemName || 'Target Keuangan'))
-        : (rawItemName || categoryOrInstrument));
+        : (rawItemName || (isRawExpCatSpecificItem ? rawExpenseCategory : categoryOrInstrument)));
+    if (!isIncome && !isGoal && !isAsset && !note && isRawExpCatSpecificItem) {
+      note = rawExpenseCategory;
+    }
     const quantityNum = Number(raw.quantity ?? raw.lot ?? raw.qty ?? 1);
     const quantity = isGoal ? 1 : (isFinite(quantityNum) && quantityNum > 0 ? quantityNum : 1);
     const unit = isGoal
@@ -724,10 +791,9 @@
             </div>
             <div class="ai-tx-edit-group">
               <label>Kategori</label>
-              <input type="text" name="categoryOrInstrument" list="ai-expense-cat-list" value="${esc(tx.categoryOrInstrument)}" placeholder="Kategori pengeluaran" required />
-              <datalist id="ai-expense-cat-list">
-                ${EXPENSE_CATEGORIES.map((c) => `<option value="${esc(c)}"></option>`).join('')}
-              </datalist>
+              <select name="categoryOrInstrument" required>
+                ${EXPENSE_CATEGORIES.map((c) => `<option value="${esc(c)}" ${normalizeExpenseCategory(tx.categoryOrInstrument) === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+              </select>
             </div>
           </div>
           <div class="ai-tx-edit-row">
@@ -1718,6 +1784,8 @@
         } else {
           if (ASSET_INSTRUMENTS.includes(tx.categoryOrInstrument) || INCOME_POS_OPTIONS.includes(tx.categoryOrInstrument)) {
             tx.categoryOrInstrument = 'Lainnya';
+          } else {
+            tx.categoryOrInstrument = normalizeExpenseCategory(tx.categoryOrInstrument, `${tx.itemName || ''} ${tx.note || ''}`);
           }
           tx.unit = 'item';
         }
@@ -1801,7 +1869,7 @@
           tx.unit = nextUnit || defaultUnitForInstrument(tx.categoryOrInstrument);
         } else {
           tx.itemName = nextItem || tx.itemName;
-          tx.categoryOrInstrument = nextCat || 'Lainnya';
+          tx.categoryOrInstrument = normalizeExpenseCategory(nextCat, `${nextItem} ${nextNote}`);
           tx.quantity = isFinite(nextQty) && nextQty > 0 ? nextQty : 1;
           tx.unit = nextUnit || 'item';
         }

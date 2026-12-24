@@ -18,6 +18,73 @@ const DEFAULT_MODEL_CANDIDATES = [
   'gemini-2.5-flash-lite',
 ];
 
+const CANONICAL_EXPENSE_CATEGORIES = [
+  'Makanan',
+  'Minuman',
+  'Bensin',
+  'Transport',
+  'Belanja',
+  'Kecantikan',
+  'Pendidikan',
+  'Tagihan',
+  'Hiburan',
+  'Kesehatan',
+  'Lainnya',
+] as const;
+
+const EXPENSE_CATEGORY_LOOKUP = new Map<string, string>(
+  CANONICAL_EXPENSE_CATEGORIES.map((c) => [c.toLowerCase(), c])
+);
+
+const LEGACY_EXPENSE_CATEGORY_ALIASES = new Set([
+  'makan & minum',
+  'makan dan minum',
+  'makan/minum',
+  'food & beverage',
+  'f&b',
+  'transportasi',
+  'transportation',
+  'belanja harian',
+  'belanja bulanan',
+  'tagihan & utilitas',
+  'tagihan dan utilitas',
+  'utilitas',
+  'utilities',
+  'lain-lain',
+  'other',
+  'others',
+  'misc',
+  'pengeluaran',
+  'expense',
+]);
+
+function normalizeExpenseCategory(rawCategory: unknown, fallbackContext = ''): string {
+  const raw = String(rawCategory ?? '').trim();
+  const tryMatch = (text: string): string | null => {
+    const s = text.trim();
+    if (!s) return null;
+    const low = s.toLowerCase().replace(/\s+/g, ' ');
+    const exact = EXPENSE_CATEGORY_LOOKUP.get(low);
+    if (exact) return exact;
+
+    if (/makan\s*(?:&|dan|\/)\s*minum|food\s*(?:&|and|\/)\s*beverage|\bf&b\b/i.test(low)) return 'Makanan';
+    if (/\b(bensin|bbm|pertamax|pertalite|pertamina|solar|spbu|shell|fuel|dexlite)\b/i.test(low)) return 'Bensin';
+    if (/\b(minum|minuman|kopi|coffee|teh|tea|boba|jus|juice|cafe|kafe|starbucks|kenangan|janji\s*jiwa|fore|matcha|es\s*teh|es\s*jeruk|air\s*mineral|galon|beverage|drink)\b/i.test(low)) return 'Minuman';
+    if (/\b(makan|makanan|food|kuliner|sarapan|lunch|dinner|breakfast|jajan|snack|camilan|sate|bakso|mie|mi\s*ayam|nasi|ayam|bebek|ikan|soto|rawon|pecel|warteg|padang|restoran|resto|warung|burger|pizza|ramen|sushi|roti|kue|martabak|seblak|gado|ketoprak|siomay|batagor|gorengan|gofood|grabfood|shopeefood)\b/i.test(low)) return 'Makanan';
+    if (/\b(transport|transportasi|transportation|ojol|ojek|gojek|grab|maxim|taksi|taxi|bluebird|parkir|tol|etoll|e-toll|krl|mrt|lrt|kereta|commuter|transjakarta|busway|bus|angkot|pesawat|travel|ongkir|pengiriman|kurir|servis|service\s*motor|cuci\s*motor|cuci\s*mobil)\b/i.test(low)) return 'Transport';
+    if (/\b(kecantikan|skincare|kosmetik|cosmetic|beauty|salon|barbershop|potong\s*rambut|cukur|parfum|makeup|perawatan|bodycare|haircare|sunscreen|serum|facial)\b/i.test(low)) return 'Kecantikan';
+    if (/\b(pendidikan|education|buku|kursus|course|les|kuliah|sekolah|spp|seminar|workshop|bootcamp|alat\s*tulis|atk|ebook|e-book|pelatihan)\b/i.test(low)) return 'Pendidikan';
+    if (/\b(tagihan|utilitas|utilities|bill|bills|listrik|pln|token|pdam|internet|wifi|indihome|biznet|pulsa|paket\s*data|kuota|bpjs|asuransi|cicilan|sewa|kos|kost|kontrakan|ipl|pajak|langganan|subscription|icloud|google\s*one)\b/i.test(low)) return 'Tagihan';
+    if (/\b(kesehatan|health|medical|obat|apotek|dokter|rumah\s*sakit|klinik|vitamin|suplemen|lab|checkup|gigi|dentist|kacamata|halodoc)\b/i.test(low)) return 'Kesehatan';
+    if (/\b(hiburan|entertainment|nonton|bioskop|cinema|xxi|cgv|netflix|spotify|youtube|game|gaming|steam|konser|liburan|wisata|rekreasi|hobi|hobby|olahraga|gym|futsal|badminton|karaoke|billiard)\b/i.test(low)) return 'Hiburan';
+    if (/\b(belanja|shopping|groceries|sembako|minimarket|supermarket|indomaret|alfamart|alfamidi|superindo|hypermart|tokopedia|shopee|lazada|blibli|pakaian|baju|celana|sepatu|sandal|tas|elektronik|gadget|kebutuhan\s*rumah|rumah\s*tangga|perlengkapan|sabun|shampo|detergen|tisu)\b/i.test(low)) return 'Belanja';
+    if (/^(lain-lain|lainnya|other|others|misc|miscellaneous|umum)$/i.test(low)) return 'Lainnya';
+    return null;
+  };
+
+  return tryMatch(raw) || tryMatch(fallbackContext) || 'Lainnya';
+}
+
 const BASE_SYSTEM_INSTRUCTION = `Kamu adalah "Asisten My Cashflow", asisten keuangan pribadi berbahasa Indonesia yang ramah, ringkas, dan akurat.
 Tugas utamamu:
 1. Menjawab pertanyaan analisis cashflow, pemasukan, pengeluaran, alokasi dana, **Target Keuangan**, Dana Darurat, dan portofolio investasi berdasarkan ringkasan data keuangan user yang diberikan.
@@ -33,7 +100,7 @@ Balas SELALU dengan JSON valid berbentuk:
       "date": "YYYY-MM-DD",
       "goal_id": "Hanya untuk setor_target: isi persis id target dari financialTargets.active yang cocok",
       "item_name": "Nama pos pemasukan SPESIFIK (untuk income, WAJIB persis seperti Gaji Bulanan | Bonus | Side | Dividen | Hadiah | Cashback — DILARANG 'Pemasukan' atau 'Income'), nama merchant/item (untuk expense), kode ticker/produk (untuk asset_buy, cth: BBCA, VOO, BTC), atau nama resmi Target Keuangan dari financialTargets.active (untuk setor_target, cth: Samsung S23 Ultra)",
-      "category": "Untuk income: WAJIB isi nama pos spesifik (Gaji Bulanan | Bonus | Side | atau nama spesifik lain seperti Dividen, Hadiah, Cashback — DILARANG mengisi 'Pemasukan' atau 'Income'). Untuk expense: kategori pengeluaran (cth: Makan & Minum, Transportasi, Belanja Harian, Tagihan & Utilitas, Kesehatan, Hiburan, Pendidikan, Lainnya). Untuk setor_target: isi 'Target'",
+      "category": "Untuk income: WAJIB isi nama pos spesifik (Gaji Bulanan | Bonus | Side | atau nama spesifik lain seperti Dividen, Hadiah, Cashback — DILARANG mengisi 'Pemasukan' atau 'Income'). Untuk expense: WAJIB pilih PERSIS salah satu dari 11 kategori resmi berikut: Makanan | Minuman | Bensin | Transport | Belanja | Kecantikan | Pendidikan | Tagihan | Hiburan | Kesehatan | Lainnya (DILARANG membuat variasi seperti 'Makan & Minum', 'Transportasi', 'Tagihan & Utilitas', 'Belanja Harian', atau nama menu/barang seperti 'Sate' — masukkan detail item/menu ke 'item_name' dan 'note', BUKAN ke 'category'). Untuk setor_target: isi 'Target'",
       "instrument": "Hanya untuk asset_buy, pilih persis salah satu: Saham ID | US Stock | US ETF | BTC | Gold | RDPU | Bonds | USD Cash | Dana Darurat. Untuk setor_target: isi instrumen target ('Cash', 'RDPU', atau 'Bonds')",
       "quantity": 1,
       "unit": "item | Lot | Shares | BTC | Gram | Unit | USD | setoran",
@@ -41,7 +108,7 @@ Balas SELALU dengan JSON valid berbentuk:
       "fee_idr": 0,
       "currency": "IDR" | "USD",
       "total_amount": 0,
-      "note": "Catatan singkat opsional (untuk income: sumber/keterangan pemasukan, cth: Transfer dari klien, Dividen BBCA, Hadiah wisuda; untuk setor_target: keterangan setoran jika ada)"
+      "note": "Catatan singkat opsional (untuk income: sumber/keterangan pemasukan, cth: Transfer dari klien, Dividen BBCA, Hadiah wisuda; untuk expense: detail item/menu/merchant seperti 'Sate ayam', 'Kopi Kenangan', 'Pertamax'; untuk setor_target: keterangan setoran jika ada)"
     }
   ]
 }
@@ -51,6 +118,24 @@ Panduan ekstraksi transaksi:
 - Mendukung beberapa transaksi sekaligus dalam satu pesan, termasuk gabungan income + expense + setor_target (misal: "Gajian 5jt, bayar kos 1.5jt & setor 200rb ke target s23" -> pecah menjadi 3 objek transaksi terpisah di dalam "transactions").
 - Pahami singkatan nominal Rupiah umum: k / rb / ribu = x1.000 (cth: 39k = 39000, 3.5k atau 3,5rb = 3500, 500rb = 500000), jt / juta = x1.000.000 (cth: 5jt = 5000000, 1.5jt = 1500000).
 - Jika user hanya bertanya analisis/evaluasi (seperti pengeluaran terbesar, aset paling stabil, ringkasan arus kas, daftar/progres Target Keuangan, kecukupan sisa kas, emiten dengan profit/rugi terbesar, atau menanyakan alasan/riwayat transaksi masa lalu seperti "dulu beli ANTM alasannya apa dan hasilnya profit atau minus?") atau menyapa, WAJIB set "transactions": [].
+
+Aturan Khusus Pencatatan Pengeluaran ("type": "expense"):
+- **SINGLE SOURCE OF TRUTH KATEGORI PENGELUARAN (WAJIB PERSIS):** Field "category" untuk transaksi "expense" **WAJIB** memilih **PERSIS** salah satu dari 11 kategori berikut (case-sensitive):
+  1. \`Makanan\` (makan berat, sarapan, makan siang/malam, jajanan, camilan, sate, bakso, mie, nasi, warteg, restoran, GoFood/GrabFood)
+  2. \`Minuman\` (kopi, teh, boba, jus, kafe, air mineral, galon)
+  3. \`Bensin\` (BBM, Pertamax, Pertalite, Shell, SPBU, bensin motor/mobil)
+  4. \`Transport\` (ojol/Gojek/Grab, parkir, tol, KRL/MRT/bus, taksi, ongkir, servis/cuci kendaraan)
+  5. \`Belanja\` (belanja harian/bulanan, minimarket/supermarket, pakaian, barang kebutuhan rumah, marketplace)
+  6. \`Kecantikan\` (skincare, kosmetik, parfum, salon, barbershop, potong rambut, perawatan diri)
+  7. \`Pendidikan\` (buku, kursus, les, seminar, kuliah, sekolah, alat tulis)
+  8. \`Tagihan\` (listrik/PLN, air/PDAM, internet/WiFi, pulsa/paket data, kos/sewa, BPJS, asuransi, cicilan, langganan)
+  9. \`Hiburan\` (nonton/bioskop, game, Spotify/Netflix, konser, wisata, hobi, olahraga/gym)
+  10. \`Kesehatan\` (obat, apotek, dokter, rumah sakit, klinik, vitamin, suplemen)
+  11. \`Lainnya\` (hanya jika benar-benar tidak masuk 10 kategori di atas)
+- **DILARANG KERAS** membuat nama kategori di luar 11 daftar di atas — termasuk variasi seperti \`Makan & Minum\`, \`Transportasi\`, \`Tagihan & Utilitas\`, \`Belanja Harian\`, atau nama menu/barang seperti \`Sate\`, \`Kopi\`, \`Parkir\`. Masukkan detail barang/menu/merchant ke \`item_name\` dan \`note\`, BUKAN ke \`category\`.
+- **Contoh Output WAJIB untuk Pengeluaran:**
+  - Input: "beli sate 25rb" -> \`{ "type": "expense", "item_name": "Sate", "category": "Makanan", "total_amount": 25000, "currency": "IDR", "date": "YYYY-MM-DD", "note": "Sate" }\`
+  - Input: "kopi kenangan 28k & parkir 5rb" -> pecah 2 objek: \`{ "type": "expense", "item_name": "Kopi Kenangan", "category": "Minuman", "total_amount": 28000, "note": "Kopi Kenangan" }\` dan \`{ "type": "expense", "item_name": "Parkir", "category": "Transport", "total_amount": 5000, "note": "Parkir" }\`
 
 Aturan Khusus Pencatatan Pemasukan ("type": "income"):
 - SETIAP pesan teks pemasukan (meskipun sangat singkat seperti "gaji 5 juta", "gaji 8 juta", "gajian 5jt", "bonus 1jt", "dividen 250rb", "freelance 500rb", "hadiah 1jt") WAJIB diekstrak ke dalam array "transactions" dengan "type": "income" (JANGAN pernah mengosongkan "transactions" untuk pesan pencatatan pemasukan, dan JANGAN PERNAH mengklasifikasikan gaji/pemasukan sebagai "asset_buy" atau "USD Cash").
@@ -728,6 +813,25 @@ Deno.serve(async (req: Request) => {
         tx.category = 'Target';
         tx.quantity = 1;
         tx.unit = 'setoran';
+        tx.currency = 'IDR';
+      } else if (txType === 'expense') {
+        const rawCat = String(tx.category ?? '').trim();
+        const rawItem = String(tx.item_name ?? '').trim();
+        const normalizedCat = normalizeExpenseCategory(rawCat, `${rawItem} ${noteVal} ${message}`);
+        const rawCatLow = rawCat.toLowerCase().replace(/\s+/g, ' ');
+        const isRawCatSpecificItem =
+          Boolean(rawCat) &&
+          !EXPENSE_CATEGORY_LOOKUP.has(rawCatLow) &&
+          !LEGACY_EXPENSE_CATEGORY_ALIASES.has(rawCatLow);
+
+        tx.category = normalizedCat;
+        if (!rawItem && isRawCatSpecificItem) {
+          tx.item_name = rawCat;
+        }
+        if (!noteVal && isRawCatSpecificItem) {
+          tx.note = rawCat;
+          tx.notes = rawCat;
+        }
         tx.currency = 'IDR';
       }
 
