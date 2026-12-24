@@ -4089,8 +4089,8 @@
     const size = 180;
     const cx = size / 2;
     const cy = size / 2;
-    const r = 68;
-    const strokeW = 22;
+    const r = 72;
+    const strokeW = 16;
     const circumference = 2 * Math.PI * r;
 
     let slicesHtml = '';
@@ -4114,7 +4114,7 @@
             cx="${cx}" cy="${cy}" r="${r}"
             fill="none"
             stroke="${item.color}"
-            stroke-width="${isSel ? strokeW + 4 : strokeW}"
+            stroke-width="${isSel ? strokeW + 3 : strokeW}"
             stroke-dasharray="${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}"
             stroke-dashoffset="${offset.toFixed(2)}"
             opacity="${dimmed ? '0.35' : '1'}"
@@ -4173,8 +4173,8 @@
     const size = 180;
     const cx = size / 2;
     const cy = size / 2;
-    const r = 68;
-    const strokeW = 22;
+    const r = 72;
+    const strokeW = 16;
     const circumference = 2 * Math.PI * r;
 
     let slicesHtml = '';
@@ -4198,7 +4198,7 @@
             cx="${cx}" cy="${cy}" r="${r}"
             fill="none"
             stroke="${item.color}"
-            stroke-width="${isSel ? strokeW + 4 : strokeW}"
+            stroke-width="${isSel ? strokeW + 3 : strokeW}"
             stroke-dasharray="${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}"
             stroke-dashoffset="${offset.toFixed(2)}"
             opacity="${dimmed ? '0.35' : '1'}"
@@ -6441,8 +6441,8 @@
     const size = 176;
     const cx = size / 2;
     const cy = size / 2;
-    const r = 66;
-    const strokeW = 22;
+    const r = 70;
+    const strokeW = 16;
     const circumference = 2 * Math.PI * r;
 
     let slicesHtml = '';
@@ -6465,7 +6465,7 @@
             cx="${cx}" cy="${cy}" r="${r}"
             fill="none"
             stroke="${it.color}"
-            stroke-width="${isSel ? strokeW + 4 : strokeW}"
+            stroke-width="${isSel ? strokeW + 3 : strokeW}"
             stroke-dasharray="${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}"
             stroke-dashoffset="${offset.toFixed(2)}"
             opacity="${dimmed ? '0.32' : '1'}"
@@ -7416,7 +7416,7 @@
             <div class="analytics-donut-col">
               ${renderAnalyticsDonutSVG(activeInvestmentAssets, totalInvestmentPortfolio, state.analytics.selectedPortfolioSlice, {
                 dataAttr: 'data-analytics-port-slice',
-                defaultLabel: 'TOTAL PORTOFOLIO',
+                defaultLabel: 'TOTAL ASET',
                 defaultSub: totalInvestmentPortfolio > 0 ? '100,0% Portofolio' : '0,0% Portofolio',
                 ariaLabel: 'Alokasi Aset Portofolio'
               })}
