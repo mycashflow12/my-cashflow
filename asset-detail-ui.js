@@ -98,6 +98,70 @@
     `;
   }
 
+  const ASSET_CONTEXT_HINTS = {
+    'Saham ID':
+      '<strong>Tips input Saham ID:</strong> Catat pembelian berdasarkan jumlah <strong>lot</strong> (1 lot = 100 lembar) &amp; harga beli rata-rata per lembar. Harga pasar emiten IDX dapat diperbarui otomatis.',
+    'US ETF':
+      '<strong>Tips input US ETF:</strong> Masukkan nominal <strong>Rp</strong> atau jumlah <strong>unit (fractional shares)</strong> beserta harga rata-rata (USD). Nilai portofolio otomatis dikonversi ke IDR.',
+    'US Stock':
+      '<strong>Tips input US Stock:</strong> Catat pembelian saham AS dengan nominal <strong>Rp</strong> atau <strong>unit/shares</strong> &amp; harga rata-rata (USD) untuk melacak unrealized P/L secara otomatis.',
+    RDPU:
+      '<strong>Tips input RDPU:</strong> Pilih produk Reksa Dana Pasar Uang, masukkan nominal investasi, dan estimasi CAGR tahunan agar pertumbuhan imbal hasil terhitung otomatis.',
+    Gold:
+      '<strong>Tips input Emas:</strong> Masukkan jumlah <strong>gram</strong> dan harga beli rata-rata per gram agar nilai aset serta selisih keuntungan tercatat rapi.',
+    BTC:
+      '<strong>Tips input Crypto (BTC):</strong> Masukkan nominal pembelian (Rp) atau jumlah <strong>BTC</strong> &amp; harga rata-rata. Harga pasar BTC/IDR tersinkron otomatis.',
+    Bonds:
+      '<strong>Tips input Obligasi:</strong> Catat nominal pokok, persentase harga beli, dan kupon berkala untuk memantau imbal hasil obligasimu.'
+  };
+
+  function getAssetHintStorageKey(assetName) {
+    const user = typeof ctx.getAuthUser === 'function' ? ctx.getAuthUser() : null;
+    const uid = (user && user.id) ? user.id : 'local';
+    const slug = String(assetName || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    return `growflow_asset_hint_dismissed_${uid}_${slug}`;
+  }
+
+  function dismissAssetContextualHint(assetName) {
+    try {
+      localStorage.setItem(getAssetHintStorageKey(assetName), '1');
+    } catch (err) {
+      // ignore storage errors
+    }
+  }
+
+  function renderAssetContextualHint(assetName) {
+    const hintHtml = ASSET_CONTEXT_HINTS[assetName];
+    if (!hintHtml) return '';
+    try {
+      if (localStorage.getItem(getAssetHintStorageKey(assetName)) === '1') {
+        return '';
+      }
+    } catch (err) {
+      // ignore storage errors
+    }
+    return `
+      <aside class="ad-context-hint" role="note" aria-label="Petunjuk singkat ${ctx.escapeHtml(assetName)}">
+        <div class="ad-context-hint-left">
+          <span class="ad-context-hint-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+          </span>
+          <p class="ad-context-hint-text">${hintHtml}</p>
+        </div>
+        <button
+          type="button"
+          class="ad-context-hint-close"
+          data-ad-action="dismiss-context-hint"
+          data-asset-name="${ctx.escapeHtml(assetName)}"
+          aria-label="Tutup petunjuk"
+          title="Tutup petunjuk"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </aside>
+    `;
+  }
+
   function formatUsdVal(val, maxDec = 2) {
     const num = Number(val) || 0;
     const sign = num < 0 ? '-' : '';
@@ -2484,6 +2548,7 @@
         </div>
 
         ${purchaseLocked ? renderNoAllocationBanner(data.assetName) : ''}
+        ${renderAssetContextualHint(data.assetName)}
 
         <!-- Summary Card (Fintech Blue-White) -->
         <section class="ad-summary-card">
@@ -6308,6 +6373,15 @@
 
       if (action === 'back-home') {
         ctx.onBackToHome();
+      } else if (action === 'dismiss-context-hint') {
+        const targetAsset = explicitAsset || uiState.assetName;
+        if (targetAsset) {
+          dismissAssetContextualHint(targetAsset);
+        }
+        const banner = target.closest('.ad-context-hint');
+        if (banner && banner.parentNode) {
+          banner.parentNode.removeChild(banner);
+        }
       } else if (action === 'go-to-cashflow') {
         if (typeof ctx.closeModal === 'function') ctx.closeModal();
         if (typeof ctx.onGoToCashflow === 'function') {

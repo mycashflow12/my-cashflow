@@ -1953,16 +1953,22 @@
       if (window.ChatAIUI && typeof window.ChatAIUI.reset === 'function') {
         window.ChatAIUI.reset({ userId: user.id });
       }
-      await Promise.all([
-        pullStateFromCloud({ isInitialLogin: true }),
-        fetchAccessProfile()
-      ]);
-      subscribeRealtime(user.id);
-      if (window.AssetJournalStore) {
-        window.AssetJournalStore.pullFromCloud();
-        window.AssetJournalStore.subscribeRealtime(user.id);
+      try {
+        await Promise.allSettled([
+          pullStateFromCloud({ isInitialLogin: true }),
+          fetchAccessProfile()
+        ]);
+        subscribeRealtime(user.id);
+        if (window.AssetJournalStore) {
+          window.AssetJournalStore.pullFromCloud();
+          window.AssetJournalStore.subscribeRealtime(user.id);
+        }
+        touchUserActivity(true);
+      } finally {
+        if (window.GrowFlowOnboarding && typeof window.GrowFlowOnboarding.maybeStartForUser === 'function') {
+          window.GrowFlowOnboarding.maybeStartForUser(user);
+        }
       }
-      touchUserActivity(true);
     }
   }
 
@@ -5919,7 +5925,7 @@
                   </div>
                 </div>
               ` : ''}
-              <div class="instrument-group">
+              <div class="instrument-group" data-onboarding-target="goals">
                 <div class="instrument-group-head">
                   <span class="instrument-group-title">
                     <span class="instrument-group-badge is-goal" aria-hidden="true">
@@ -9059,6 +9065,23 @@
           </button>
         </section>
 
+        <section class="card trash-menu-card">
+          <button type="button" class="trash-menu-trigger" data-action="replay-onboarding">
+            <div class="trash-menu-left">
+              <span class="onboarding-menu-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              </span>
+              <div class="trash-menu-copy">
+                <div class="trash-menu-title-row">
+                  <h4>Putar Ulang Panduan</h4>
+                </div>
+                <p>Buka kembali tur interaktif 6 langkah untuk mengenal fitur utama GrowFlow.</p>
+              </div>
+            </div>
+            <svg class="trash-menu-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </section>
+
         <section class="card">
           <div class="section-head">
             <h2 class="section-title">Penyimpanan Lokal &amp; PWA Offline</h2>
@@ -12145,6 +12168,10 @@
       } else if (action === 'open-trash-view') {
         state.accountSubView = 'trash';
         renderDataTab();
+      } else if (action === 'replay-onboarding') {
+        if (window.GrowFlowOnboarding && typeof window.GrowFlowOnboarding.start === 'function') {
+          window.GrowFlowOnboarding.start({ isReplay: true });
+        }
       } else if (action === 'close-trash-view') {
         state.accountSubView = 'main';
         renderDataTab();
@@ -13493,6 +13520,49 @@
         },
         onRefreshAccessProfile: () => {
           fetchAccessProfile();
+        }
+      });
+    }
+    if (window.GrowFlowOnboarding && typeof window.GrowFlowOnboarding.init === 'function') {
+      window.GrowFlowOnboarding.init({
+        getUser: () => state.auth.user,
+        escapeHtml,
+        closeActiveModal: () => {
+          if (isModalOpen()) {
+            closeModal({ fromPopstate: false });
+          }
+        },
+        goToStep: (stepId) => {
+          if (stepId === 'initial-assets') {
+            state.cashflowPanel = 'list';
+            navigateToTab('cashflow', { focusMonthId: INITIAL_ASSETS_TAB_ID });
+          } else if (stepId === 'monthly-cashflow') {
+            state.cashflowPanel = 'list';
+            const curMonth = findCurrentCalendarMonth();
+            const targetMonthId = (curMonth && curMonth.id)
+              || (state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID);
+            navigateToTab('cashflow', { focusMonthId: targetMonthId });
+          } else if (stepId === 'portfolio-assets') {
+            navigateToAssetDetail('Saham ID');
+          } else if (stepId === 'financial-goals') {
+            state.activeTab = 'overview';
+            try {
+              window.history.replaceState(buildHistoryState('home', { depth: 0 }), '');
+            } catch (err) {}
+            renderAll();
+          } else if (stepId === 'analytics-calendar') {
+            navigateToTab('analytics');
+          } else if (stepId === 'ai-assistant') {
+            navigateToTab('ai');
+          }
+        },
+        goToHome: () => {
+          state.activeTab = 'overview';
+          try {
+            window.history.replaceState(buildHistoryState('home', { depth: 0 }), '');
+          } catch (err) {}
+          renderAll();
+          scrollAppToTop();
         }
       });
     }
