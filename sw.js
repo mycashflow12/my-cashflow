@@ -1,4 +1,4 @@
-const CACHE_NAME = 'growflow-pwa-v134';
+const CACHE_NAME = 'growflow-pwa-v135';
 const ASSETS = [
   './',
   './index.html',
@@ -6,7 +6,7 @@ const ASSETS = [
   './asset-journal-store.js?v=129',
   './asset-detail-ui.js?v=129',
   './chat-ai.js?v=130',
-  './app.js?v=130',
+  './app.js?v=131',
   './manifest.webmanifest?v=8',
   './favicon.ico?v=3',
   './icons/favicon.png?v=3',

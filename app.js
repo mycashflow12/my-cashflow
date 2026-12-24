@@ -1913,13 +1913,15 @@
     }
   }
 
-  function touchUserActivity(force = false) {
+  async function touchUserActivity(force = false) {
     if (!supabaseClient || !state.auth.user) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     const now = Date.now();
     if (!force && (now - lastActivityTouchAt) < ACTIVITY_TOUCH_THROTTLE_MS) return;
     lastActivityTouchAt = now;
-    supabaseClient.rpc('touch_user_activity').catch(() => {});
+    try {
+      await supabaseClient.rpc('touch_user_activity');
+    } catch (err) {}
   }
 
   function cleanAuthUrlParams() {
@@ -1955,12 +1957,12 @@
         pullStateFromCloud({ isInitialLogin: true }),
         fetchAccessProfile()
       ]);
-      touchUserActivity(true);
       subscribeRealtime(user.id);
       if (window.AssetJournalStore) {
         window.AssetJournalStore.pullFromCloud();
         window.AssetJournalStore.subscribeRealtime(user.id);
       }
+      touchUserActivity(true);
     }
   }
 
