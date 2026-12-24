@@ -3,19 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>My Cashflow — Arus Kas Bulanan &amp; Alokasi Dana</title>
-  <meta name="description" content="Aplikasi pencatat keuangan bulanan (monthly cashflow), alokasi dana, dan pemantau pertumbuhan investasi secara offline." />
+  <title>GrowFlow — Arus Kas &amp; Portofolio Investasi</title>
+  <meta name="description" content="GrowFlow — Aplikasi pencatat arus kas bulanan, alokasi dana, dan pemantau pertumbuhan portofolio investasi." />
   <meta name="theme-color" content="#F8FAFC" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="My Cashflow" />
-  <link rel="manifest" href="./manifest.webmanifest?v=4" />
-  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg?v=2" />
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=2" />
+  <meta name="apple-mobile-web-app-title" content="GrowFlow" />
+  <link rel="manifest" href="./manifest.webmanifest?v=5" />
+  <link rel="icon" type="image/png" sizes="64x64" href="./icons/favicon.png?v=3" />
+  <link rel="icon" href="./favicon.ico?v=3" sizes="any" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png?v=3" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=127" />
+  <link rel="stylesheet" href="./styles.css?v=129" />
   <script>
     (function () {
       try {
@@ -38,48 +39,14 @@
 
     <div class="splash-center">
       <div class="splash-icon" aria-hidden="true">
-        <svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <defs>
-            <linearGradient id="splashIconBg" x1="12" y1="108" x2="108" y2="12" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#1D4ED8"/>
-              <stop offset="52%" stop-color="#2563EB"/>
-              <stop offset="100%" stop-color="#3B82F6"/>
-            </linearGradient>
-            <linearGradient id="splashTrend" x1="34" y1="54" x2="86" y2="26" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#93C5FD"/>
-              <stop offset="48%" stop-color="#38BDF8"/>
-              <stop offset="100%" stop-color="#10B981"/>
-            </linearGradient>
-            <filter id="splashDotGlow" x="66" y="8" width="40" height="40" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-              <feGaussianBlur stdDeviation="5" result="blur"/>
-              <feMerge>
-                <feMergeNode in="blur"/>
-                <feMergeNode in="SourceGraphic"/>
-              </feMerge>
-            </filter>
-          </defs>
-          <rect width="120" height="120" rx="30" fill="url(#splashIconBg)"/>
-          <rect x="1.5" y="1.5" width="117" height="117" rx="28.5" stroke="white" stroke-opacity="0.22" stroke-width="3"/>
-          <rect x="27" y="68" width="16" height="26" rx="5.5" fill="#DBEAFE" fill-opacity="0.72"/>
-          <rect x="52" y="54" width="16" height="40" rx="5.5" fill="#EFF6FF" fill-opacity="0.88"/>
-          <rect x="77" y="38" width="16" height="56" rx="5.5" fill="#FFFFFF"/>
-          <polyline points="35,54 60,42 85,26" stroke="url(#splashTrend)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="35" cy="54" r="6" fill="#FFFFFF"/>
-          <circle cx="35" cy="54" r="3" fill="#2563EB"/>
-          <circle cx="60" cy="42" r="6" fill="#FFFFFF"/>
-          <circle cx="60" cy="42" r="3" fill="#2563EB"/>
-          <g filter="url(#splashDotGlow)">
-            <circle cx="85" cy="26" r="6.5" fill="#FFFFFF"/>
-            <circle cx="85" cy="26" r="3.4" fill="#10B981"/>
-          </g>
-        </svg>
+        <img src="./icons/logo-growflow.png?v=3" alt="GrowFlow" class="splash-logo-img" />
       </div>
 
       <div class="splash-title-row">
-        <span class="splash-title">My Cashflow</span>
+        <span class="splash-title">GrowFlow</span>
         <span class="splash-dot" aria-hidden="true"></span>
       </div>
-      <p class="splash-subtitle">Arus Kas &amp; Alokasi Dana</p>
+      <p class="splash-subtitle">Arus Kas &amp; Portofolio Investasi</p>
     </div>
 
     <div class="splash-footer">
@@ -96,23 +63,9 @@
       <div class="header-inner">
         <div class="header-brand">
           <span class="header-logo" aria-hidden="true">
-            <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <defs>
-                <linearGradient id="hdrLogoBg" x1="2" y1="30" x2="30" y2="2" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#2563EB"/>
-                  <stop offset="55%" stop-color="#0284C7"/>
-                  <stop offset="100%" stop-color="#0D9488"/>
-                </linearGradient>
-              </defs>
-              <rect width="32" height="32" rx="9" fill="url(#hdrLogoBg)"/>
-              <rect x="6.5" y="18" width="4.2" height="7.5" rx="1.6" fill="#DBEAFE" fill-opacity="0.85"/>
-              <rect x="13.9" y="14" width="4.2" height="11.5" rx="1.6" fill="#F0FDFA" fill-opacity="0.92"/>
-              <rect x="21.3" y="9.5" width="4.2" height="16" rx="1.6" fill="#FFFFFF"/>
-              <polyline points="8.6,14.5 16,10.5 23.4,6.2" stroke="#99F6E4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-              <circle cx="23.4" cy="6.2" r="2" fill="#FFFFFF"/>
-            </svg>
+            <img src="./icons/logo-growflow.png?v=3" alt="GrowFlow" class="header-logo-img" />
           </span>
-          <span class="header-brand-text">my cashflow</span>
+          <span class="header-brand-text">GrowFlow</span>
         </div>
 
         <nav class="desktop-nav" aria-label="Navigasi utama">
@@ -137,7 +90,7 @@
       <section id="view-overview" class="view-section active" aria-label="Ringkasan Portofolio"></section>
       <section id="view-asset-detail" class="view-section" aria-label="Detail Aset Investasi"></section>
       <section id="view-cashflow" class="view-section" aria-label="Arus Kas Bulanan"></section>
-      <section id="view-ai" class="view-section" aria-label="Asisten AI My Cashflow"></section>
+      <section id="view-ai" class="view-section" aria-label="GrowFlow AI"></section>
       <section id="view-analytics" class="view-section" aria-label="Analitik Bulanan"></section>
       <section id="view-data" class="view-section" aria-label="Pengaturan Data dan PWA"></section>
     </main>
@@ -152,7 +105,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
         <span>Cashflow</span>
       </button>
-      <button class="nav-item nav-item-ai" data-tab="ai" aria-label="Chat AI">
+      <button class="nav-item nav-item-ai" data-tab="ai" aria-label="GrowFlow AI">
         <span class="nav-ai-orb" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/><path d="M5 2l.7 1.6L7.3 4.3 5.7 5 5 6.6 4.3 5 2.7 4.3l1.6-.7L5 2z"/></svg>
         </span>
@@ -175,9 +128,9 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js" crossorigin="anonymous"></script>
-  <script src="./asset-journal-store.js?v=128"></script>
-  <script src="./asset-detail-ui.js?v=127"></script>
-  <script src="./chat-ai.js?v=128"></script>
-  <script src="./app.js?v=128"></script>
+  <script src="./asset-journal-store.js?v=129"></script>
+  <script src="./asset-detail-ui.js?v=129"></script>
+  <script src="./chat-ai.js?v=129"></script>
+  <script src="./app.js?v=129"></script>
 </body>
 </html>

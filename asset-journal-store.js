@@ -1,5 +1,5 @@
 /* ==========================================================================
-   My Cashflow — Asset Journal Store & Portfolio Calculator (Tahap 3A)
+   GrowFlow — Asset Journal Store & Portfolio Calculator (Tahap 3A)
    Separated Data Layer: Supabase CRUD (`asset_journal`) + localStorage fallback
    + Weighted Average Cost (WAC) Portfolio Calculation Engine
    ========================================================================== */

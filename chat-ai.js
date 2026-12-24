@@ -1,5 +1,5 @@
 /* ==========================================================================
-   My Cashflow — Chat AI Assistant UI & Transaction Confirmation Module
+   GrowFlow — GrowFlow AI Assistant UI & Transaction Confirmation Module
    Calls Supabase Edge Function `chat-assistant` securely (no API keys in client).
    ========================================================================== */
 
@@ -1245,7 +1245,7 @@
           <div class="ai-empty-badge" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/><path d="M5 2l.7 1.6L7.3 4.3 5.7 5 5 6.6 4.3 5 2.7 4.3l1.6-.7L5 2z"/></svg>
           </div>
-          <h2 class="ai-empty-heading">Halo! Saya Asisten My Cashflow</h2>
+          <h2 class="ai-empty-heading">Halo! Saya GrowFlow AI</h2>
           <p class="ai-empty-desc">
             Catat pemasukan cepat (cth: <em>"Gajian 5jt"</em>), setor Target Keuangan (cth: <em>"Setor 200rb ke target s23"</em>), kirim bukti transfer/struk, atau tanyakan analisis arus kasmu.
           </p>
@@ -1344,7 +1344,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/><path d="M5 2l.7 1.6L7.3 4.3 5.7 5 5 6.6 4.3 5 2.7 4.3l1.6-.7L5 2z"/></svg>
             </span>
             <div class="ai-chat-header-text">
-              <h1 class="ai-chat-title">Asisten My Cashflow</h1>
+              <h1 class="ai-chat-title">GrowFlow AI</h1>
               <p class="ai-chat-subtitle">${
                 chatState.dailyQuota && typeof chatState.dailyQuota.remaining === 'number'
                   ? `Sisa kuota AI hari ini: ${chatState.dailyQuota.remaining}/${chatState.dailyQuota.limit || 20} (reset 00:00 WIB)`

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   My Cashflow — Offline Mobile Web App / PWA Logic
+   GrowFlow — Offline Mobile Web App / PWA Logic
    Personal Monthly Cashflow & Investment Allocation Tracker
    ========================================================================== */
 
@@ -7959,7 +7959,12 @@
       return `
         <section class="card">
           <div class="section-head">
-            <h2 class="section-title">Akun &amp; Sinkronisasi Cloud</h2>
+            <div class="auth-brand-head">
+              <span class="auth-brand-logo" aria-hidden="true">
+                <img src="./icons/logo-growflow.png?v=3" alt="GrowFlow" />
+              </span>
+              <h2 class="section-title">Akun GrowFlow &amp; Cloud</h2>
+            </div>
             <span class="auth-status-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
           </div>
           <div class="auth-profile-row">
@@ -7991,11 +7996,16 @@
     return `
       <section class="card">
         <div class="section-head">
-          <h2 class="section-title">Akun &amp; Sinkronisasi Cloud</h2>
+          <div class="auth-brand-head">
+            <span class="auth-brand-logo" aria-hidden="true">
+              <img src="./icons/logo-growflow.png?v=3" alt="GrowFlow" />
+            </span>
+            <h2 class="section-title">Akun GrowFlow &amp; Cloud</h2>
+          </div>
           <span class="auth-status-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
         </div>
         <p style="margin:0 0 12px;color:var(--ink-secondary);font-size:13px;">
-          Masuk dengan Google untuk menyimpan &amp; menyinkronkan data keuangan Anda secara realtime antar perangkat. Data lokal yang sudah Anda catat akan otomatis dimigrasi saat pertama kali login.
+          Masuk dengan Google ke <strong>GrowFlow</strong> untuk menyimpan &amp; menyinkronkan data keuangan Anda secara realtime antar perangkat. Data lokal yang sudah Anda catat akan otomatis dimigrasi saat pertama kali login.
         </p>
         <button type="button" class="btn-google-login" data-action="google-login" ${state.auth.busy ? 'disabled' : ''}>
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
@@ -8262,7 +8272,7 @@
           </div>
         </section>
 
-        <footer class="account-footer">My Cashflow &bull; v1.0</footer>
+        <footer class="account-footer">GrowFlow &bull; v1.0</footer>
       </div>
     `;
 
@@ -10808,9 +10818,17 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function getExportDateStamp() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   function exportJSON() {
     const payload = {
-      app: 'My Cashflow PWA',
+      app: 'GrowFlow PWA',
       exportedAt: new Date().toISOString(),
       initialAssets: state.initialAssets,
       months: state.months,
@@ -10818,7 +10836,7 @@
       equitySnapshots: state.equitySnapshots || {},
       portfolioEquitySnapshots: state.portfolioEquitySnapshots || {}
     };
-    downloadFile('my-cashflow-backup.json', JSON.stringify(payload, null, 2), 'application/json');
+    downloadFile(`growflow-backup-${getExportDateStamp()}.json`, JSON.stringify(payload, null, 2), 'application/json');
     showToast('Backup JSON diunduh');
   }
 
@@ -10848,7 +10866,7 @@
       return `"${str.replace(/"/g, '""')}"`;
     };
     const csv = rows.map((r) => r.map(csvCell).join(',')).join('\n');
-    downloadFile('my-cashflow-export.csv', '\uFEFF' + csv, 'text/csv;charset=utf-8');
+    downloadFile(`growflow-export-${getExportDateStamp()}.csv`, '\uFEFF' + csv, 'text/csv;charset=utf-8');
     showToast('File CSV diunduh');
   }
 

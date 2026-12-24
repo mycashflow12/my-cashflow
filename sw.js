@@ -1,17 +1,21 @@
-const CACHE_NAME = 'my-cashflow-pwa-v128';
+const CACHE_NAME = 'growflow-pwa-v129';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=127',
-  './asset-journal-store.js?v=128',
-  './asset-detail-ui.js?v=127',
-  './chat-ai.js?v=128',
-  './app.js?v=128',
-  './manifest.webmanifest?v=4',
-  './icons/icon-192.png?v=2',
-  './icons/icon-512.png?v=2',
-  './icons/apple-touch-icon.png?v=2',
-  './icons/icon.svg?v=2'
+  './styles.css?v=129',
+  './asset-journal-store.js?v=129',
+  './asset-detail-ui.js?v=129',
+  './chat-ai.js?v=129',
+  './app.js?v=129',
+  './manifest.webmanifest?v=5',
+  './favicon.ico?v=3',
+  './icons/favicon.png?v=3',
+  './icons/logo-growflow.png?v=3',
+  './icons/icon-192.png?v=3',
+  './icons/icon-512.png?v=3',
+  './icons/icon-maskable-192.png?v=3',
+  './icons/icon-maskable-512.png?v=3',
+  './icons/apple-touch-icon.png?v=3'
 ];
 
 self.addEventListener('install', (event) => {

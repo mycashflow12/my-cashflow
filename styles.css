@@ -1,5 +1,5 @@
 /* ==========================================================================
-   My Cashflow — Mobile Fintech PWA Design System
+   GrowFlow — Mobile Fintech PWA Design System
    Palette: Royal Blue, Light Sky Blue & Cool Slate Gray
    ========================================================================== */
 
@@ -130,19 +130,24 @@ button, input, select {
 }
 
 .header-logo {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: 9px;
+  background: #FFFFFF;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  padding: 3px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.22);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.07);
 }
 
-.header-logo svg {
+.header-logo svg,
+.header-logo img {
   width: 100%;
   height: 100%;
+  object-fit: contain;
   display: block;
 }
 
@@ -4299,17 +4304,52 @@ button, input, select {
   width: 102px;
   height: 102px;
   border-radius: 28px;
+  background: #FFFFFF;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   box-shadow:
-    0 20px 42px -12px rgba(37, 99, 235, 0.38),
-    0 6px 16px -6px rgba(29, 78, 216, 0.22);
+    0 20px 42px -12px rgba(37, 99, 235, 0.24),
+    0 6px 16px -6px rgba(15, 23, 42, 0.1);
   margin-bottom: 24px;
 }
 
-.splash-icon svg {
+.splash-icon svg,
+.splash-icon img {
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: 28px;
+  object-fit: contain;
+}
+
+.auth-brand-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.auth-brand-logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: #FFFFFF;
+  border: 1px solid rgba(226, 232, 240, 0.95);
+  padding: 2.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+
+.auth-brand-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .splash-title-row {

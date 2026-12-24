@@ -1,5 +1,5 @@
 /* ==========================================================================
-   My Cashflow — Asset Detail View & Adaptive Transaction Modal UI (Tahap 3A)
+   GrowFlow — Asset Detail View & Adaptive Transaction Modal UI (Tahap 3A)
    Separated UI Layer consuming window.AssetJournalStore
    ========================================================================== */
 
