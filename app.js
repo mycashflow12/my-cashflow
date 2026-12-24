@@ -162,6 +162,7 @@
       calendarSelectedDate: null
     },
     equitySnapshots: {},       // 'YYYY-MM' -> number (frozen end-of-month Total Equity)
+    portfolioEquitySnapshots: {}, // 'YYYY-MM' -> number (frozen end-of-month Portofolio Investasi Equity)
     trash: [],                 // FIFO soft-deleted items (max 30, newest first)
     accountSubView: 'main',    // 'main' | 'trash'
     openMonthMenuId: null      // monthId of currently open "..." dropdown
@@ -178,6 +179,7 @@
   const SIM_MAX_YEARS = 70;
   const SIM_MAX_CAGR = 70;
   const EQUITY_SNAPSHOTS_STORAGE_KEY = 'my_cashflow_equity_snapshots_v1';
+  const PORTFOLIO_EQUITY_SNAPSHOTS_STORAGE_KEY = 'my_cashflow_portfolio_equity_snapshots_v1';
   const MASKED_NOMINAL = 'Rp ••••••••';
   const MASKED_USD_NOMINAL = '$ •••••';
   const MASKED_ANALYTICS_NOMINAL = 'Rp •••••••';
@@ -237,16 +239,33 @@
   function loadEquitySnapshots() {
     try {
       const raw = localStorage.getItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
-      if (!raw) return;
-      state.equitySnapshots = normalizeEquitySnapshots(JSON.parse(raw));
+      if (raw) {
+        state.equitySnapshots = normalizeEquitySnapshots(JSON.parse(raw));
+      }
     } catch (err) {
       state.equitySnapshots = {};
+    }
+    try {
+      const rawPortfolio = localStorage.getItem(PORTFOLIO_EQUITY_SNAPSHOTS_STORAGE_KEY);
+      if (rawPortfolio) {
+        state.portfolioEquitySnapshots = normalizeEquitySnapshots(JSON.parse(rawPortfolio));
+      }
+    } catch (err) {
+      state.portfolioEquitySnapshots = {};
     }
   }
 
   function saveEquitySnapshots() {
     try {
       localStorage.setItem(EQUITY_SNAPSHOTS_STORAGE_KEY, JSON.stringify(state.equitySnapshots || {}));
+    } catch (err) {
+      // ignore storage errors
+    }
+  }
+
+  function savePortfolioEquitySnapshots() {
+    try {
+      localStorage.setItem(PORTFOLIO_EQUITY_SNAPSHOTS_STORAGE_KEY, JSON.stringify(state.portfolioEquitySnapshots || {}));
     } catch (err) {
       // ignore storage errors
     }
@@ -261,6 +280,18 @@
     if (state.equitySnapshots[monthKey] !== rounded) {
       state.equitySnapshots[monthKey] = rounded;
       saveEquitySnapshots();
+    }
+  }
+
+  function recordPortfolioEquitySnapshot(monthKey, equityVal) {
+    if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return;
+    const rounded = Math.round(Number(equityVal) || 0);
+    if (!state.portfolioEquitySnapshots || typeof state.portfolioEquitySnapshots !== 'object') {
+      state.portfolioEquitySnapshots = {};
+    }
+    if (state.portfolioEquitySnapshots[monthKey] !== rounded) {
+      state.portfolioEquitySnapshots[monthKey] = rounded;
+      savePortfolioEquitySnapshots();
     }
   }
 
@@ -1693,11 +1724,13 @@
       localStorage.removeItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY);
       localStorage.removeItem(SIM_PREFS_STORAGE_KEY);
       localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
+      localStorage.removeItem(PORTFOLIO_EQUITY_SNAPSHOTS_STORAGE_KEY);
     } catch (err) {}
     state.hideBalance = false;
     state.hideZeroInstruments = false;
     state.includeRdpuInEmergency = false;
     state.equitySnapshots = {};
+    state.portfolioEquitySnapshots = {};
     state.sim.years = 10;
     state.sim.cagr = 10;
     state.sim.customInitial = null;
@@ -2651,6 +2684,7 @@
         shortLabel: `${shortMon} ${rmy.year}`,
         deposit: monthlySaved,
         investedOnly: met.totalInvested,
+        portfolioDeposit: Math.max(0, Math.round(monthPortfolioInvested)),
         activeAllocCount: met.activeAllocCount,
         netCash: met.netCash,
         cumulative,
@@ -2889,6 +2923,38 @@
       s.pnlPctVal = ptPnl.pnlPct;
       s.pnlInfo = ptPnl;
       s.isCurrentMonth = (idx === liveIdx);
+
+      // Murni Portofolio Investasi (keluarkan Sisa Kas, Dana Darurat, & Target Keuangan) untuk grafik Home
+      const portfolioExtWithdrawDeduction = externalWithdrawEntries.reduce((sum, w) => {
+        if (!isPortfolioInvestmentAsset({ name: w.assetName, type: 'investment', isUsdCash: isUsdCashName(w.assetName) })) {
+          return sum;
+        }
+        const m = /^(\d{4})-(\d{2})/.exec(String(w.txDate || ''));
+        if (!m) return sum;
+        const wYM = parseInt(m[1], 10) * 100 + parseInt(m[2], 10);
+        return wYM <= itemYM ? sum + (Number(w.amountIdr) || 0) : sum;
+      }, 0);
+      let portfolioModal = Math.max(0, Math.round((Number(s.cumulativePortfolioInvestModal) || 0) - portfolioExtWithdrawDeduction));
+      let portfolioEquity = portfolioModal;
+      if (idx === liveIdx) {
+        if (idx === monthlySeries.length - 1) {
+          portfolioModal = totalInvestmentModalIdr;
+        }
+        portfolioEquity = Math.round(portfolioModal + pureInvestmentPnlIdr);
+        recordPortfolioEquitySnapshot(monthKey, portfolioEquity);
+      } else if (itemYM < curYM || (liveIdx >= 0 && idx < liveIdx)) {
+        const pSnap = state.portfolioEquitySnapshots && state.portfolioEquitySnapshots[monthKey];
+        if (typeof pSnap === 'number' && isFinite(pSnap)) {
+          portfolioEquity = Math.round(pSnap);
+        }
+      }
+      const portfolioPnlInfo = computeTotalAssetPnl(portfolioEquity, portfolioModal);
+      s.portfolioModal = portfolioPnlInfo.totalModal;
+      s.portfolioEquity = portfolioPnlInfo.totalEquity;
+      s.portfolioPnl = portfolioPnlInfo.pnlIdr;
+      s.portfolioPnlPct = portfolioPnlInfo.pnlRatio;
+      s.portfolioPnlPctVal = portfolioPnlInfo.pnlPct;
+      s.portfolioPnlInfo = portfolioPnlInfo;
     });
 
     // Total PnL khusus dari instrumen investasi saja (abaikan tabungan/kas & dana darurat)
@@ -3322,9 +3388,9 @@
     const plotH = H - padT - padB;
 
     const maxVal = Math.max(1000000, ...series.map((d) => {
-      const eq = Number(d.equity != null ? d.equity : d.cumulative) || 0;
-      const mod = Number(d.modal != null ? d.modal : d.cumulative) || 0;
-      const dep = Math.max(0, Math.round(Number(d.investedOnly) || 0));
+      const eq = Number(d.portfolioEquity != null ? d.portfolioEquity : (d.equity != null ? d.equity : d.cumulative)) || 0;
+      const mod = Number(d.portfolioModal != null ? d.portfolioModal : (d.modal != null ? d.modal : d.cumulative)) || 0;
+      const dep = Math.max(0, Math.round(Number(d.portfolioDeposit != null ? d.portfolioDeposit : d.investedOnly) || 0));
       return Math.max(eq, mod, dep);
     }));
     const { yMax, ticks } = niceScale(maxVal * 1.06, 4);
@@ -3335,13 +3401,10 @@
     const baseY = padT + plotH;
 
     const points = series.map((d, i) => {
-      const pnlInfo = d.pnlInfo || computeTotalAssetPnl(
-        d.equity != null ? d.equity : d.cumulative,
-        d.modal != null ? d.modal : d.cumulative,
-        d.investModalBase != null ? d.investModalBase : undefined,
-        typeof d.pnl === 'number' && Number.isFinite(d.pnl) ? d.pnl : undefined
-      );
-      const depVal = Math.max(0, Math.round(Number(d.investedOnly) || 0));
+      const modalRaw = d.portfolioModal != null ? d.portfolioModal : (d.modal != null ? d.modal : d.cumulative);
+      const equityRaw = d.portfolioEquity != null ? d.portfolioEquity : (d.equity != null ? d.equity : d.cumulative);
+      const pnlInfo = d.portfolioPnlInfo || computeTotalAssetPnl(equityRaw, modalRaw);
+      const depVal = Math.max(0, Math.round(Number(d.portfolioDeposit != null ? d.portfolioDeposit : d.investedOnly) || 0));
       return {
         ...d,
         i,
@@ -3383,7 +3446,7 @@
     return `
       <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
         data-scrub-vbw="${W}" data-scrub-left="${scrubLeft.toFixed(2)}" data-scrub-width="${scrubWidth.toFixed(2)}" data-scrub-count="${n}"
-        role="img" aria-label="Grafik Perkembangan Total Aset">
+        role="img" aria-label="Grafik Perkembangan Portofolio Investasi">
         <defs>
           <linearGradient id="areaEmeraldGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#10B981" stop-opacity="0.20"/>
@@ -4032,12 +4095,10 @@
 
   function renderGrowthReadoutHtml(pt) {
     if (!pt) return '';
-    const pnlInfo = pt.pnlInfo || computeTotalAssetPnl(
-      pt.equity != null ? pt.equity : pt.cumulative,
-      pt.modal != null ? pt.modal : pt.cumulative,
-      pt.investModalBase != null ? pt.investModalBase : undefined,
-      typeof pt.pnl === 'number' && Number.isFinite(pt.pnl) ? pt.pnl : undefined
-    );
+    const modalRaw = pt.portfolioModal != null ? pt.portfolioModal : (pt.modal != null ? pt.modal : pt.cumulative);
+    const equityRaw = pt.portfolioEquity != null ? pt.portfolioEquity : (pt.equity != null ? pt.equity : pt.cumulative);
+    const pnlInfo = pt.portfolioPnlInfo || computeTotalAssetPnl(equityRaw, modalRaw);
+    const depVal = Math.max(0, Math.round(Number(pt.portfolioDeposit != null ? pt.portfolioDeposit : pt.investedOnly) || 0));
     const pnlClass = pnlInfo.isProfit ? 'is-emerald' : 'is-loss';
     const pnlNominalText = state.hideBalance ? 'Rp •••••••' : pnlInfo.nominalText;
     const pnlPctText = pnlInfo.pctText;
@@ -4053,7 +4114,7 @@
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
         <span class="chart-metric-item"><span class="chart-metric-lbl">PnL</span><strong class="${pnlClass}" data-ro="pnl">${escapeHtml(pnlNominalText)} (${escapeHtml(pnlPctText)})</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep" data-ro="deposit">${escapeHtml(maskOverviewMoney(formatRp(Math.max(0, Math.round(Number(pt.investedOnly) || 0)))))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Setoran</span><strong class="is-emerald-deep" data-ro="deposit">${escapeHtml(maskOverviewMoney(formatRp(depVal)))}</strong></span>
       </div>
     `;
   }
@@ -4065,14 +4126,11 @@
       elReadout.innerHTML = renderGrowthReadoutHtml(pt);
       return;
     }
-    const pnlInfo = pt.pnlInfo || computeTotalAssetPnl(
-      pt.equity != null ? pt.equity : pt.cumulative,
-      pt.modal != null ? pt.modal : pt.cumulative,
-      pt.investModalBase != null ? pt.investModalBase : undefined,
-      typeof pt.pnl === 'number' && Number.isFinite(pt.pnl) ? pt.pnl : undefined
-    );
+    const modalRaw = pt.portfolioModal != null ? pt.portfolioModal : (pt.modal != null ? pt.modal : pt.cumulative);
+    const equityRaw = pt.portfolioEquity != null ? pt.portfolioEquity : (pt.equity != null ? pt.equity : pt.cumulative);
+    const pnlInfo = pt.portfolioPnlInfo || computeTotalAssetPnl(equityRaw, modalRaw);
     const pnlNominalText = state.hideBalance ? 'Rp •••••••' : pnlInfo.nominalText;
-    const depVal = Math.max(0, Math.round(Number(pt.investedOnly) || 0));
+    const depVal = Math.max(0, Math.round(Number(pt.portfolioDeposit != null ? pt.portfolioDeposit : pt.investedOnly) || 0));
     elMonth.textContent = chartAxisLabel(pt, true);
     const elEq = elReadout.querySelector('[data-ro="equity"]');
     const elMod = elReadout.querySelector('[data-ro="modal"]');
@@ -5158,7 +5216,7 @@
           <div class="chart-header">
             <h2 class="section-title">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
-              Grafik Perkembangan Total Aset
+              Grafik Perkembangan Portofolio Investasi
             </h2>
             <div class="chart-legend">
               ${(() => {
@@ -10203,7 +10261,8 @@
       initialAssets: state.initialAssets,
       months: state.months,
       financialGoals: state.financialGoals || [],
-      equitySnapshots: state.equitySnapshots || {}
+      equitySnapshots: state.equitySnapshots || {},
+      portfolioEquitySnapshots: state.portfolioEquitySnapshots || {}
     };
     downloadFile('my-cashflow-backup.json', JSON.stringify(payload, null, 2), 'application/json');
     showToast('Backup JSON diunduh');
@@ -10248,6 +10307,10 @@
         if (parsed.equitySnapshots && typeof parsed.equitySnapshots === 'object') {
           state.equitySnapshots = normalizeEquitySnapshots(parsed.equitySnapshots);
           saveEquitySnapshots();
+        }
+        if (parsed.portfolioEquitySnapshots && typeof parsed.portfolioEquitySnapshots === 'object') {
+          state.portfolioEquitySnapshots = normalizeEquitySnapshots(parsed.portfolioEquitySnapshots);
+          savePortfolioEquitySnapshots();
         }
         cleanLegacySeedNotes(state.months);
         state.sim.customInitial = null;
@@ -10622,8 +10685,10 @@
           state.initialAssets = createDefaultInitialAssets();
           state.financialGoals = [];
           state.equitySnapshots = {};
+          state.portfolioEquitySnapshots = {};
           try {
             localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
+            localStorage.removeItem(PORTFOLIO_EQUITY_SNAPSHOTS_STORAGE_KEY);
           } catch (err) {}
           state.selectedMonthId = getDefaultCashflowTargetId();
           state.selectedChartIdx = state.months.length - 1;
