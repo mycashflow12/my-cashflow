@@ -118,6 +118,7 @@
     activeTab: 'overview',      // 'overview' | 'cashflow' | 'analytics' | 'data'
     hideBalance: false,
     hideZeroInstruments: false,
+    hideZeroAllocations: false,
     includeRdpuInEmergency: false,
     selectedMonthId: null,
     cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
@@ -173,6 +174,7 @@
 
   const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
   const HIDE_ZERO_INSTRUMENTS_STORAGE_KEY = 'my_cashflow_hide_zero_instruments_v1';
+  const HIDE_ZERO_ALLOCATIONS_STORAGE_KEY = 'my_cashflow_hide_zero_allocations_v1';
   const INCLUDE_RDPU_EMERGENCY_STORAGE_KEY = 'my_cashflow_include_rdpu_emergency_v1';
   const STANDARD_HOME_INVESTMENT_NAMES = ['Saham ID', 'US Stock', 'US ETF', 'RDPU', 'Gold', 'Bonds', 'BTC'];
   const SIM_PREFS_STORAGE_KEY = 'my_cashflow_sim_prefs_v1';
@@ -1327,11 +1329,15 @@
         if (remoteInit && typeof remoteInit.hideZeroInstruments === 'boolean') {
           state.hideZeroInstruments = remoteInit.hideZeroInstruments;
         }
+        if (remoteInit && typeof remoteInit.hideZeroAllocations === 'boolean') {
+          state.hideZeroAllocations = remoteInit.hideZeroAllocations;
+        }
         if (remoteInit && typeof remoteInit.includeRdpuInEmergency === 'boolean') {
           state.includeRdpuInEmergency = remoteInit.includeRdpuInEmergency;
         }
         try {
           localStorage.setItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY, state.hideZeroInstruments ? '1' : '0');
+          localStorage.setItem(HIDE_ZERO_ALLOCATIONS_STORAGE_KEY, state.hideZeroAllocations ? '1' : '0');
           localStorage.setItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY, state.includeRdpuInEmergency ? '1' : '0');
         } catch (err) {}
         const yr = parseInt(remoteSettings.sim_years, 10);
@@ -1419,6 +1425,7 @@
       normalizedInitForCloud.trashBin = normalizeTrashList(state.trash);
       normalizedInitForCloud.financialGoals = normalizeFinancialGoals(state.financialGoals);
       normalizedInitForCloud.hideZeroInstruments = Boolean(state.hideZeroInstruments);
+      normalizedInitForCloud.hideZeroAllocations = Boolean(state.hideZeroAllocations);
       normalizedInitForCloud.includeRdpuInEmergency = Boolean(state.includeRdpuInEmergency);
       const settingsPayload = {
         user_id: userId,
@@ -1726,6 +1733,7 @@
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(HIDE_BALANCE_STORAGE_KEY);
       localStorage.removeItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY);
+      localStorage.removeItem(HIDE_ZERO_ALLOCATIONS_STORAGE_KEY);
       localStorage.removeItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY);
       localStorage.removeItem(SIM_PREFS_STORAGE_KEY);
       localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
@@ -1733,6 +1741,7 @@
     } catch (err) {}
     state.hideBalance = false;
     state.hideZeroInstruments = false;
+    state.hideZeroAllocations = false;
     state.includeRdpuInEmergency = false;
     state.equitySnapshots = {};
     state.portfolioEquitySnapshots = {};
@@ -3847,17 +3856,17 @@
     const initial = Math.max(0, Math.round(investTotal));
     const series = summary.monthlySeries || [];
     let monthly = 0;
-    const monthsWithAlloc = series.filter(
-      (s) => s && ((Number(s.activeAllocCount) || 0) > 0 || (Number(s.investedOnly) || 0) > 0)
+    const monthsWithPureInvest = series.filter(
+      (s) => s && (Number(s.portfolioDeposit) || 0) > 0
     );
-    if (monthsWithAlloc.length === 1) {
-      monthly = Math.max(0, Math.round(Number(monthsWithAlloc[0].investedOnly) || 0));
-    } else if (monthsWithAlloc.length > 1) {
-      const totalInvested = monthsWithAlloc.reduce(
-        (sum, s) => sum + Math.max(0, Number(s.investedOnly) || 0),
+    if (monthsWithPureInvest.length === 1) {
+      monthly = Math.max(0, Math.round(Number(monthsWithPureInvest[0].portfolioDeposit) || 0));
+    } else if (monthsWithPureInvest.length > 1) {
+      const totalPureInvested = monthsWithPureInvest.reduce(
+        (sum, s) => sum + Math.max(0, Number(s.portfolioDeposit) || 0),
         0
       );
-      monthly = Math.round(totalInvested / monthsWithAlloc.length);
+      monthly = Math.round(totalPureInvested / monthsWithPureInvest.length);
     }
     return { initial, monthly, years: 10, cagr: 10 };
   }
@@ -4272,7 +4281,7 @@
     return `
       <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
         data-scrub-vbw="${W}" data-scrub-left="${scrubLeft.toFixed(2)}" data-scrub-width="${scrubWidth.toFixed(2)}" data-scrub-count="${n}"
-        role="img" aria-label="Perbandingan Income, Pengeluaran dan Investasi per Bulan">
+        role="img" aria-label="Perbandingan Income, Pengeluaran dan Alokasi / Disisihkan per Bulan">
         ${ticks.map((t) => {
           const y = getY(t);
           return `
@@ -4321,7 +4330,7 @@
           return `
             <rect class="chart-hit" data-analytics-chart-idx="${i}" x="${(cx - groupW / 2).toFixed(1)}" y="${padT}"
               width="${groupW.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
-              <title>${escapeHtml(chartAxisLabel(s, true))} — Income ${escapeHtml(maskAnalyticsMoney(formatRp(s.income)))} | Pengeluaran ${escapeHtml(maskAnalyticsMoney(formatRp(s.expenses)))} | Investasi ${escapeHtml(maskAnalyticsMoney(formatRp(s.investedOnly)))}</title>
+              <title>${escapeHtml(chartAxisLabel(s, true))} — Income ${escapeHtml(maskAnalyticsMoney(formatRp(s.income)))} | Pengeluaran ${escapeHtml(maskAnalyticsMoney(formatRp(s.expenses)))} | Alokasi / Disisihkan ${escapeHtml(maskAnalyticsMoney(formatRp(s.investedOnly)))}</title>
             </rect>
           `;
         }).join('')}
@@ -4639,7 +4648,7 @@
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
         <span class="chart-metric-item"><span class="chart-metric-lbl">Pengeluaran</span><strong class="is-muted" data-ro="expenses">${escapeHtml(maskAnalyticsMoney(formatRp(pt.expenses)))}</strong></span>
         <span class="chart-metric-sep is-always" aria-hidden="true"></span>
-        <span class="chart-metric-item"><span class="chart-metric-lbl">Investasi</span><strong data-ro="invest">${escapeHtml(maskAnalyticsMoney(formatRp(pt.investedOnly)))}</strong></span>
+        <span class="chart-metric-item"><span class="chart-metric-lbl">Alokasi / Disisihkan</span><strong data-ro="invest">${escapeHtml(maskAnalyticsMoney(formatRp(pt.investedOnly)))}</strong></span>
       </div>
     `;
   }
@@ -5343,7 +5352,7 @@
               <span class="hero-meta-value ${lastDepositClass} ${lastDepositText.length >= 14 ? 'is-long' : ''} tabular">${escapeHtml(lastDepositText)}</span>
             </div>
             <div class="hero-meta-item">
-              <span class="hero-meta-label">Rata-rata Porsi Investasi</span>
+              <span class="hero-meta-label">Rata-rata Alokasi / Disisihkan</span>
               <span class="hero-meta-value is-dark tabular">${escapeHtml(formatPct(summary.avgInvestRate))}</span>
             </div>
             <div class="hero-meta-item">
@@ -5967,37 +5976,59 @@
                 ALOKASI DANA
               </span>
               <div class="ledger-head-right">
-                <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
                 <button class="btn-add-pill is-blue" data-action="add-item" data-month-id="${escapeHtml(month.id)}" data-section="allocations"
                   ${funds.isLocked ? 'disabled aria-disabled="true" title="Isi Income bulan ini atau Saldo Cash Awal terlebih dahulu"' : ''}>+ Tambah</button>
               </div>
             </div>
+            <div class="ledger-tools-bar">
+              <button type="button"
+                class="zero-toggle-btn ${state.hideZeroAllocations ? 'is-active' : ''}"
+                data-action="toggle-hide-zero-allocations"
+                role="switch"
+                aria-checked="${state.hideZeroAllocations ? 'true' : 'false'}"
+                title="Sembunyikan pos alokasi yang masih bernilai Rp 0">
+                <span class="zero-toggle-track" aria-hidden="true"><span class="zero-toggle-thumb"></span></span>
+                <span class="zero-toggle-label">Sembunyikan Rp 0</span>
+              </button>
+              <span class="ledger-col-hint">JUMLAH &amp; PORSI</span>
+            </div>
             ${funds.isLocked ? `<div class="alloc-income-lock-hint">Isi <strong>Income</strong> bulan ini atau <strong>Cash Awal</strong> (di Aset Awal) terlebih dahulu untuk mengisi Alokasi Dana.</div>` : ''}
             <div class="ledger-rows">
-              ${month.allocations.map((item, idx) => {
-                const amt = Number(item.amount) || 0;
-                const color = getCategoryColor(item, idx);
-                const allocPctBase = met.totalIncome > 0 ? met.totalIncome : met.totalAllocation;
-                const pct = allocPctBase > 0 ? amt / allocPctBase : 0;
-                const isSelected = selSlice === item.id;
-                return `
-                  <div class="ledger-row ${amt === 0 ? 'is-zero' : ''} ${isSelected ? 'active-slice' : ''}"
-                    data-action="edit-item" data-month-id="${escapeHtml(month.id)}"
-                    data-section="allocations" data-item-id="${escapeHtml(item.id)}">
-                    <div class="row-left">
-                      <span class="row-dot" style="background:${color}"></span>
-                      <div class="row-info">
-                        <span class="row-name">${escapeHtml(item.name)}</span>
-                        ${item.note ? `<span class="row-note">${escapeHtml(item.note)}</span>` : ''}
+              ${(() => {
+                const indexedAllocs = month.allocations.map((item, idx) => ({ item, idx }));
+                const visibleAllocs = state.hideZeroAllocations
+                  ? indexedAllocs.filter(({ item }) => (Number(item.amount) || 0) !== 0)
+                  : indexedAllocs;
+                if (visibleAllocs.length === 0) {
+                  return state.hideZeroAllocations && month.allocations.length > 0
+                    ? `<div class="ledger-empty-hint">Semua pos alokasi bulan ini masih bernilai Rp 0. Matikan <strong>Sembunyikan Rp 0</strong> untuk melihat atau mengisinya.</div>`
+                    : `<div class="ledger-empty-hint">Belum ada pos alokasi dana.</div>`;
+                }
+                return visibleAllocs.map(({ item, idx }) => {
+                  const amt = Number(item.amount) || 0;
+                  const color = getCategoryColor(item, idx);
+                  const allocPctBase = met.totalIncome > 0 ? met.totalIncome : met.totalAllocation;
+                  const pct = allocPctBase > 0 ? amt / allocPctBase : 0;
+                  const isSelected = selSlice === item.id;
+                  return `
+                    <div class="ledger-row ${amt === 0 ? 'is-zero' : ''} ${isSelected ? 'active-slice' : ''}"
+                      data-action="edit-item" data-month-id="${escapeHtml(month.id)}"
+                      data-section="allocations" data-item-id="${escapeHtml(item.id)}">
+                      <div class="row-left">
+                        <span class="row-dot" style="background:${color}"></span>
+                        <div class="row-info">
+                          <span class="row-name">${escapeHtml(item.name)}</span>
+                          ${item.note ? `<span class="row-note">${escapeHtml(item.note)}</span>` : ''}
+                        </div>
+                      </div>
+                      <div class="row-right tabular">
+                        <span class="row-amount">${escapeHtml(formatRp(amt))}</span>
+                        <span class="row-pct">${escapeHtml(formatPct(pct))}</span>
                       </div>
                     </div>
-                    <div class="row-right tabular">
-                      <span class="row-amount">${escapeHtml(formatRp(amt))}</span>
-                      <span class="row-pct">${escapeHtml(formatPct(pct))}</span>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
+                  `;
+                }).join('');
+              })()}
             </div>
           </div>
         </article>
@@ -7116,7 +7147,7 @@
           ${showMoM ? `<div class="stat-mom ${momIncome.toneClass} tabular">${escapeHtml(momIncome.text)}</div>` : ''}
         </div>
         <div class="stat-card">
-          <div class="stat-label">Rata-rata Investasi</div>
+          <div class="stat-label">Rata-rata Alokasi / Disisihkan</div>
           <div class="stat-value blue tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(avgInvest)))}</div>
           <div class="stat-sub tabular">${escapeHtml(formatPct(summary.avgInvestRate))} dari income</div>
           ${showMoM ? `<div class="stat-mom ${momInvest.toneClass} tabular">${escapeHtml(momInvest.text)}</div>` : ''}
@@ -7124,7 +7155,7 @@
         <div class="stat-card">
           <div class="stat-label">Rata-rata Pengeluaran</div>
           <div class="stat-value tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(avgExpense)))}</div>
-          <div class="stat-sub">non-investasi</div>
+          <div class="stat-sub">non-alokasi</div>
           ${showMoM ? `<div class="stat-mom ${momExpense.toneClass} tabular">${escapeHtml(momExpense.text)}</div>` : ''}
         </div>
         <div class="stat-card">
@@ -7174,7 +7205,7 @@
 
       <section class="card chart-card">
         <div class="chart-header">
-          <h2 class="section-title">Perbandingan Income, Pengeluaran &amp; Investasi</h2>
+          <h2 class="section-title">Perbandingan Income, Pengeluaran &amp; Alokasi / Disisihkan</h2>
           <div class="chart-legend">
             ${(() => {
               const st = getChartStepForView('view-analytics', filteredSeries.length);
@@ -7182,7 +7213,7 @@
             })()}
             <span class="legend-item"><span class="legend-dot" style="background:#CBD5E1"></span>Income</span>
             <span class="legend-item"><span class="legend-dot" style="background:#64748B"></span>Pengeluaran</span>
-            <span class="legend-item"><span class="legend-dot" style="background:#2563EB"></span>Investasi</span>
+            <span class="legend-item"><span class="legend-dot" style="background:#2563EB"></span>Alokasi / Disisihkan</span>
           </div>
         </div>
         ${filteredSeries.length > 0 ? `
@@ -7347,17 +7378,17 @@
     const aggrRatio = totalInvestmentPortfolio > 0 ? aggressiveTotal / totalInvestmentPortfolio : 0;
     const defRatio = totalInvestmentPortfolio > 0 ? defensiveTotal / totalInvestmentPortfolio : 0;
 
-    // Currency Exposure aggregation
+    // Currency Exposure aggregation — murni instrumen investasi (keluarkan Kas & Dana Darurat)
     let idrTotal = 0;
     let usdGlobalTotal = 0;
-    activePositiveAssets.forEach((item) => {
+    activeInvestmentAssets.forEach((item) => {
       const cls = classifyPortfolioAsset(item.raw);
       if (cls.isUsdGlobal) usdGlobalTotal += item.amount;
       else idrTotal += item.amount;
     });
 
-    const idrRatio = totalActiveAssets > 0 ? idrTotal / totalActiveAssets : 0;
-    const usdRatio = totalActiveAssets > 0 ? usdGlobalTotal / totalActiveAssets : 0;
+    const idrRatio = totalInvestmentPortfolio > 0 ? idrTotal / totalInvestmentPortfolio : 0;
+    const usdRatio = totalInvestmentPortfolio > 0 ? usdGlobalTotal / totalInvestmentPortfolio : 0;
 
     // Asset Performance (Best & Worst) — investment instruments only (exclude Sisa Kas, USD Cash, Dana Darurat)
     const investPerfList = allInstruments
@@ -7487,7 +7518,7 @@
             <p class="analytics-card-sub">Perbandingan aset berbasis Rupiah &amp; Dolar/Global</p>
           </div>
         </div>
-        ${totalActiveAssets > 0 ? `
+        ${totalInvestmentPortfolio > 0 ? `
           <div class="stacked-bar-track is-currency" role="img" aria-label="Eksposur Mata Uang IDR vs USD Global">
             <div class="stacked-bar-seg is-idr" style="width:${(idrRatio * 100).toFixed(1)}%"></div>
             <div class="stacked-bar-seg is-usd" style="width:${(usdRatio * 100).toFixed(1)}%"></div>
@@ -9329,7 +9360,7 @@
             <form id="goal-rdpu-value-form" class="goal-rdpu-update-row">
               <input id="g-rdpu-cur-val" class="input-control tabular" type="text" inputmode="numeric"
                 placeholder="Nilai Saat Ini (Rp)"
-                value="${escapeHtml(String(goal.currentValue))}" />
+                value="${escapeHtml(Math.max(0, Math.round(Number(goal.currentValue) || 0)).toLocaleString('id-ID'))}" />
               <button type="submit" class="btn-secondary">Update Nilai</button>
             </form>
             <div class="goal-rdpu-hint">${escapeHtml(manualHintText)}</div>
@@ -9394,11 +9425,18 @@
       settleBtn.addEventListener('click', () => openGoalSettleModal(goal.id));
     }
 
+    const rdpuValInput = document.getElementById('g-rdpu-cur-val');
+    if (rdpuValInput) {
+      rdpuValInput.addEventListener('input', () => {
+        formatMoneyInputLive(rdpuValInput);
+      });
+    }
+
     const rdpuForm = document.getElementById('goal-rdpu-value-form');
     if (rdpuForm) {
       rdpuForm.addEventListener('submit', (e) => {
         e.preventDefault();
-        const rawInput = document.getElementById('g-rdpu-cur-val').value.trim();
+        const rawInput = (rdpuValInput ? rdpuValInput.value : '').trim();
         const rawGoal = (state.financialGoals || []).find((g) => g.id === goal.id);
         if (!rawGoal) return;
         const gLabel = getGoalInstrumentLabel(rawGoal.instrument);
@@ -11244,6 +11282,13 @@
         } catch (err) {}
         scheduleCloudSync();
         renderOverview();
+      } else if (action === 'toggle-hide-zero-allocations') {
+        state.hideZeroAllocations = !state.hideZeroAllocations;
+        try {
+          localStorage.setItem(HIDE_ZERO_ALLOCATIONS_STORAGE_KEY, state.hideZeroAllocations ? '1' : '0');
+        } catch (err) {}
+        scheduleCloudSync();
+        renderCashflow();
       } else if (action === 'set-analytics-subtab') {
         const nextSub = actionEl.dataset.subtab === 'portfolio' ? 'portfolio' : 'cashflow';
         if (state.analytics.subTab !== nextSub) {
@@ -12267,6 +12312,7 @@
       }
       state.hideBalance = localStorage.getItem(HIDE_BALANCE_STORAGE_KEY) === '1';
       state.hideZeroInstruments = localStorage.getItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY) === '1';
+      state.hideZeroAllocations = localStorage.getItem(HIDE_ZERO_ALLOCATIONS_STORAGE_KEY) === '1';
       state.includeRdpuInEmergency = localStorage.getItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY) === '1';
     } catch (err) {
       // ignore storage errors

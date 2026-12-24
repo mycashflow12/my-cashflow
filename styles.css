@@ -2406,6 +2406,26 @@ button, input, select {
   flex-shrink: 0;
 }
 
+.ledger-tools-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.ledger-empty-hint {
+  padding: 12px 10px;
+  margin-top: 4px;
+  border-radius: 10px;
+  background: var(--bg-subtle, #F8FAFC);
+  border: 1px dashed var(--border-subtle);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-tertiary);
+  text-align: center;
+}
+
 .ledger-rows {
   display: flex;
   flex-direction: column;
@@ -5691,9 +5711,69 @@ button, input, select {
   .ad-summary-grid.is-btc-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+  .ad-summary-grid.is-two-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .ad-stat-box.is-wide {
     grid-column: auto;
   }
+}
+
+.ad-summary-grid.is-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+}
+
+.ad-stat-box.is-rdn-col {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ad-rdn-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ad-stat-box.is-pnl-combined {
+  justify-content: space-between;
+  gap: 0;
+  padding: 10px 12px;
+}
+
+.ad-pnl-part {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ad-pnl-part.is-top {
+  padding-bottom: 8px;
+}
+
+.ad-pnl-part.is-bottom {
+  padding-top: 8px;
+}
+
+.ad-pnl-divider {
+  height: 1px;
+  width: 100%;
+  background: rgba(226, 232, 240, 0.92);
+  flex-shrink: 0;
+}
+
+.ad-pnl-val-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.ad-pnl-val-row .ad-stat-pill {
+  margin-top: 0;
 }
 
 /* BTC Pattern Refinements (Saldo Tersedia, Live Price, Max Button, Home P/L) */

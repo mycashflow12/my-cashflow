@@ -682,7 +682,7 @@
     const svg = `
       <svg class="chart-svg ad-comp-line-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
         data-scrub-vbw="${W}" data-scrub-left="${scrubLeft.toFixed(2)}" data-scrub-width="${scrubWidth.toFixed(2)}" data-scrub-count="${count}"
-        role="img" aria-label="Grafik Perbandingan Modal vs Equity ${ctx.escapeHtml(data.assetName)}">
+        role="img" aria-label="Grafik Perbandingan Modal Aktif vs Nilai Pasar ${ctx.escapeHtml(data.assetName)}">
         <defs>
           <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="${equityStroke}" stop-opacity="0.20"/>
@@ -1086,7 +1086,7 @@
 
     let chartInnerHtml = `
       <div class="ad-chart-empty">
-        Belum ada posisi aktif. Catat transaksi beli di Jurnal untuk melihat perbandingan Modal vs. Equity.
+        Belum ada posisi aktif. Catat transaksi beli di Jurnal untuk melihat perbandingan Modal Aktif vs. Nilai Pasar.
       </div>
     `;
 
@@ -1112,14 +1112,14 @@
           <div class="ad-line-legend-item">
             <span class="ad-legend-key">
               <span class="legend-line-dashed"></span>
-              <span>Total Modal</span>
+              <span>Modal Aktif</span>
             </span>
             <strong id="ad-comp-modal-val" class="ad-legend-val tabular">${ctx.escapeHtml(modalLabel)}</strong>
           </div>
           <div class="ad-line-legend-item">
             <span class="ad-legend-key">
               <span id="ad-comp-equity-line" class="ad-legend-line-solid ${equityTone}"></span>
-              <span>Total Equity</span>
+              <span>Nilai Pasar</span>
             </span>
             <strong id="ad-comp-equity-val" class="ad-legend-val ${equityTone} tabular">${ctx.escapeHtml(equityLabel)}</strong>
           </div>
@@ -1142,7 +1142,7 @@
           <div class="ad-chart-title-wrap">
             <h3 class="ad-chart-title">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="${iconStroke}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15c3.5-1 6.5-3.5 11-10"/><polyline points="14 5 18 5 18 9"/></svg>
-              Perbandingan Modal vs. Equity
+              Perbandingan Modal Aktif vs. Nilai Pasar
             </h3>
             <span id="ad-comp-sub" class="ad-chart-sub">Valuasi aktif ${ctx.escapeHtml(data.assetName)}</span>
           </div>
@@ -2363,14 +2363,15 @@
     const summaryUnrealizedPlPct = hasRdnFlow
       ? (rdnAllocBase > 0 ? (data.unrealizedPlIdr || 0) / rdnAllocBase : 0)
       : data.unrealizedPlPct;
-    const realizedDisplayVal = (isBtc || isRdpu) ? data.realizedPlIdr : data.totalRealizedAndDivIdr;
+    const hideDividendLabel = isBtc || isRdpu || isGold;
+    const realizedDisplayVal = hideDividendLabel ? data.realizedPlIdr : data.totalRealizedAndDivIdr;
     const rePlClass = realizedDisplayVal > 0 ? 'is-pos' : (realizedDisplayVal < 0 ? 'is-neg' : 'is-flat');
 
     const equityUsdSub = (data.totalEquityUsd !== null && !ctx.getHideBalance())
       ? `<span class="ad-hero-usd tabular">${ctx.escapeHtml(formatUsdVal(data.totalEquityUsd, 2))} &middot; Kurs ${ctx.escapeHtml(ctx.formatRp(data.effectiveUsdRate))}</span>`
       : '';
 
-    const realizedBreakdown = (!isBtc && !isRdpu && (data.realizedPlIdr !== 0 || data.dividendIdr !== 0))
+    const realizedBreakdown = (!hideDividendLabel && (data.realizedPlIdr !== 0 || data.dividendIdr !== 0))
       ? `<span class="ad-stat-sub tabular">Jual ${ctx.escapeHtml(maskMoney(formatSignedRp(data.realizedPlIdr)))} &middot; ${ctx.escapeHtml(cfg.dividendLabel)} ${ctx.escapeHtml(maskMoney(ctx.formatRp(data.dividendIdr)))}</span>`
       : '';
 
@@ -2496,38 +2497,51 @@
             ${equityUsdSub}
           </div>
 
-          <div class="ad-summary-grid ${hasRdnFlow ? 'is-btc-grid' : ''}">
+          <div class="ad-summary-grid ${hasRdnFlow ? 'is-two-col' : ''}">
             ${hasRdnFlow ? `
-              <div class="ad-stat-box is-rdn">
-                <div class="ad-rdn-head">
-                  <span class="ad-stat-label">${(isRdpu || isBonds || isUsdCash || isGold) ? `Saldo Tersedia (${ctx.escapeHtml(cfg.name)})` : `Saldo Tersedia (RDN ${ctx.escapeHtml(cfg.name)})`}</span>
-                  <button type="button" class="ad-withdraw-btn" data-ad-action="open-withdraw" ${data.availableBalanceIdr <= 0 ? 'disabled aria-disabled="true"' : ''} title="${data.availableBalanceIdr <= 0 ? 'Saldo tersedia kosong' : 'Tarik saldo tersedia'}">Withdraw</button>
+              <div class="ad-stat-box is-rdn is-rdn-col">
+                <div class="ad-rdn-main">
+                  <div class="ad-rdn-head">
+                    <span class="ad-stat-label">${(isRdpu || isBonds || isUsdCash || isGold) ? `Saldo Tersedia (${ctx.escapeHtml(cfg.name)})` : `Saldo Tersedia (RDN ${ctx.escapeHtml(cfg.name)})`}</span>
+                    <button type="button" class="ad-withdraw-btn" data-ad-action="open-withdraw" ${data.availableBalanceIdr <= 0 ? 'disabled aria-disabled="true"' : ''} title="${data.availableBalanceIdr <= 0 ? 'Saldo tersedia kosong' : 'Tarik saldo tersedia'}">Withdraw</button>
+                  </div>
+                  <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</span>
                 </div>
-                <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.availableBalanceIdr)))}</span>
                 ${(isSahamId || isUsEquity) ? `
                   <div class="ad-rdn-foot">
                     <span class="ad-weight-pill is-rdn tabular">Bobot ${ctx.escapeHtml(formatWeightPct(data.availableBalanceWeightPct))}</span>
                   </div>
                 ` : ''}
               </div>
-            ` : ''}
 
-            <div class="ad-stat-box">
-              <span class="ad-stat-label">Total Modal</span>
-              <span class="ad-stat-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(data.totalModalIdr)))}</span>
-            </div>
+              <div class="ad-stat-box is-pnl-combined">
+                <div class="ad-pnl-part is-top">
+                  <span class="ad-stat-label">Unrealized P/L</span>
+                  <div class="ad-pnl-val-row">
+                    <span class="ad-stat-val ${unPlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(data.unrealizedPlIdr)))}</span>
+                    <span class="ad-stat-pill ${unPlClass} tabular">${ctx.escapeHtml(formatSignedPct(summaryUnrealizedPlPct))}</span>
+                  </div>
+                </div>
+                <div class="ad-pnl-divider" aria-hidden="true"></div>
+                <div class="ad-pnl-part is-bottom">
+                  <span class="ad-stat-label">${hideDividendLabel ? 'Realized P/L' : `Realized P/L + ${ctx.escapeHtml(cfg.dividendLabel)}`}</span>
+                  <span class="ad-stat-val ${rePlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(realizedDisplayVal)))}</span>
+                  ${realizedBreakdown}
+                </div>
+              </div>
+            ` : `
+              <div class="ad-stat-box">
+                <span class="ad-stat-label">Unrealized P/L</span>
+                <span class="ad-stat-val ${unPlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(data.unrealizedPlIdr)))}</span>
+                <span class="ad-stat-pill ${unPlClass} tabular">${ctx.escapeHtml(formatSignedPct(summaryUnrealizedPlPct))}</span>
+              </div>
 
-            <div class="ad-stat-box">
-              <span class="ad-stat-label">Unrealized P/L</span>
-              <span class="ad-stat-val ${unPlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(data.unrealizedPlIdr)))}</span>
-              <span class="ad-stat-pill ${unPlClass} tabular">${ctx.escapeHtml(formatSignedPct(summaryUnrealizedPlPct))}</span>
-            </div>
-
-            <div class="ad-stat-box ${hasRdnFlow ? '' : 'is-wide'}">
-              <span class="ad-stat-label">${(isBtc || isRdpu) ? 'Realized P/L' : `Realized P/L + ${ctx.escapeHtml(cfg.dividendLabel)}`}</span>
-              <span class="ad-stat-val ${rePlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(realizedDisplayVal)))}</span>
-              ${realizedBreakdown}
-            </div>
+              <div class="ad-stat-box">
+                <span class="ad-stat-label">${hideDividendLabel ? 'Realized P/L' : `Realized P/L + ${ctx.escapeHtml(cfg.dividendLabel)}`}</span>
+                <span class="ad-stat-val ${rePlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(realizedDisplayVal)))}</span>
+                ${realizedBreakdown}
+              </div>
+            `}
           </div>
         </section>
 
