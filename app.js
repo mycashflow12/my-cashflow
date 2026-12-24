@@ -263,6 +263,24 @@
     }
   }
 
+  function shiftEquitySnapshotsByCashDelta(cashDelta) {
+    const delta = Math.round(Number(cashDelta) || 0);
+    if (!delta || !state.equitySnapshots || typeof state.equitySnapshots !== 'object') return;
+    const keys = Object.keys(state.equitySnapshots);
+    if (!keys.length) return;
+    let changed = false;
+    keys.forEach((k) => {
+      const cur = Number(state.equitySnapshots[k]);
+      if (isFinite(cur)) {
+        state.equitySnapshots[k] = Math.round(cur + delta);
+        changed = true;
+      }
+    });
+    if (changed) {
+      saveEquitySnapshots();
+    }
+  }
+
   function loadSimPrefs() {
     try {
       const raw = localStorage.getItem(SIM_PREFS_STORAGE_KEY);
@@ -681,10 +699,13 @@
   }
 
   function applyHistorySnapshot(snapshot) {
+    const prevCash = Math.round(Number(state.initialAssets && state.initialAssets.cash) || 0);
     state.months = JSON.parse(JSON.stringify(snapshot.months || []));
     state.initialAssets = normalizeInitialAssets(
       JSON.parse(JSON.stringify(snapshot.initialAssets || createDefaultInitialAssets()))
     );
+    const nextCash = Math.round(Number(state.initialAssets && state.initialAssets.cash) || 0);
+    shiftEquitySnapshotsByCashDelta(nextCash - prevCash);
     state.selectedMonthId = snapshot.selectedMonthId || getDefaultCashflowTargetId();
     if (state.months.length) {
       state.selectedChartIdx = state.months.length - 1;
@@ -2083,14 +2104,16 @@
    * Single Source of Truth untuk perhitungan Total PnL (nominal & persentase) di halaman Home:
    * - Total Equity = Total Aset saat ini (portofolio investasi + RDN + Dana Darurat + Sisa Kas)
    * - Akumulasi Modal = Total Modal seluruh aset (modal investasi + RDN + Dana Darurat + Sisa Kas)
-   * - Total PnL (Rp) = Total Equity - Akumulasi Modal
+   * - Total PnL (Rp) = explicitPnlIdr (penjumlahan PnL murni seluruh instrumen investasi:
+   *   Unrealized P/L + Realized P/L + Dividen/Yield) jika diberikan; fallback (Total Equity - Akumulasi Modal)
    * - Persentase Total PnL (%) = (Total PnL / pctBase) * 100 (0,00% jika pctBase = 0)
    *   Di kartu Home, pctBase adalah Total Modal Investasi saja (mengeluarkan Sisa Kas & Dana Darurat).
    */
-  function computeTotalAssetPnl(equityVal, modalVal, pctBaseModalVal) {
+  function computeTotalAssetPnl(equityVal, modalVal, pctBaseModalVal, explicitPnlIdr) {
     const totalEquity = Math.round(Number(equityVal) || 0);
     const totalModal = Math.max(0, Math.round(Number(modalVal) || 0));
-    const pnlIdr = totalEquity - totalModal;
+    const hasExplicitPnl = typeof explicitPnlIdr === 'number' && Number.isFinite(explicitPnlIdr);
+    const pnlIdr = hasExplicitPnl ? Math.round(explicitPnlIdr) : (totalEquity - totalModal);
     const hasCustomBase = pctBaseModalVal !== undefined && pctBaseModalVal !== null;
     const pctBase = hasCustomBase
       ? Math.max(0, Math.round(Number(pctBaseModalVal) || 0))
@@ -2131,6 +2154,7 @@
       : [];
     const initialCash = Number(state.initialAssets && state.initialAssets.cash) || 0;
     let initialInvestedTotal = 0;
+    let initialPortfolioInvestedTotal = 0;
 
     initAssetsList.forEach((item) => {
       if (!item) return;
@@ -2138,12 +2162,16 @@
       if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
       initialInvestedTotal += amt;
       const key = canonicalInstrumentKey(item.name);
+      const isUsd = isUsdCashName(key);
+      if (isPortfolioInvestmentAsset({ name: key, type: item.type, isUsdCash: isUsd })) {
+        initialPortfolioInvestedTotal += amt;
+      }
       const prev = byInstrument.get(key) || {
         name: key,
         type: item.type,
         amount: 0,
         color: getCategoryColor({ ...item, name: key }),
-        isUsdCash: isUsdCashName(key)
+        isUsdCash: isUsd
       };
       prev.amount += amt;
       byInstrument.set(key, prev);
@@ -2151,6 +2179,7 @@
 
     const initialTotalWealth = initialInvestedTotal + initialCash;
     let cumulative = initialTotalWealth;
+    let cumulativePortfolioInvestModal = initialPortfolioInvestedTotal;
     let monthlyAccumulated = 0;
     let totalInvestedAll = 0;
     let totalNetCashAll = 0;
@@ -2166,6 +2195,28 @@
       cumulative += monthlySaved;
       totalIncomeAll += met.totalIncome;
       totalExpenseAll += met.totalExpenses;
+
+      let monthPortfolioInvested = 0;
+      m.allocations.forEach((item) => {
+        if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
+        const key = canonicalInstrumentKey(item.name);
+        const amt = Number(item.amount) || 0;
+        const isUsd = isUsdCashName(key);
+        if (isPortfolioInvestmentAsset({ name: key, type: item.type, isUsdCash: isUsd })) {
+          monthPortfolioInvested += amt;
+        }
+        const prev = byInstrument.get(key) || {
+          name: key,
+          type: item.type,
+          amount: 0,
+          color: getCategoryColor({ ...item, name: key }),
+          isUsdCash: isUsd
+        };
+        prev.amount += amt;
+        byInstrument.set(key, prev);
+      });
+      cumulativePortfolioInvestModal += monthPortfolioInvested;
+
       const rmy = resolveMonthYear(m);
       const shortMon = MONTH_SHORT_NAMES[rmy.month - 1] || m.label.split(' ')[0].slice(0, 3);
       monthlySeries.push({
@@ -2179,24 +2230,11 @@
         activeAllocCount: met.activeAllocCount,
         netCash: met.netCash,
         cumulative,
+        cumulativePortfolioInvestModal,
         income: met.totalIncome,
         expenses: met.totalExpenses,
         investRate: met.investRate,
         saveRate: met.totalIncome > 0 ? monthlySaved / met.totalIncome : 0
-      });
-
-      m.allocations.forEach((item) => {
-        if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
-        const key = canonicalInstrumentKey(item.name);
-        const prev = byInstrument.get(key) || {
-          name: key,
-          type: item.type,
-          amount: 0,
-          color: getCategoryColor({ ...item, name: key }),
-          isUsdCash: isUsdCashName(key)
-        };
-        prev.amount += Number(item.amount) || 0;
-        byInstrument.set(key, prev);
       });
     });
 
@@ -2311,9 +2349,10 @@
       }
     }
 
-    // Total Modal Investasi & Nilai Portofolio Investasi murni (mengeluarkan Sisa Kas & Dana Darurat)
+    // Total Modal Investasi, Nilai Portofolio Investasi, & Unrealized PnL murni (mengeluarkan Sisa Kas & Dana Darurat)
     let totalInvestmentModalIdr = 0;
     let totalInvestmentValueIdr = 0;
+    let totalPortfolioUnrealizedPlIdr = 0;
     byInstrument.forEach((inst) => {
       if (!isPortfolioInvestmentAsset(inst)) return;
       const modalPart = typeof inst.netModalIdr === 'number'
@@ -2321,15 +2360,32 @@
         : Math.max(0, Math.round(Number(inst.amount) || 0));
       totalInvestmentModalIdr += modalPart;
       totalInvestmentValueIdr += Math.max(0, Math.round(Number(inst.amount) || 0));
+      if (inst.btcLiveMeta) {
+        totalPortfolioUnrealizedPlIdr += Math.round(Number(inst.btcLiveMeta.unrealizedPlIdr) || 0);
+      }
     });
+
+    // Nominal Total PnL murni dari instrumen investasi (Unrealized P/L + Realized P/L + Dividen/Yield):
+    // 100% sinkron dengan (Statistik -> Performa Aset) + (Total Realized P/L & Dividen/Yield).
+    // Perubahan Saldo Kas / Rekening Awal, Sisa Kas, atau Dana Darurat IDR tidak pernah terhitung sebagai PnL.
+    const pureInvestmentPnlIdr = Math.round(
+      totalPortfolioUnrealizedPlIdr +
+      Math.round(portfolioRealizedPlIdr) +
+      Math.round(portfolioDividendIdr)
+    );
 
     // Single Source of Truth untuk Total Equity, Akumulasi Modal, Total PnL (Rp & % terhadap Total Modal Investasi)
     const totalEquityCurrent = Math.round(cumulative);
     const totalModalCurrent = Math.max(0, Math.round(pureModalTotal));
-    const totalAssetPnl = computeTotalAssetPnl(totalEquityCurrent, totalModalCurrent, totalInvestmentModalIdr);
+    const totalAssetPnl = computeTotalAssetPnl(
+      totalEquityCurrent,
+      totalModalCurrent,
+      totalInvestmentModalIdr,
+      pureInvestmentPnlIdr
+    );
 
     // Enrich monthlySeries with Total Equity (live for current month, frozen snapshot or Modal fallback for past months)
-    const totalLiveDelta = totalAssetPnl.pnlIdr;
+    const totalLiveDelta = pureInvestmentPnlIdr;
     const externalWithdrawEntries = (window.AssetJournalStore && window.AssetJournalStore.getWithdrawExternalEntries)
       ? window.AssetJournalStore.getWithdrawExternalEntries()
       : [];
@@ -2360,6 +2416,8 @@
       }
       let modal = Math.max(0, Math.round((Number(s.cumulative) || 0) - extWithdrawDeduction - (idx === liveIdx ? totalEmergencyUsed : 0)));
       let equity = modal;
+      let investModalBase = Math.max(0, Math.round((Number(s.cumulativePortfolioInvestModal) || 0) - extWithdrawDeduction));
+      let explicitPtPnl;
       if (idx === liveIdx) {
         if (idx === monthlySeries.length - 1) {
           modal = totalAssetPnl.totalModal;
@@ -2367,6 +2425,8 @@
         } else {
           equity = Math.round(modal + totalLiveDelta);
         }
+        investModalBase = totalInvestmentModalIdr;
+        explicitPtPnl = pureInvestmentPnlIdr;
         recordEquitySnapshot(monthKey, equity);
       } else if (itemYM < curYM || (liveIdx >= 0 && idx < liveIdx)) {
         const snap = state.equitySnapshots && state.equitySnapshots[monthKey];
@@ -2374,13 +2434,15 @@
           equity = Math.round(snap);
         }
       }
-      const ptPnl = computeTotalAssetPnl(equity, modal);
+      const ptPnl = computeTotalAssetPnl(equity, modal, investModalBase, explicitPtPnl);
       s.monthKey = monthKey;
       s.modal = ptPnl.totalModal;
       s.equity = ptPnl.totalEquity;
+      s.investModalBase = ptPnl.pctBase;
       s.pnl = ptPnl.pnlIdr;
       s.pnlPct = ptPnl.pnlRatio;
       s.pnlPctVal = ptPnl.pnlPct;
+      s.pnlInfo = ptPnl;
       s.isCurrentMonth = (idx === liveIdx);
     });
 
@@ -2472,6 +2534,8 @@
       totalModalAll: totalModalCurrent,
       totalInvestmentModalIdr,
       totalInvestmentValueIdr,
+      totalPortfolioUnrealizedPlIdr,
+      pureInvestmentPnlIdr,
       totalAssetPnl,
       totalInvestModalIdr,
       totalInvestEquityIdr,
@@ -2825,9 +2889,11 @@
     const baseY = padT + plotH;
 
     const points = series.map((d, i) => {
-      const pnlInfo = computeTotalAssetPnl(
+      const pnlInfo = d.pnlInfo || computeTotalAssetPnl(
         d.equity != null ? d.equity : d.cumulative,
-        d.modal != null ? d.modal : d.cumulative
+        d.modal != null ? d.modal : d.cumulative,
+        d.investModalBase != null ? d.investModalBase : undefined,
+        typeof d.pnl === 'number' && Number.isFinite(d.pnl) ? d.pnl : undefined
       );
       const depVal = Math.max(0, Math.round(Number(d.investedOnly) || 0));
       return {
@@ -3520,9 +3586,11 @@
 
   function renderGrowthReadoutHtml(pt) {
     if (!pt) return '';
-    const pnlInfo = computeTotalAssetPnl(
+    const pnlInfo = pt.pnlInfo || computeTotalAssetPnl(
       pt.equity != null ? pt.equity : pt.cumulative,
-      pt.modal != null ? pt.modal : pt.cumulative
+      pt.modal != null ? pt.modal : pt.cumulative,
+      pt.investModalBase != null ? pt.investModalBase : undefined,
+      typeof pt.pnl === 'number' && Number.isFinite(pt.pnl) ? pt.pnl : undefined
     );
     const pnlClass = pnlInfo.isProfit ? 'is-emerald' : 'is-loss';
     const pnlNominalText = state.hideBalance ? 'Rp •••••••' : pnlInfo.nominalText;
@@ -3551,9 +3619,11 @@
       elReadout.innerHTML = renderGrowthReadoutHtml(pt);
       return;
     }
-    const pnlInfo = computeTotalAssetPnl(
+    const pnlInfo = pt.pnlInfo || computeTotalAssetPnl(
       pt.equity != null ? pt.equity : pt.cumulative,
-      pt.modal != null ? pt.modal : pt.cumulative
+      pt.modal != null ? pt.modal : pt.cumulative,
+      pt.investModalBase != null ? pt.investModalBase : undefined,
+      typeof pt.pnl === 'number' && Number.isFinite(pt.pnl) ? pt.pnl : undefined
     );
     const pnlNominalText = state.hideBalance ? 'Rp •••••••' : pnlInfo.nominalText;
     const depVal = Math.max(0, Math.round(Number(pt.investedOnly) || 0));
@@ -4320,7 +4390,8 @@
     const totalPnl = summary.totalAssetPnl || computeTotalAssetPnl(
       summary.totalPortfolio,
       summary.totalModalAll,
-      summary.totalInvestmentModalIdr
+      summary.totalInvestmentModalIdr,
+      summary.pureInvestmentPnlIdr
     );
     const pnlArrow = totalPnl.arrow;
     const pnlClass = totalPnl.isProfit ? 'is-profit' : 'is-loss';
@@ -9249,7 +9320,10 @@
       }
       pushUndoSnapshot('Ubah Cash awal');
       if (!state.initialAssets) state.initialAssets = createDefaultInitialAssets();
-      state.initialAssets.cash = Math.round(val);
+      const prevCash = Math.round(Number(state.initialAssets.cash) || 0);
+      const nextCash = Math.round(val);
+      state.initialAssets.cash = nextCash;
+      shiftEquitySnapshotsByCashDelta(nextCash - prevCash);
       saveState();
       renderAll();
       showToast('Nominal Cash awal disimpan');
