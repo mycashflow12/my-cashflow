@@ -1415,6 +1415,14 @@
 
   function scrollToBottom() {
     requestAnimationFrame(() => {
+      const messagesEl = document.getElementById('ai-chat-messages');
+      if (messagesEl) {
+        const overflowY = window.getComputedStyle(messagesEl).overflowY;
+        if ((overflowY === 'auto' || overflowY === 'scroll') && messagesEl.scrollHeight > messagesEl.clientHeight) {
+          messagesEl.scrollTop = messagesEl.scrollHeight;
+          return;
+        }
+      }
       const shell = document.querySelector('.app-shell');
       if (shell && shell.scrollHeight > shell.clientHeight) {
         shell.scrollTop = shell.scrollHeight;
