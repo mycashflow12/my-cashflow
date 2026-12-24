@@ -5567,7 +5567,12 @@
               ${visibleCashEmergency.length ? `
                 <div class="instrument-group">
                   <div class="instrument-group-head">
-                    <span class="instrument-group-title">Kas &amp; Dana Darurat</span>
+                    <span class="instrument-group-title">
+                      <span class="instrument-group-badge is-emergency" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                      </span>
+                      <span>Kas &amp; Dana Darurat</span>
+                    </span>
                     <span class="instrument-group-subtotal tabular">${escapeHtml(maskOverviewMoney(formatRp(cashEmergencySubtotal)))}</span>
                   </div>
                   <div class="instrument-grid is-two-col">
@@ -5578,7 +5583,12 @@
               ${visibleInvestments.length ? `
                 <div class="instrument-group">
                   <div class="instrument-group-head">
-                    <span class="instrument-group-title">Portofolio Investasi</span>
+                    <span class="instrument-group-title">
+                      <span class="instrument-group-badge is-investment" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+                      </span>
+                      <span>Portofolio Investasi</span>
+                    </span>
                     <span class="instrument-group-subtotal tabular">${escapeHtml(maskOverviewMoney(formatRp(investmentSubtotal)))}</span>
                   </div>
                   <div class="instrument-grid">
@@ -5588,7 +5598,12 @@
               ` : ''}
               <div class="instrument-group">
                 <div class="instrument-group-head">
-                  <span class="instrument-group-title">Target Keuangan</span>
+                  <span class="instrument-group-title">
+                    <span class="instrument-group-badge is-goal" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
+                    </span>
+                    <span>Target Keuangan</span>
+                  </span>
                   <div class="goal-group-head-right">
                     <span class="instrument-group-subtotal tabular">${escapeHtml(maskOverviewMoney(formatRp(activeGoalsSubtotal)))}</span>
                     <button type="button" class="btn-add-goal-mini" data-action="add-goal">+ Target</button>

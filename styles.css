@@ -740,11 +740,50 @@ button, input, select {
 }
 
 .instrument-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   font-size: 11px;
   font-weight: 700;
+  line-height: 1.25;
   text-transform: uppercase;
   letter-spacing: 0.045em;
   color: #64748B;
+}
+
+.instrument-group-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.instrument-group-badge svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.instrument-group-badge.is-emergency {
+  background: #ECFDF5;
+  color: #059669;
+  box-shadow: inset 0 0 0 1px rgba(5, 150, 105, 0.1);
+}
+
+.instrument-group-badge.is-investment {
+  background: #EFF6FF;
+  color: #2563EB;
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.1);
+}
+
+.instrument-group-badge.is-goal {
+  background: #FAF5FF;
+  color: #9333EA;
+  box-shadow: inset 0 0 0 1px rgba(147, 51, 234, 0.1);
 }
 
 .instrument-group-subtotal {
