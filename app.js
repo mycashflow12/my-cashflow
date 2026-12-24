@@ -11128,6 +11128,50 @@
     const runwayMonths = Math.round((Number(emCtx && emCtx.runway && emCtx.runway.runwayMonths) || 0) * 10) / 10;
     const runwayTargetMonths = Math.max(1, Number(emCtx && emCtx.runway && emCtx.runway.targetMonths) || 6);
 
+    const goalsSummary = computeFinancialGoalsSummary();
+    const financialTargets = {
+      activeCount: goalsSummary.active.length,
+      totalActiveCollectedIdr: Math.round(Number(goalsSummary.totalActiveValue) || 0),
+      totalActiveTargetIdr: Math.round(Number(goalsSummary.totalActiveTarget) || 0),
+      active: goalsSummary.active.map((g) => {
+        const plan = g.plan || {};
+        const schedule = g.schedule || {};
+        const estimasiSetoranRutin = g.instrument === 'rdpu'
+          ? Math.round(Number(plan.rdpuRoutineDeposit ?? plan.routineDeposit) || 0)
+          : Math.round(Number(plan.routineDeposit) || 0);
+        const statusProgres = schedule.status === 'achieved'
+          ? 'Tercapai'
+          : (schedule.status === 'behind' ? 'Tertinggal' : 'Sesuai Jadwal');
+        return {
+          id: String(g.id || ''),
+          nama: String(g.name || '').trim(),
+          instrumen: g.instrument === 'rdpu' ? 'RDPU' : 'Cash',
+          saldoTerkumpul: Math.round(Number(g.currentValue) || 0),
+          nominalTarget: Math.round(Number(g.targetAmount) || 0),
+          sisaTarget: Math.round(Number(plan.remainingAmount) || 0),
+          persenProgres: Math.round((Number(plan.progressPct) || 0) * 10) / 10,
+          skemaSetoran: g.scheme === 'weekly' ? 'Mingguan' : 'Bulanan',
+          estimasiSetoranRutin,
+          targetBulan: String(plan.targetMonthLabel || ''),
+          sisaWaktu: String(plan.remainingTimeLabel || ''),
+          statusProgres,
+          detailStatusProgres: String(schedule.label || statusProgres)
+        };
+      }),
+      completedCount: goalsSummary.history.length,
+      completed: goalsSummary.history.slice(0, 15).map((g) => ({
+        id: String(g.id || ''),
+        nama: String(g.name || '').trim(),
+        instrumen: g.instrument === 'rdpu' ? 'RDPU' : 'Cash',
+        saldoAkhir: Math.round(Number(g.currentValue) || 0),
+        nominalTarget: Math.round(Number(g.targetAmount) || 0),
+        status: (g.settledMode === 'return_cash' || g.status === 'returned')
+          ? 'Dikembalikan ke Kas'
+          : 'Selesai / Digunakan',
+        tanggalSelesai: String(g.settledAt || '').slice(0, 10)
+      }))
+    };
+
     return {
       today: todayIso,
       yesterday: yesterdayIso,
@@ -11148,6 +11192,7 @@
         runwayMonths,
         runwayTargetMonths
       },
+      financialTargets,
       todayExpenses,
       recentDailyExpenses,
       currentMonth: currentMonthSummary,
@@ -11501,6 +11546,89 @@
     };
   }
 
+  function getAiActiveFinancialGoals() {
+    const goalsSummary = computeFinancialGoalsSummary();
+    return goalsSummary.active.map((g) => {
+      const plan = g.plan || {};
+      const schedule = g.schedule || {};
+      return {
+        id: String(g.id || ''),
+        name: String(g.name || '').trim(),
+        instrument: g.instrument === 'rdpu' ? 'rdpu' : 'cash',
+        currentValue: Math.round(Number(g.currentValue) || 0),
+        targetAmount: Math.round(Number(g.targetAmount) || 0),
+        progressPct: Math.round((Number(plan.progressPct) || 0) * 10) / 10,
+        scheme: g.scheme === 'weekly' ? 'weekly' : 'monthly',
+        routineDeposit: g.instrument === 'rdpu'
+          ? Math.round(Number(plan.rdpuRoutineDeposit ?? plan.routineDeposit) || 0)
+          : Math.round(Number(plan.routineDeposit) || 0),
+        remainingTimeLabel: String(plan.remainingTimeLabel || ''),
+        statusLabel: String(schedule.label || 'Sesuai Jadwal')
+      };
+    });
+  }
+
+  function getAiRealSisaKas() {
+    const summary = computePortfolioSummary();
+    return Math.max(0, Math.round(Number(summary.totalCashWithInitial) || 0));
+  }
+
+  function findAiMatchingActiveGoal(goalIdOrQuery, fallbackName) {
+    const active = getAiActiveFinancialGoals();
+    if (!active.length) return null;
+    const candidates = [goalIdOrQuery, fallbackName]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
+    for (const raw of candidates) {
+      const byId = active.find((g) => g.id === raw);
+      if (byId) return byId;
+      const norm = raw.toLowerCase().replace(/\s+/g, ' ');
+      const byExact = active.find((g) => g.name.toLowerCase().replace(/\s+/g, ' ') === norm);
+      if (byExact) return byExact;
+      const byPartial = active.find((g) => {
+        const gName = g.name.toLowerCase().replace(/\s+/g, ' ');
+        return gName.includes(norm) || norm.includes(gName);
+      });
+      if (byPartial) return byPartial;
+    }
+    return null;
+  }
+
+  async function saveAiGoalDepositTransaction(tx) {
+    const amount = Math.round(Number(tx && tx.totalAmount) || 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { ok: false, error: 'Nominal setoran harus lebih dari Rp 0.' };
+    }
+
+    const matchedGoal = findAiMatchingActiveGoal(tx && tx.goalId, tx && tx.itemName);
+    if (!matchedGoal) {
+      return {
+        ok: false,
+        error: `Target Keuangan "${String((tx && tx.itemName) || '-').trim()}" belum ditemukan. Buat target terlebih dahulu di menu Home.`
+      };
+    }
+
+    const note = String((tx && tx.note) || '').trim();
+    const res = depositToGoalInCurrentMonth(matchedGoal.id, amount, note);
+    if (!res || !res.ok) {
+      return { ok: false, error: (res && res.error) || 'Gagal mencatat setoran ke Target Keuangan.' };
+    }
+
+    refreshNonAiViews();
+    let synced = false;
+    if (supabaseClient && state.auth.user) {
+      synced = await pushStateToCloud();
+    }
+
+    return {
+      ok: true,
+      synced,
+      message: synced
+        ? `Setoran ${formatRp(amount)} ke target "${matchedGoal.name}" tercatat di ${res.monthLabel} & Supabase`
+        : `Setoran ${formatRp(amount)} ke target "${matchedGoal.name}" tercatat di ${res.monthLabel} (Lokal)`
+    };
+  }
+
   function init() {
     try {
       const savedTab = sessionStorage.getItem('my_cashflow_active_tab');
@@ -11581,12 +11709,18 @@
         getUser: () => state.auth.user,
         getFinancialContext: buildAiFinancialContext,
         getInstrumentBalance: getAiInstrumentAvailableBalance,
+        getActiveFinancialGoals: getAiActiveFinancialGoals,
+        getRealSisaKas: getAiRealSisaKas,
         saveIncomeTransaction: saveAiIncomeTransaction,
         saveExpenseTransaction: saveAiExpenseTransaction,
         saveAssetTransaction: saveAiAssetTransaction,
+        saveGoalDepositTransaction: saveAiGoalDepositTransaction,
         formatRp,
         escapeHtml,
         getUsdRate: () => state.fx.rate || 16000,
+        onGoToHome: () => {
+          navigateToTab('overview');
+        },
         onGoToCashflow: () => {
           navigateToTab('cashflow');
         },

@@ -66,9 +66,12 @@
     getUser: () => null,
     getFinancialContext: () => ({}),
     getInstrumentBalance: () => ({ availableIdr: 0, allocatedIdr: 0 }),
+    getActiveFinancialGoals: () => [],
+    getRealSisaKas: () => 0,
     saveIncomeTransaction: async () => ({ ok: false, error: 'Handler belum siap' }),
     saveExpenseTransaction: async () => ({ ok: false, error: 'Handler belum siap' }),
     saveAssetTransaction: async () => ({ ok: false, error: 'Handler belum siap' }),
+    saveGoalDepositTransaction: async () => ({ ok: false, error: 'Handler belum siap' }),
     formatRp: (n) => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID'),
     escapeHtml: (s) => String(s || '')
       .replace(/&/g, '&amp;')
@@ -77,6 +80,7 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;'),
     getUsdRate: () => 16000,
+    onGoToHome: () => {},
     onGoToCashflow: () => {},
     onGoToAccount: () => {}
   };
@@ -232,7 +236,76 @@
     return 'Gaji Bulanan';
   }
 
-  const HAS_ASSET_OR_EXPENSE_VERB_RE = /\b(beli|buy|topup|top\s*up|bayar|jajan|makan|minum|parkir|ongkir|tagihan|saham|bbca|bmri|bbri|tlkm|btc|bitcoin|etf|voo|qqq|emas|gold|rdpu|obligasi|sbn|usd)\b/i;
+  const HAS_ASSET_OR_EXPENSE_VERB_RE = /\b(beli|buy|topup|top\s*up|bayar|jajan|makan|minum|parkir|ongkir|tagihan|saham|bbca|bmri|bbri|tlkm|btc|bitcoin|etf|voo|qqq|emas|gold|rdpu|obligasi|sbn|usd|setor|nabung|tabung|menabung)\b/i;
+  const HAS_GOAL_DEPOSIT_VERB_RE = /\b(setor|nabung|tabung|menabung|sisihkan|top\s*up|topup|alokasi(?:kan)?|tambah)\b/i;
+
+  function getActiveGoalsList() {
+    if (typeof hooks.getActiveFinancialGoals !== 'function') return [];
+    const list = hooks.getActiveFinancialGoals();
+    return Array.isArray(list) ? list : [];
+  }
+
+  function matchActiveGoalFlexible(queryOrId, activeGoals) {
+    const list = Array.isArray(activeGoals) ? activeGoals : getActiveGoalsList();
+    if (!list.length) return null;
+    const raw = String(queryOrId || '').trim();
+    if (!raw) return null;
+    const norm = raw.toLowerCase().replace(/\s+/g, ' ');
+
+    const byId = list.find((g) => g && g.id && String(g.id) === raw);
+    if (byId) return byId;
+
+    const byExact = list.find((g) => g && String(g.name || g.nama || '').trim().toLowerCase().replace(/\s+/g, ' ') === norm);
+    if (byExact) return byExact;
+
+    const stopWords = new Set(['target', 'keuangan', 'ke', 'untuk', 'buat', 'setor', 'nabung', 'tabung', 'menabung', 'alokasi', 'alokasikan', 'topup', 'top', 'up', 'tambah', 'dana', 'rp', 'rupiah', 'rb', 'ribu', 'jt', 'juta', 'k']);
+    const stripped = norm
+      .replace(/(?:rp\.?\s*)?\d+(?:[.,]\d+)?\s*(?:jt|juta|rb|ribu|k)?\b/gi, ' ')
+      .replace(/[^a-z0-9\s]/gi, ' ')
+      .split(/\s+/)
+      .filter((tok) => tok && !stopWords.has(tok))
+      .join(' ')
+      .trim();
+
+    const candidates = [stripped, norm].filter((q) => q.length >= 2);
+    let best = null;
+    let bestScore = 0;
+
+    list.forEach((g) => {
+      if (!g) return;
+      const gName = String(g.name || g.nama || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!gName) return;
+      const gTokens = gName.replace(/[^a-z0-9\s]/gi, ' ').split(/\s+/).filter((tok) => tok.length >= 2);
+      let score = 0;
+
+      candidates.forEach((q) => {
+        if (gName === q) {
+          score = Math.max(score, 100);
+        } else if (gName.includes(q)) {
+          score = Math.max(score, 80 + Math.min(15, q.length));
+        } else if (q.includes(gName)) {
+          score = Math.max(score, 75 + Math.min(15, gName.length));
+        } else {
+          const qTokens = q.split(/\s+/).filter((tok) => tok.length >= 2);
+          if (qTokens.length > 0 && qTokens.every((qt) => gName.includes(qt))) {
+            score = Math.max(score, 65 + Math.min(10, qTokens.length * 3));
+          } else if (gTokens.length > 0) {
+            const hits = gTokens.filter((gt) => q.includes(gt));
+            if (hits.length >= Math.min(2, gTokens.length) || (hits.length === 1 && hits[0].length >= 3 && gTokens.length <= 2)) {
+              score = Math.max(score, 40 + hits.length * 10);
+            }
+          }
+        }
+      });
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = g;
+      }
+    });
+
+    return bestScore >= 50 ? best : null;
+  }
 
   function parseIdrAmountFromText(text) {
     const str = String(text || '').trim();
@@ -251,6 +324,35 @@
       if (isFinite(cleaned) && cleaned > 0) return cleaned;
     }
     return 0;
+  }
+
+  function parseDirectGoalDepositFallback(userText) {
+    const str = String(userText || '').trim();
+    if (!str) return null;
+    if (/\?|\b(berapa|apa|bagaimana|gimana|cukup|gak|nggak|tidak|bisa|progres|progress|analisis|analisa|ringkasan|laporan)\b/i.test(str)) {
+      return null;
+    }
+    if (!HAS_GOAL_DEPOSIT_VERB_RE.test(str)) return null;
+    const activeGoals = getActiveGoalsList();
+    if (!activeGoals.length) return null;
+    const amt = parseIdrAmountFromText(str);
+    if (amt <= 0) return null;
+    const matched = matchActiveGoalFlexible(str, activeGoals);
+    if (!matched) return null;
+    return normalizeTransaction({
+      type: 'goal_deposit',
+      date: todayIso(),
+      goal_id: matched.id,
+      item_name: matched.name,
+      category: 'Target Keuangan',
+      instrument: matched.instrument === 'rdpu' ? 'RDPU' : 'Cash',
+      quantity: 1,
+      unit: 'setoran',
+      amount: amt,
+      total_amount: amt,
+      currency: 'IDR',
+      note: ''
+    }, str);
   }
 
   function parseDirectIncomeFallback(userText) {
@@ -281,19 +383,21 @@
     let type = 'expense';
     if (rawType === 'income' || rawType === 'pemasukan' || rawType === 'uang_masuk' || rawType === 'transfer_masuk') {
       type = 'income';
+    } else if (rawType === 'goal_deposit' || rawType === 'target_deposit' || rawType === 'setor_target' || rawType === 'goal' || rawType === 'target') {
+      type = 'goal_deposit';
     } else if (rawType === 'asset_buy' || rawType === 'beli_aset' || rawType === 'buy' || rawType === 'asset' || rawType === 'investasi') {
       type = 'asset_buy';
     } else {
       type = 'expense';
     }
 
-    const rawItemName = String(raw.item_name || raw.ticker || raw.name || raw.merchant || '').trim();
+    const rawItemName = String(raw.item_name || raw.target_name || raw.ticker || raw.name || raw.merchant || '').trim();
     let note = String(raw.note ?? raw.notes ?? '').trim();
     const combinedText = [raw.category, raw.pos, rawItemName, note].filter(Boolean).join(' ');
     const hintText = String(userHint || '').trim();
 
     // Guard: prevent pure income inputs (e.g. "gaji 8 juta") from being misclassified as asset_buy (USD Cash) or expense
-    if (type !== 'income' && !HAS_ASSET_OR_EXPENSE_VERB_RE.test(combinedText) && !HAS_ASSET_OR_EXPENSE_VERB_RE.test(hintText)) {
+    if (type !== 'income' && type !== 'goal_deposit' && !HAS_ASSET_OR_EXPENSE_VERB_RE.test(combinedText) && !HAS_ASSET_OR_EXPENSE_VERB_RE.test(hintText)) {
       if (matchIncomeKeyword(combinedText) || matchIncomeKeyword(hintText)) {
         type = 'income';
       }
@@ -301,22 +405,42 @@
 
     const isIncome = type === 'income';
     const isAsset = type === 'asset_buy';
+    const isGoal = type === 'goal_deposit';
     const date = /^\d{4}-\d{2}-\d{2}/.test(String(raw.date || raw.tx_date || ''))
       ? String(raw.date || raw.tx_date).slice(0, 10)
       : todayIso();
 
+    let goalId = '';
+    let matchedGoal = null;
+    if (isGoal) {
+      const activeGoals = getActiveGoalsList();
+      matchedGoal =
+        matchActiveGoalFlexible(raw.goal_id || raw.goalId, activeGoals) ||
+        matchActiveGoalFlexible(rawItemName, activeGoals) ||
+        matchActiveGoalFlexible(hintText, activeGoals);
+      goalId = matchedGoal ? String(matchedGoal.id || '') : String(raw.goal_id || raw.goalId || '').trim();
+    }
+
     const categoryOrInstrument = isIncome
       ? normalizeIncomePos(raw.category || raw.pos, rawItemName, note, hintText)
-      : (isAsset
-        ? normalizeInstrument(raw.instrument || raw.asset_name || raw.category)
-        : (String(raw.category || raw.instrument || 'Lainnya').trim() || 'Lainnya'));
+      : (isGoal
+        ? (matchedGoal
+          ? (matchedGoal.instrument === 'rdpu' ? 'RDPU' : 'Cash')
+          : (String(raw.instrument || '').toLowerCase() === 'rdpu' ? 'RDPU' : 'Cash'))
+        : (isAsset
+          ? normalizeInstrument(raw.instrument || raw.asset_name || raw.category)
+          : (String(raw.category || raw.instrument || 'Lainnya').trim() || 'Lainnya')));
 
     const itemName = isIncome
       ? categoryOrInstrument
-      : (rawItemName || categoryOrInstrument);
+      : (isGoal
+        ? (matchedGoal ? String(matchedGoal.name || '') : (rawItemName || 'Target Keuangan'))
+        : (rawItemName || categoryOrInstrument));
     const quantityNum = Number(raw.quantity ?? raw.lot ?? raw.qty ?? 1);
-    const quantity = isFinite(quantityNum) && quantityNum > 0 ? quantityNum : 1;
-    const unit = String(raw.unit || (isAsset ? defaultUnitForInstrument(categoryOrInstrument) : (isIncome ? 'transaksi' : 'item'))).trim();
+    const quantity = isGoal ? 1 : (isFinite(quantityNum) && quantityNum > 0 ? quantityNum : 1);
+    const unit = isGoal
+      ? 'setoran'
+      : String(raw.unit || (isAsset ? defaultUnitForInstrument(categoryOrInstrument) : (isIncome ? 'transaksi' : 'item'))).trim();
 
     const totalNum = Number(raw.total_amount ?? raw.amount ?? raw.total_idr ?? 0);
     const totalAmount = isFinite(totalNum) && totalNum > 0 ? Math.round(totalNum) : 0;
@@ -325,7 +449,7 @@
     const pricePerUnit = isFinite(priceNum) && priceNum > 0 ? priceNum : 0;
     const feeNum = Number(raw.fee_idr ?? raw.fee ?? 0);
     const feeIdr = isFinite(feeNum) && feeNum >= 0 ? Math.round(feeNum) : 0;
-    const currency = isIncome
+    const currency = (isIncome || isGoal)
       ? 'IDR'
       : (String(raw.currency || (['US Stock', 'US ETF', 'USD Cash'].includes(categoryOrInstrument) ? 'USD' : 'IDR')).toUpperCase() === 'USD' ? 'USD' : 'IDR');
     const fxNum = Number(raw.fx_rate_idr ?? hooks.getUsdRate());
@@ -338,6 +462,7 @@
       id: uid(),
       type,
       date,
+      goalId,
       itemName,
       categoryOrInstrument,
       quantity,
@@ -484,6 +609,9 @@
     } else if (tx.type === 'asset_buy') {
       baseLabel = 'Beli Aset';
       badgeClass = 'is-asset';
+    } else if (tx.type === 'goal_deposit') {
+      baseLabel = 'Setor Target';
+      badgeClass = 'is-goal';
     }
     const typeLabel = totalCount > 1 ? `${baseLabel} #${index + 1}` : baseLabel;
 
@@ -499,6 +627,7 @@
                 <option value="income" selected>Pemasukan</option>
                 <option value="expense">Pengeluaran</option>
                 <option value="asset_buy">Beli Aset</option>
+                <option value="goal_deposit">Setor Target</option>
               </select>
             </div>
             <div class="ai-tx-edit-group">
@@ -544,6 +673,7 @@
                 <option value="income">Pemasukan</option>
                 <option value="expense" selected>Pengeluaran</option>
                 <option value="asset_buy">Beli Aset</option>
+                <option value="goal_deposit">Setor Target</option>
               </select>
             </div>
             <div class="ai-tx-edit-group">
@@ -594,6 +724,7 @@
                 <option value="income">Pemasukan</option>
                 <option value="expense">Pengeluaran</option>
                 <option value="asset_buy" selected>Beli Aset</option>
+                <option value="goal_deposit">Setor Target</option>
               </select>
             </div>
             <div class="ai-tx-edit-group">
@@ -631,6 +762,50 @@
             <div class="ai-tx-edit-group">
               <label>Catatan (opsional)</label>
               <input type="text" name="note" value="${esc(tx.note)}" placeholder="Catatan tambahan" />
+            </div>
+          </div>
+        `;
+      } else if (tx.type === 'goal_deposit') {
+        const activeGoals = getActiveGoalsList();
+        const matchedGoal =
+          matchActiveGoalFlexible(tx.goalId, activeGoals) ||
+          matchActiveGoalFlexible(tx.itemName, activeGoals);
+        const selectedGoalId = matchedGoal ? String(matchedGoal.id) : '';
+        editBodyHtml = `
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Tipe</label>
+              <select name="type" data-ai-tx-type-select="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
+                <option value="income">Pemasukan</option>
+                <option value="expense">Pengeluaran</option>
+                <option value="asset_buy">Beli Aset</option>
+                <option value="goal_deposit" selected>Setor Target</option>
+              </select>
+            </div>
+            <div class="ai-tx-edit-group">
+              <label>Tanggal</label>
+              <input type="date" name="date" value="${esc(tx.date)}" required />
+            </div>
+          </div>
+          <div class="ai-tx-edit-row">
+            <div class="ai-tx-edit-group">
+              <label>Target Keuangan</label>
+              ${activeGoals.length > 0
+                ? `<select name="goalId" required>
+                    ${activeGoals.map((g) => `<option value="${esc(g.id)}" ${String(g.id) === selectedGoalId ? 'selected' : ''}>${esc(g.name)} (${g.instrument === 'rdpu' ? 'RDPU' : 'Cash'})</option>`).join('')}
+                  </select>`
+                : `<input type="text" name="itemName" value="${esc(tx.itemName)}" placeholder="Belum ada target aktif" required />`
+              }
+            </div>
+            <div class="ai-tx-edit-group">
+              <label>Nominal Setoran (Rp)</label>
+              <input type="number" name="totalAmount" step="1" min="1" value="${esc(tx.totalAmount)}" required />
+            </div>
+          </div>
+          <div class="ai-tx-edit-row is-single">
+            <div class="ai-tx-edit-group">
+              <label>Catatan (opsional)</label>
+              <input type="text" name="note" value="${esc(tx.note)}" placeholder="cth: Setoran rutin bulan ini" />
             </div>
           </div>
         `;
@@ -725,10 +900,50 @@
         </div>
         ${tx.note ? `<p class="ai-tx-note">Catatan: ${esc(tx.note)}</p>` : ''}
       `;
+    } else if (tx.type === 'goal_deposit') {
+      const activeGoals = getActiveGoalsList();
+      const matchedGoal =
+        matchActiveGoalFlexible(tx.goalId, activeGoals) ||
+        matchActiveGoalFlexible(tx.itemName, activeGoals);
+      const goalName = matchedGoal ? matchedGoal.name : (tx.itemName || '-');
+      const goalInstr = matchedGoal
+        ? (matchedGoal.instrument === 'rdpu' ? 'RDPU' : 'Cash')
+        : (tx.categoryOrInstrument || 'Cash');
+      const progressText = matchedGoal
+        ? `${Number(matchedGoal.progressPct || 0).toFixed(1)}% (${hooks.formatRp(matchedGoal.currentValue)} / ${hooks.formatRp(matchedGoal.targetAmount)})`
+        : 'Belum terdaftar';
+      gridHtml = `
+        <div class="ai-tx-grid">
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">Target Keuangan</span>
+            <span class="ai-tx-value" title="${esc(goalName)}">${esc(goalName)}</span>
+          </div>
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">Instrumen</span>
+            <span class="ai-tx-value" title="${esc(goalInstr)}">${esc(goalInstr)}</span>
+          </div>
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">Progres Saat Ini</span>
+            <span class="ai-tx-value tabular" title="${esc(progressText)}">${esc(progressText)}</span>
+          </div>
+          <div class="ai-tx-field">
+            <span class="ai-tx-label">Tanggal</span>
+            <span class="ai-tx-value tabular">${esc(formatDateId(tx.date))}</span>
+          </div>
+          <div class="ai-tx-field is-full">
+            <span class="ai-tx-label">Nominal Setoran</span>
+            <span class="ai-tx-total is-goal tabular">${esc(hooks.formatRp(tx.totalAmount))}</span>
+          </div>
+        </div>
+        ${tx.note ? `<p class="ai-tx-note">Catatan: ${esc(tx.note)}</p>` : ''}
+      `;
     }
 
-    const balanceCheck = getAssetBuyBalanceCheck(tx);
+    const balanceCheck = getTransactionLockCheck(tx);
     const isSaveDisabled = tx.isSaving || balanceCheck.locked;
+    const saveBtnLabel = tx.isSaving
+      ? 'Menyimpan...'
+      : (tx.type === 'goal_deposit' ? 'Setor ke Target' : 'Simpan ke Jurnal');
 
     return `
       <div class="ai-tx-card ${tx.saved ? 'is-saved' : ''}" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
@@ -744,8 +959,8 @@
                 <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                 <span>${esc(balanceCheck.message)}</span>
               </div>
-              <button type="button" class="ai-tx-lock-cta" data-ai-action="go-cashflow">
-                Atur Alokasi di Cashflow &rarr;
+              <button type="button" class="ai-tx-lock-cta" data-ai-action="${esc(balanceCheck.ctaAction || 'go-cashflow')}">
+                ${esc(balanceCheck.ctaLabel || 'Atur Alokasi di Cashflow →')}
               </button>
             </div>`
           : ''
@@ -759,7 +974,7 @@
             </div>`
           : `<div class="ai-tx-actions">
               <button type="button" class="ai-tx-btn-save" data-ai-action="save-tx" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}" ${isSaveDisabled ? 'disabled' : ''}>
-                ${tx.isSaving ? 'Menyimpan...' : 'Simpan ke Jurnal'}
+                ${esc(saveBtnLabel)}
               </button>
               <button type="button" class="ai-tx-btn-edit" data-ai-action="edit-tx" data-msg-id="${esc(msgId)}" data-tx-id="${esc(tx.id)}" ${tx.isSaving ? 'disabled' : ''}>
                 Edit
@@ -772,7 +987,7 @@
 
   function getAssetBuyBalanceCheck(tx) {
     if (!tx || tx.type !== 'asset_buy' || tx.saved) {
-      return { locked: false, isZero: false, instrumentName: '', itemLabel: '', availableIdr: 0, neededIdr: 0, message: '' };
+      return { locked: false, kind: 'asset_buy', isZero: false, instrumentName: '', itemLabel: '', availableIdr: 0, neededIdr: 0, message: '', ctaAction: 'go-cashflow', ctaLabel: 'Atur Alokasi di Cashflow →' };
     }
     const instrumentName = String(tx.categoryOrInstrument || 'Saham ID').trim();
     const itemLabel = String(tx.itemName || instrumentName).trim() || instrumentName;
@@ -785,38 +1000,139 @@
     if (availableIdr <= 0) {
       return {
         locked: true,
+        kind: 'asset_buy',
         isZero: true,
         instrumentName,
         itemLabel,
         availableIdr: 0,
         neededIdr,
+        ctaAction: 'go-cashflow',
+        ctaLabel: 'Atur Alokasi di Cashflow →',
         message: `Alokasi dana ${instrumentName} masih Rp 0. Isi terlebih dahulu di menu Cashflow sebelum mencatat pembelian.`
       };
     }
     if (neededIdr > 0 && availableIdr < neededIdr) {
       return {
         locked: true,
+        kind: 'asset_buy',
         isZero: false,
         instrumentName,
         itemLabel,
         availableIdr,
         neededIdr,
+        ctaAction: 'go-cashflow',
+        ctaLabel: 'Atur Alokasi di Cashflow →',
         message: `Saldo alokasi ${instrumentName} tidak cukup (Tersedia: ${hooks.formatRp(availableIdr)}, Butuh: ${hooks.formatRp(neededIdr)}). Tambah alokasi di menu Cashflow dulu.`
       };
     }
-    return { locked: false, isZero: false, instrumentName, itemLabel, availableIdr, neededIdr, message: '' };
+    return { locked: false, kind: 'asset_buy', isZero: false, instrumentName, itemLabel, availableIdr, neededIdr, message: '', ctaAction: 'go-cashflow', ctaLabel: 'Atur Alokasi di Cashflow →' };
   }
 
-  function buildBlockedAssetReply(blockedChecks) {
+  function getGoalDepositCheck(tx) {
+    if (!tx || tx.type !== 'goal_deposit' || tx.saved) {
+      return { locked: false, kind: 'goal_deposit', reason: '', isZero: false, itemLabel: '', availableIdr: 0, neededIdr: 0, message: '', ctaAction: 'go-cashflow', ctaLabel: 'Cek Sisa Kas di Cashflow →' };
+    }
+    const activeGoals = getActiveGoalsList();
+    const matchedGoal =
+      matchActiveGoalFlexible(tx.goalId, activeGoals) ||
+      matchActiveGoalFlexible(tx.itemName, activeGoals);
+    const itemLabel = matchedGoal
+      ? String(matchedGoal.name || '')
+      : (String(tx.itemName || 'Target Keuangan').trim() || 'Target Keuangan');
+    const neededIdr = Math.max(0, Math.round(Number(tx.totalAmount) || 0));
+
+    if (!matchedGoal) {
+      return {
+        locked: true,
+        kind: 'goal_deposit',
+        reason: 'goal_not_found',
+        isZero: true,
+        itemLabel,
+        availableIdr: 0,
+        neededIdr,
+        ctaAction: 'go-home',
+        ctaLabel: 'Buat Target di Home →',
+        message: `Target Keuangan "${itemLabel}" belum ditemukan di daftar target aktif. Buat target terlebih dahulu di menu Home.`
+      };
+    }
+
+    const rawCash = typeof hooks.getRealSisaKas === 'function' ? Number(hooks.getRealSisaKas()) : 0;
+    const realSisaKas = Math.max(0, Math.round(isFinite(rawCash) ? rawCash : 0));
+
+    if (realSisaKas <= 0) {
+      return {
+        locked: true,
+        kind: 'goal_deposit',
+        reason: 'insufficient_cash',
+        isZero: true,
+        itemLabel,
+        availableIdr: 0,
+        neededIdr,
+        ctaAction: 'go-cashflow',
+        ctaLabel: 'Cek Sisa Kas di Cashflow →',
+        message: `Sisa Kas riil saat ini Rp 0. Setoran ${hooks.formatRp(neededIdr)} ke target "${itemLabel}" tidak dapat diproses.`
+      };
+    }
+    if (neededIdr > 0 && neededIdr > realSisaKas) {
+      return {
+        locked: true,
+        kind: 'goal_deposit',
+        reason: 'insufficient_cash',
+        isZero: false,
+        itemLabel,
+        availableIdr: realSisaKas,
+        neededIdr,
+        ctaAction: 'go-cashflow',
+        ctaLabel: 'Cek Sisa Kas di Cashflow →',
+        message: `Sisa Kas riil tidak cukup untuk setor ke "${itemLabel}" (Sisa Kas saat ini: ${hooks.formatRp(realSisaKas)}, Nominal setoran: ${hooks.formatRp(neededIdr)}).`
+      };
+    }
+
+    return {
+      locked: false,
+      kind: 'goal_deposit',
+      reason: '',
+      isZero: false,
+      itemLabel,
+      availableIdr: realSisaKas,
+      neededIdr,
+      message: '',
+      ctaAction: 'go-cashflow',
+      ctaLabel: 'Cek Sisa Kas di Cashflow →'
+    };
+  }
+
+  function getTransactionLockCheck(tx) {
+    if (!tx || tx.saved) {
+      return { locked: false, kind: '', isZero: false, message: '', ctaAction: 'go-cashflow', ctaLabel: '' };
+    }
+    if (tx.type === 'asset_buy') return getAssetBuyBalanceCheck(tx);
+    if (tx.type === 'goal_deposit') return getGoalDepositCheck(tx);
+    return { locked: false, kind: tx.type, isZero: false, message: '', ctaAction: 'go-cashflow', ctaLabel: '' };
+  }
+
+  function buildBlockedTransactionReply(blockedChecks) {
     if (!Array.isArray(blockedChecks) || blockedChecks.length === 0) return '';
     if (blockedChecks.length === 1) {
       const b = blockedChecks[0];
+      if (b.kind === 'goal_deposit') {
+        if (b.reason === 'goal_not_found') {
+          return `Target Keuangan **${b.itemLabel}** belum ditemukan di daftar target aktif Anda. Silakan buat target tersebut terlebih dahulu di menu **Home**.`;
+        }
+        return `**Sisa Kas riil** Anda tidak cukup untuk menyetor **${hooks.formatRp(b.neededIdr)}** ke target **${b.itemLabel}** (Sisa Kas saat ini: **${hooks.formatRp(b.availableIdr)}**). Silakan sesuaikan nominal setoran atau periksa pemasukan/kas di menu Cashflow terlebih dahulu.`;
+      }
       return `Saldo alokasi **${b.instrumentName}** Anda tidak cukup untuk membeli **${b.itemLabel}** sebesar **${hooks.formatRp(b.neededIdr)}** (Tersedia: **${hooks.formatRp(b.availableIdr)}**). Silakan periksa dan isi kembali alokasi dana di menu Cashflow terlebih dahulu.`;
     }
-    const lines = blockedChecks.map(
-      (b) => `- **${b.instrumentName}** (${b.itemLabel}): butuh **${hooks.formatRp(b.neededIdr)}**, tersedia **${hooks.formatRp(b.availableIdr)}**`
-    );
-    return `Saldo alokasi Anda tidak cukup untuk mencatat pembelian aset berikut:\n${lines.join('\n')}\n\nSilakan periksa dan isi kembali alokasi dana di menu Cashflow terlebih dahulu.`;
+    const lines = blockedChecks.map((b) => {
+      if (b.kind === 'goal_deposit') {
+        if (b.reason === 'goal_not_found') {
+          return `- **Setor Target ${b.itemLabel}**: target belum dibuat di menu Home`;
+        }
+        return `- **Setor Target ${b.itemLabel}**: nominal **${hooks.formatRp(b.neededIdr)}**, Sisa Kas saat ini **${hooks.formatRp(b.availableIdr)}**`;
+      }
+      return `- **${b.instrumentName}** (${b.itemLabel}): butuh **${hooks.formatRp(b.neededIdr)}**, tersedia **${hooks.formatRp(b.availableIdr)}**`;
+    });
+    return `Beberapa transaksi belum dapat diproses karena kendala saldo/target:\n${lines.join('\n')}`;
   }
 
   function renderMessagesHtml() {
@@ -831,7 +1147,7 @@
           </div>
           <h2 class="ai-empty-heading">Halo! Saya Asisten My Cashflow</h2>
           <p class="ai-empty-desc">
-            Catat pemasukan cepat (cth: <em>"Gajian 5jt"</em> atau <em>"Bonus 500rb"</em>), kirim bukti transfer/struk, transaksi aset, atau tanyakan analisis arus kasmu.
+            Catat pemasukan cepat (cth: <em>"Gajian 5jt"</em>), setor Target Keuangan (cth: <em>"Setor 200rb ke target s23"</em>), kirim bukti transfer/struk, atau tanyakan analisis arus kasmu.
           </p>
           <div class="ai-empty-caps">
             <span class="ai-empty-cap-pill">
@@ -844,7 +1160,7 @@
             </span>
             <span class="ai-empty-cap-pill">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-              Analisis Cashflow &amp; Aset
+              Target &amp; Analisis Aset
             </span>
           </div>
           ${!user ? `
@@ -867,18 +1183,18 @@
       let displayText = msg.text;
       if (msg.role === 'assistant' && txList.length > 0) {
         const stillBlocked = txList
-          .filter((t) => t && t.type === 'asset_buy' && !t.saved)
-          .map((t) => getAssetBuyBalanceCheck(t))
+          .filter((t) => t && !t.saved)
+          .map((t) => getTransactionLockCheck(t))
           .filter((c) => c.locked);
         if (stillBlocked.length > 0) {
-          displayText = buildBlockedAssetReply(stillBlocked);
+          displayText = buildBlockedTransactionReply(stillBlocked);
         } else if (msg.originalReplyText) {
           displayText = msg.originalReplyText;
         }
       }
       const textHtml = displayText ? `<div class="ai-msg-text">${renderMarkdownLite(displayText)}</div>` : '';
       const txHtml = txList.map((tx, idx) => renderTransactionCard(msg.id, tx, idx, txList.length)).join('');
-      const unsavedTxs = txList.filter((t) => !t.saved && !t.isEditing && !getAssetBuyBalanceCheck(t).locked);
+      const unsavedTxs = txList.filter((t) => !t.saved && !t.isEditing && !getTransactionLockCheck(t).locked);
       const anySaving = txList.some((t) => t.isSaving);
       const saveAllHtml = unsavedTxs.length > 1
         ? `<button type="button" class="ai-tx-btn-save ai-tx-save-all-btn" data-ai-action="save-all-tx" data-msg-id="${esc(msg.id)}" ${anySaving ? 'disabled' : ''}>
@@ -1100,20 +1416,24 @@
         .filter(Boolean);
 
       if (normalizedTxs.length === 0 && !image) {
-        const fallbackIncomeTx = parseDirectIncomeFallback(userMsg.text);
-        if (fallbackIncomeTx) {
-          normalizedTxs.push(fallbackIncomeTx);
+        const fallbackGoalTx = parseDirectGoalDepositFallback(userMsg.text);
+        if (fallbackGoalTx) {
+          normalizedTxs.push(fallbackGoalTx);
+        } else {
+          const fallbackIncomeTx = parseDirectIncomeFallback(userMsg.text);
+          if (fallbackIncomeTx) {
+            normalizedTxs.push(fallbackIncomeTx);
+          }
         }
       }
 
-      // Mandatory pre-save interception for asset_buy with insufficient instrument allocation
-      const blockedAssetChecks = normalizedTxs
-        .filter((t) => t && t.type === 'asset_buy')
-        .map((t) => getAssetBuyBalanceCheck(t))
+      // Mandatory pre-save interception for asset_buy (instrument allocation) and goal_deposit (target & real Sisa Kas)
+      const blockedChecks = normalizedTxs
+        .map((t) => getTransactionLockCheck(t))
         .filter((c) => c.locked);
 
-      const finalReplyText = blockedAssetChecks.length > 0
-        ? buildBlockedAssetReply(blockedAssetChecks)
+      const finalReplyText = blockedChecks.length > 0
+        ? buildBlockedTransactionReply(blockedChecks)
         : replyText;
 
       if (requestEpoch !== chatState.sessionEpoch) return;
@@ -1122,7 +1442,7 @@
         id: uid(),
         role: 'assistant',
         text: finalReplyText,
-        originalReplyText: blockedAssetChecks.length > 0 ? replyText : null,
+        originalReplyText: blockedChecks.length > 0 ? replyText : null,
         transactions: normalizedTxs,
         transaction: normalizedTxs[0] || null,
         timestamp: formatTimeNow()
@@ -1159,7 +1479,7 @@
       return;
     }
 
-    const balanceCheck = getAssetBuyBalanceCheck(tx);
+    const balanceCheck = getTransactionLockCheck(tx);
     if (balanceCheck.locked) {
       render();
       return;
@@ -1175,6 +1495,8 @@
         res = await hooks.saveIncomeTransaction(tx);
       } else if (tx.type === 'asset_buy') {
         res = await hooks.saveAssetTransaction(tx);
+      } else if (tx.type === 'goal_deposit') {
+        res = await hooks.saveGoalDepositTransaction(tx);
       } else {
         res = await hooks.saveExpenseTransaction(tx);
       }
@@ -1206,11 +1528,11 @@
     const msg = chatState.messages.find((m) => m.id === msgId);
     if (!msg) return;
     const list = getMsgTransactions(msg).filter(
-      (t) => !t.saved && !t.isSaving && !t.isEditing && !getAssetBuyBalanceCheck(t).locked
+      (t) => !t.saved && !t.isSaving && !t.isEditing && !getTransactionLockCheck(t).locked
     );
     for (const tx of list) {
       if (requestEpoch !== chatState.sessionEpoch) break;
-      if (getAssetBuyBalanceCheck(tx).locked) continue;
+      if (getTransactionLockCheck(tx).locked) continue;
       await handleSaveTransaction(msgId, tx.id);
     }
   }
@@ -1286,6 +1608,8 @@
           sendMessage();
         } else if (action === 'reset-chat') {
           resetChatState();
+        } else if (action === 'go-home') {
+          hooks.onGoToHome();
         } else if (action === 'go-cashflow') {
           hooks.onGoToCashflow();
         } else if (action === 'go-account') {
@@ -1328,7 +1652,11 @@
           if (typeof curNote === 'string') tx.note = curNote.trim();
         }
         const rawVal = sel.value;
-        const nextType = rawVal === 'income' ? 'income' : (rawVal === 'asset_buy' ? 'asset_buy' : 'expense');
+        const nextType = rawVal === 'income'
+          ? 'income'
+          : (rawVal === 'goal_deposit'
+            ? 'goal_deposit'
+            : (rawVal === 'asset_buy' ? 'asset_buy' : 'expense'));
         tx.type = nextType;
         if (nextType === 'income') {
           if (ASSET_INSTRUMENTS.includes(tx.categoryOrInstrument) || EXPENSE_CATEGORIES.includes(tx.categoryOrInstrument)) {
@@ -1338,6 +1666,19 @@
           }
           tx.itemName = tx.categoryOrInstrument;
           tx.unit = 'transaksi';
+          tx.currency = 'IDR';
+        } else if (nextType === 'goal_deposit') {
+          const activeGoals = getActiveGoalsList();
+          const matched =
+            matchActiveGoalFlexible(tx.goalId, activeGoals) ||
+            matchActiveGoalFlexible(tx.itemName, activeGoals) ||
+            activeGoals[0] ||
+            null;
+          tx.goalId = matched ? String(matched.id) : '';
+          tx.itemName = matched ? String(matched.name) : (tx.itemName || 'Target Keuangan');
+          tx.categoryOrInstrument = matched && matched.instrument === 'rdpu' ? 'RDPU' : 'Cash';
+          tx.quantity = 1;
+          tx.unit = 'setoran';
           tx.currency = 'IDR';
         } else if (nextType === 'asset_buy') {
           tx.categoryOrInstrument = normalizeInstrument(tx.categoryOrInstrument);
@@ -1388,10 +1729,15 @@
 
         const fd = new FormData(form);
         const rawType = fd.get('type');
-        const nextType = rawType === 'income' ? 'income' : (rawType === 'asset_buy' ? 'asset_buy' : 'expense');
+        const nextType = rawType === 'income'
+          ? 'income'
+          : (rawType === 'goal_deposit'
+            ? 'goal_deposit'
+            : (rawType === 'asset_buy' ? 'asset_buy' : 'expense'));
         const nextDate = String(fd.get('date') || todayIso()).slice(0, 10);
         const nextItem = String(fd.get('itemName') || '').trim();
         const nextCat = String(fd.get('categoryOrInstrument') || '').trim();
+        const nextGoalId = String(fd.get('goalId') || '').trim();
         const nextQty = Number(fd.get('quantity') || 1);
         const nextUnit = String(fd.get('unit') || '').trim();
         const nextTotal = Math.round(Number(fd.get('totalAmount') || 0));
@@ -1404,6 +1750,17 @@
           tx.itemName = tx.categoryOrInstrument;
           tx.quantity = 1;
           tx.unit = 'transaksi';
+          tx.currency = 'IDR';
+        } else if (nextType === 'goal_deposit') {
+          const activeGoals = getActiveGoalsList();
+          const matched =
+            matchActiveGoalFlexible(nextGoalId, activeGoals) ||
+            matchActiveGoalFlexible(nextItem, activeGoals);
+          tx.goalId = matched ? String(matched.id) : nextGoalId;
+          tx.itemName = matched ? String(matched.name) : (nextItem || tx.itemName || 'Target Keuangan');
+          tx.categoryOrInstrument = matched && matched.instrument === 'rdpu' ? 'RDPU' : 'Cash';
+          tx.quantity = 1;
+          tx.unit = 'setoran';
           tx.currency = 'IDR';
         } else if (nextType === 'asset_buy') {
           tx.itemName = nextItem || tx.itemName;
