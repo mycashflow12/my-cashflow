@@ -61,7 +61,7 @@ function getTodayWibDate(): string {
   return new Date(wibMs).toISOString().slice(0, 10);
 }
 
-function checkInMemoryQuota(userId: string): {
+function checkInMemoryQuota(userId: string, dailyLimit = DAILY_QUOTA_LIMIT): {
   allowed: boolean;
   reason?: 'minute' | 'daily';
   used: number;
@@ -69,6 +69,7 @@ function checkInMemoryQuota(userId: string): {
   remaining: number;
   retryAfterSec: number;
 } {
+  const effectiveLimit = Math.max(1, Math.min(500, Math.round(Number(dailyLimit) || DAILY_QUOTA_LIMIT)));
   const now = Date.now();
   const todayWib = getTodayWibDate();
   const oneMinAgo = now - 60_000;
@@ -79,13 +80,13 @@ function checkInMemoryQuota(userId: string): {
   }
   rec.recentMinuteTimestamps = rec.recentMinuteTimestamps.filter((ts) => ts > oneMinAgo);
 
-  if (rec.dailyCount >= DAILY_QUOTA_LIMIT) {
+  if (rec.dailyCount >= effectiveLimit) {
     userQuotaCache.set(userId, rec);
     return {
       allowed: false,
       reason: 'daily',
       used: rec.dailyCount,
-      limit: DAILY_QUOTA_LIMIT,
+      limit: effectiveLimit,
       remaining: 0,
       retryAfterSec: 3600,
     };
@@ -98,8 +99,8 @@ function checkInMemoryQuota(userId: string): {
       allowed: false,
       reason: 'minute',
       used: rec.dailyCount,
-      limit: DAILY_QUOTA_LIMIT,
-      remaining: Math.max(0, DAILY_QUOTA_LIMIT - rec.dailyCount),
+      limit: effectiveLimit,
+      remaining: Math.max(0, effectiveLimit - rec.dailyCount),
       retryAfterSec: Math.max(1, Math.ceil((oldest + 60_000 - now) / 1000)),
     };
   }
@@ -117,8 +118,8 @@ function checkInMemoryQuota(userId: string): {
   return {
     allowed: true,
     used: rec.dailyCount,
-    limit: DAILY_QUOTA_LIMIT,
-    remaining: Math.max(0, DAILY_QUOTA_LIMIT - rec.dailyCount),
+    limit: effectiveLimit,
+    remaining: Math.max(0, effectiveLimit - rec.dailyCount),
     retryAfterSec: 0,
   };
 }
@@ -791,6 +792,7 @@ Deno.serve(async (req: Request) => {
 
     const supabaseUrl = (Deno.env.get('SUPABASE_URL') || '').trim();
     const supabaseAnonKey = (Deno.env.get('SUPABASE_ANON_KEY') || '').trim();
+    const supabaseServiceRoleKey = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
     if (!supabaseUrl || !supabaseAnonKey) {
       console.error('[chat-assistant] Missing SUPABASE_URL or SUPABASE_ANON_KEY env');
       return jsonResponse({ error: 'Konfigurasi server belum siap. Silakan coba lagi nanti.' }, 500, corsHeaders);
@@ -803,6 +805,107 @@ Deno.serve(async (req: Request) => {
     const { data: userData, error: authError } = await supabase.auth.getUser();
     if (authError || !userData?.user) {
       return jsonResponse({ error: 'Sesi login tidak valid atau sudah berakhir. Silakan login ulang di tab Akun.' }, 401, corsHeaders);
+    }
+
+    const userId = userData.user.id;
+    const userEmail = String(userData.user.email || '').trim().toLowerCase();
+    const adminSupabase = supabaseServiceRoleKey
+      ? createClient(supabaseUrl, supabaseServiceRoleKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        })
+      : null;
+
+    // ------------------------------------------------------------------------
+    // Server-side Tier & Access Enforcement (Master vs PRO vs Free / Suspended)
+    // ------------------------------------------------------------------------
+    const MASTER_EMAIL = 'mycashflow121206@gmail.com';
+    let userRole: 'user' | 'master' = userEmail === MASTER_EMAIL ? 'master' : 'user';
+    let userPlan: 'free' | 'pro' = userRole === 'master' ? 'pro' : 'free';
+    let proExpiresAt: string | null = null;
+    let aiSuspended = false;
+    let configuredDailyLimit = DAILY_QUOTA_LIMIT;
+
+    if (adminSupabase) {
+      try {
+        const [{ data: profileRow, error: profileErr }, { data: settingRow, error: settingErr }] = await Promise.all([
+          adminSupabase
+            .from('user_profiles')
+            .select('role, plan, pro_expires_at, ai_suspended')
+            .eq('user_id', userId)
+            .maybeSingle(),
+          adminSupabase
+            .from('app_settings')
+            .select('value')
+            .eq('key', 'pro_daily_ai_limit')
+            .maybeSingle(),
+        ]);
+
+        if (!profileErr && profileRow) {
+          userRole = profileRow.role === 'master' ? 'master' : 'user';
+          userPlan = profileRow.plan === 'pro' ? 'pro' : 'free';
+          proExpiresAt = profileRow.pro_expires_at ? String(profileRow.pro_expires_at) : null;
+          aiSuspended = Boolean(profileRow.ai_suspended);
+        } else if (!profileErr && !profileRow && userEmail === MASTER_EMAIL) {
+          userRole = 'master';
+          userPlan = 'pro';
+          proExpiresAt = null;
+          aiSuspended = false;
+        }
+
+        if (!settingErr && settingRow && settingRow.value !== undefined && settingRow.value !== null) {
+          const parsedLimit = Number(settingRow.value);
+          if (Number.isFinite(parsedLimit) && parsedLimit >= 1 && parsedLimit <= 500) {
+            configuredDailyLimit = Math.round(parsedLimit);
+          }
+        }
+      } catch (accessErr) {
+        console.warn('[chat-assistant] Failed reading user_profiles/app_settings via service role:', accessErr);
+      }
+    } else {
+      // Fallback via user's own RPC if SUPABASE_SERVICE_ROLE_KEY is unavailable
+      try {
+        const { data: rpcProfile, error: rpcProfileErr } = await supabase.rpc('get_my_access_profile');
+        if (!rpcProfileErr && rpcProfile && typeof rpcProfile === 'object') {
+          const p = rpcProfile as Record<string, unknown>;
+          userRole = p.role === 'master' ? 'master' : 'user';
+          userPlan = p.plan === 'pro' ? 'pro' : 'free';
+          proExpiresAt = p.pro_expires_at ? String(p.pro_expires_at) : null;
+          aiSuspended = Boolean(p.ai_suspended);
+          const parsedLimit = Number(p.pro_daily_ai_limit);
+          if (Number.isFinite(parsedLimit) && parsedLimit >= 1 && parsedLimit <= 500) {
+            configuredDailyLimit = Math.round(parsedLimit);
+          }
+        }
+      } catch (rpcErr) {
+        console.warn('[chat-assistant] Failed reading get_my_access_profile fallback:', rpcErr);
+      }
+    }
+
+    const isMaster = userRole === 'master';
+    const isProExpired = proExpiresAt !== null && Number.isFinite(Date.parse(proExpiresAt)) && Date.parse(proExpiresAt) <= Date.now();
+
+    if (!isMaster) {
+      if (aiSuspended) {
+        return jsonResponse(
+          {
+            error: 'Akses GrowFlow AI pada akun Anda sedang dibatasi sementara oleh admin. Silakan hubungi admin untuk informasi lebih lanjut.',
+            code: 'AI_SUSPENDED',
+          },
+          403,
+          corsHeaders
+        );
+      }
+
+      if (userPlan !== 'pro' || isProExpired) {
+        return jsonResponse(
+          {
+            error: 'Fitur GrowFlow AI khusus untuk pengguna GrowFlow PRO.',
+            code: 'PRO_REQUIRED',
+          },
+          403,
+          corsHeaders
+        );
+      }
     }
 
     const geminiApiKey = (Deno.env.get('GEMINI_API_KEY') || '').trim();
@@ -874,39 +977,110 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Pesan atau gambar tidak boleh kosong.' }, 400, corsHeaders);
     }
 
-    // Enforce per-account daily quota (20x/day WIB) + per-minute burst limit
-    let quotaInfo = { used: 0, limit: DAILY_QUOTA_LIMIT, remaining: DAILY_QUOTA_LIMIT };
+    // Enforce per-account daily quota (WIB): Master = unlimited (still logged); PRO = dynamic app_settings limit
+    let quotaInfo: {
+      used: number;
+      limit: number | null;
+      remaining: number | null;
+      unlimited?: boolean;
+      role?: 'master' | 'user';
+    } = isMaster
+      ? { used: 0, limit: null, remaining: null, unlimited: true, role: 'master' }
+      : { used: 0, limit: configuredDailyLimit, remaining: configuredDailyLimit, unlimited: false, role: 'user' };
+
     let usedDbQuota = false;
-    try {
-      const { data: rpcQuota, error: rpcErr } = await supabase.rpc('check_and_increment_ai_quota', {
-        p_daily_limit: DAILY_QUOTA_LIMIT,
-      });
-      if (!rpcErr && rpcQuota && typeof rpcQuota === 'object') {
-        usedDbQuota = true;
-        const q = rpcQuota as Record<string, unknown>;
-        const usedToday = Math.max(0, Math.round(Number(q.used_today) || 0));
-        const dailyLimit = Math.max(1, Math.round(Number(q.daily_limit) || DAILY_QUOTA_LIMIT));
-        const remainingToday = Math.max(0, Math.round(Number(q.remaining_today) || 0));
-        quotaInfo = { used: usedToday, limit: dailyLimit, remaining: remainingToday };
-        if (q.allowed === false) {
-          return jsonResponse(
-            {
-              error: `Batas penggunaan Asisten AI harian Anda (${dailyLimit}x/hari) telah tercapai. Kuota akan direset besok pukul 00:00 WIB.`,
-              quota: quotaInfo,
-            },
-            429,
-            corsHeaders,
-            { 'Retry-After': '3600' }
-          );
+
+    if (adminSupabase) {
+      try {
+        const { data: rpcQuota, error: rpcErr } = await adminSupabase.rpc('record_ai_usage_for_user', {
+          p_user_id: userId,
+          p_daily_limit: configuredDailyLimit,
+          p_unlimited: isMaster,
+        });
+        if (!rpcErr && rpcQuota && typeof rpcQuota === 'object') {
+          usedDbQuota = true;
+          const q = rpcQuota as Record<string, unknown>;
+          const usedToday = Math.max(0, Math.round(Number(q.used_today) || 0));
+          if (isMaster) {
+            quotaInfo = {
+              used: usedToday,
+              limit: null,
+              remaining: null,
+              unlimited: true,
+              role: 'master',
+            };
+          } else {
+            const dailyLimit = Math.max(1, Math.round(Number(q.daily_limit) || configuredDailyLimit));
+            const remainingToday = Math.max(0, Math.round(Number(q.remaining_today) || 0));
+            quotaInfo = {
+              used: usedToday,
+              limit: dailyLimit,
+              remaining: remainingToday,
+              unlimited: false,
+              role: 'user',
+            };
+            if (q.allowed === false) {
+              return jsonResponse(
+                {
+                  error: `Batas penggunaan Asisten AI harian Anda (${dailyLimit}x/hari) telah tercapai. Kuota akan direset besok pukul 00:00 WIB.`,
+                  quota: quotaInfo,
+                },
+                429,
+                corsHeaders,
+                { 'Retry-After': '3600' }
+              );
+            }
+          }
         }
+      } catch (quotaErr) {
+        console.warn('[chat-assistant] record_ai_usage_for_user RPC unavailable, falling back:', quotaErr);
       }
-    } catch (quotaErr) {
-      console.warn('[chat-assistant] DB quota RPC unavailable, using in-memory fallback:', quotaErr);
     }
 
-    if (!usedDbQuota) {
-      const memQuota = checkInMemoryQuota(userData.user.id);
-      quotaInfo = { used: memQuota.used, limit: memQuota.limit, remaining: memQuota.remaining };
+    if (!usedDbQuota && !isMaster) {
+      try {
+        const { data: rpcQuota, error: rpcErr } = await supabase.rpc('check_and_increment_ai_quota', {
+          p_daily_limit: configuredDailyLimit,
+        });
+        if (!rpcErr && rpcQuota && typeof rpcQuota === 'object') {
+          usedDbQuota = true;
+          const q = rpcQuota as Record<string, unknown>;
+          const usedToday = Math.max(0, Math.round(Number(q.used_today) || 0));
+          const dailyLimit = Math.max(1, Math.round(Number(q.daily_limit) || configuredDailyLimit));
+          const remainingToday = Math.max(0, Math.round(Number(q.remaining_today) || 0));
+          quotaInfo = {
+            used: usedToday,
+            limit: dailyLimit,
+            remaining: remainingToday,
+            unlimited: false,
+            role: 'user',
+          };
+          if (q.allowed === false) {
+            return jsonResponse(
+              {
+                error: `Batas penggunaan Asisten AI harian Anda (${dailyLimit}x/hari) telah tercapai. Kuota akan direset besok pukul 00:00 WIB.`,
+                quota: quotaInfo,
+              },
+              429,
+              corsHeaders,
+              { 'Retry-After': '3600' }
+            );
+          }
+        }
+      } catch (quotaErr) {
+        console.warn('[chat-assistant] DB quota RPC unavailable, using in-memory fallback:', quotaErr);
+      }
+    }
+
+    if (!usedDbQuota && !isMaster) {
+      const memQuota = checkInMemoryQuota(userId, configuredDailyLimit);
+      quotaInfo = {
+        used: memQuota.used,
+        limit: memQuota.limit,
+        remaining: memQuota.remaining,
+        unlimited: false,
+        role: 'user',
+      };
       if (!memQuota.allowed) {
         const limitMsg = memQuota.reason === 'minute'
           ? `Terlalu banyak permintaan dalam 1 menit. Tunggu ${memQuota.retryAfterSec} detik lalu coba lagi.`
@@ -1311,6 +1485,8 @@ Deno.serve(async (req: Request) => {
         transactions: txList,
         transaction: txList[0] ?? null,
         quota: quotaInfo,
+        unlimited: isMaster,
+        role: userRole,
       },
       200,
       corsHeaders

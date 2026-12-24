@@ -168,9 +168,36 @@
     equitySnapshots: {},       // 'YYYY-MM' -> number (frozen end-of-month Total Equity)
     portfolioEquitySnapshots: {}, // 'YYYY-MM' -> number (frozen end-of-month Portofolio Investasi Equity)
     trash: [],                 // FIFO soft-deleted items (max 30, newest first)
-    accountSubView: 'main',    // 'main' | 'trash'
-    openMonthMenuId: null      // monthId of currently open "..." dropdown
+    accountSubView: 'main',    // 'main' | 'trash' | 'master'
+    openMonthMenuId: null,     // monthId of currently open "..." dropdown
+    access: {
+      loaded: false,
+      loading: false,
+      role: 'user',            // 'user' | 'master'
+      plan: 'free',            // 'free' | 'pro'
+      effective_plan: 'free',  // 'free' | 'pro'
+      pro_expires_at: null,
+      ai_suspended: false,
+      pro_daily_ai_limit: 20,
+      ai_used_today: 0,
+      ai_remaining_today: 20
+    },
+    masterPanel: {
+      loading: false,
+      savingLimit: false,
+      error: null,
+      summary: null,
+      users: [],
+      search: '',
+      filter: 'all'            // 'all' | 'pro' | 'free' | 'active7d'
+    }
   };
+
+  const MASTER_ADMIN_EMAIL = 'mycashflow121206@gmail.com';
+  // Jika ingin tombol "Hubungi Admin untuk Aktivasi PRO" mengarah ke WhatsApp, isi misal: 'https://wa.me/6281234567890'
+  const UPGRADE_WHATSAPP_URL = '';
+  const ACTIVITY_TOUCH_THROTTLE_MS = 5 * 60 * 1000;
+  let lastActivityTouchAt = 0;
 
   const HIDE_BALANCE_STORAGE_KEY = 'my_cashflow_hide_balance_v1';
   const HIDE_ZERO_INSTRUMENTS_STORAGE_KEY = 'my_cashflow_hide_zero_instruments_v1';
@@ -1632,7 +1659,267 @@
         { event: '*', schema: 'public', table: 'monthly_cashflows', filter: `user_id=eq.${userId}` },
         onRemoteChange
       )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'user_profiles', filter: `user_id=eq.${userId}` },
+        () => {
+          fetchAccessProfile({ silent: true });
+        }
+      )
       .subscribe();
+  }
+
+  // ==========================================================================
+  // Access Profile (Free vs PRO vs Master) & Activity Tracking
+  // ==========================================================================
+
+  function createDefaultAccessProfile() {
+    return {
+      loaded: false,
+      loading: false,
+      role: 'user',
+      plan: 'free',
+      effective_plan: 'free',
+      pro_expires_at: null,
+      ai_suspended: false,
+      pro_daily_ai_limit: 20,
+      ai_used_today: 0,
+      ai_remaining_today: 20
+    };
+  }
+
+  function resetAccessState() {
+    state.access = createDefaultAccessProfile();
+    state.masterPanel = {
+      loading: false,
+      savingLimit: false,
+      error: null,
+      summary: null,
+      users: [],
+      search: '',
+      filter: 'all'
+    };
+    lastActivityTouchAt = 0;
+    if (state.accountSubView === 'master') {
+      state.accountSubView = 'main';
+    }
+  }
+
+  function isMasterAccount() {
+    return Boolean(state.auth.user && state.access && state.access.role === 'master');
+  }
+
+  function isEffectivePro() {
+    if (!state.auth.user || !state.access) return false;
+    if (state.access.role === 'master') return true;
+    if (state.access.effective_plan === 'pro') {
+      if (state.access.pro_expires_at) {
+        const expMs = Date.parse(state.access.pro_expires_at);
+        if (Number.isFinite(expMs) && expMs <= Date.now()) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function formatProDateId(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`;
+  }
+
+  function formatRelativeTimeId(isoStr) {
+    if (!isoStr) return 'Belum tercatat';
+    const ts = Date.parse(isoStr);
+    if (!Number.isFinite(ts)) return 'Belum tercatat';
+    const diffSec = Math.floor((Date.now() - ts) / 1000);
+    if (diffSec < 60) return 'Baru saja';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin} menit lalu`;
+    const diffHour = Math.floor(diffMin / 60);
+    if (diffHour < 24) return `${diffHour} jam lalu`;
+    const diffDay = Math.floor(diffHour / 24);
+    if (diffDay === 1) return 'Kemarin';
+    if (diffDay < 7) return `${diffDay} hari lalu`;
+    return formatProDateId(isoStr);
+  }
+
+  function formatRemainingProDays(isoStr) {
+    if (!isoStr) return 'Lifetime';
+    const expMs = Date.parse(isoStr);
+    if (!Number.isFinite(expMs)) return '';
+    const diffDays = Math.ceil((expMs - Date.now()) / 86400000);
+    if (diffDays <= 0) return 'Kedaluwarsa';
+    return `sisa ${diffDays} hari`;
+  }
+
+  function buildUpgradeContactUrl() {
+    const email = (state.auth.user && state.auth.user.email) ? String(state.auth.user.email).trim() : '';
+    const bodyText = email
+      ? `Halo Admin GrowFlow,\n\nSaya ingin mengaktifkan paket GrowFlow PRO untuk akun berikut:\nEmail GrowFlow: ${email}\n\nMohon info langkah aktivasinya. Terima kasih!`
+      : `Halo Admin GrowFlow,\n\nSaya ingin mengaktifkan paket GrowFlow PRO untuk akun saya.\nEmail GrowFlow: (isi email akun Google Anda)\n\nMohon info langkah aktivasinya. Terima kasih!`;
+
+    if (UPGRADE_WHATSAPP_URL && /^https?:\/\//i.test(UPGRADE_WHATSAPP_URL)) {
+      const sep = UPGRADE_WHATSAPP_URL.includes('?') ? '&' : '?';
+      return `${UPGRADE_WHATSAPP_URL}${sep}text=${encodeURIComponent(bodyText)}`;
+    }
+    const subject = email
+      ? `Aktivasi GrowFlow PRO - ${email}`
+      : 'Aktivasi GrowFlow PRO';
+    return `mailto:${MASTER_ADMIN_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyText)}`;
+  }
+
+  function openUpgradeProModal() {
+    const user = state.auth.user;
+    const email = (user && user.email) ? String(user.email).trim() : '';
+    const limit = Math.max(1, Math.round(Number(state.access && state.access.pro_daily_ai_limit) || 20));
+    const contactUrl = buildUpgradeContactUrl();
+    const isWhatsApp = Boolean(UPGRADE_WHATSAPP_URL && /^https?:\/\//i.test(UPGRADE_WHATSAPP_URL));
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="upgrade-modal-head-title">
+          <span class="pro-paywall-pill">GrowFlow PRO</span>
+          <h3 class="sheet-title">Upgrade ke GrowFlow PRO</h3>
+        </div>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+
+      <p class="upgrade-modal-lead">
+        Buka seluruh analitik keuangan mendalam dan asisten AI pintar untuk mempercepat pencatatan &amp; keputusan investasimu.
+      </p>
+
+      <div class="upgrade-feature-list">
+        <div class="upgrade-feature-item">
+          <span class="upgrade-feature-icon is-blue" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          </span>
+          <div>
+            <h4>Statistik &amp; Analitik Lengkap</h4>
+            <p>Analisis Arus Kas &amp; Runway Dana Darurat, Profil Risiko &amp; Eksposur Mata Uang, serta Simulasi Compounding Aset.</p>
+          </div>
+        </div>
+        <div class="upgrade-feature-item">
+          <span class="upgrade-feature-icon is-emerald" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+          </span>
+          <div>
+            <h4>GrowFlow AI Assistant</h4>
+            <p>Catat transaksi lewat chat &amp; foto struk, analisis portofolio otomatis, dengan kuota hingga ${limit}x chat/hari.</p>
+          </div>
+        </div>
+        <div class="upgrade-feature-item">
+          <span class="upgrade-feature-icon is-indigo" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </span>
+          <div>
+            <h4>Privasi &amp; Sinkronisasi Cloud</h4>
+            <p>Data finansial tetap 100% privat milik akunmu dengan sinkronisasi realtime antar perangkat.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="upgrade-account-box">
+        ${email ? `
+          <span class="upgrade-account-label">Email akun GrowFlow Anda</span>
+          <strong class="upgrade-account-email">${escapeHtml(email)}</strong>
+          <span class="upgrade-account-hint">Akan dicantumkan otomatis pada pesan aktivasi ke admin.</span>
+        ` : `
+          <span class="upgrade-account-label">Belum login Google</span>
+          <span class="upgrade-account-hint">Disarankan login dengan Google di tab <strong>Akun</strong> terlebih dahulu agar aktivasi PRO langsung terhubung ke akun Anda.</span>
+        `}
+      </div>
+
+      <div class="upgrade-modal-actions">
+        <a
+          href="${escapeHtml(contactUrl)}"
+          ${isWhatsApp ? 'target="_blank" rel="noopener noreferrer"' : ''}
+          class="btn-primary upgrade-contact-cta"
+        >
+          Hubungi Admin untuk Aktivasi PRO
+        </a>
+        <div class="upgrade-admin-email-row">
+          <span>Admin: <strong>${escapeHtml(MASTER_ADMIN_EMAIL)}</strong></span>
+          <button type="button" class="btn-link-subtle" data-action="copy-admin-email">Salin Email</button>
+        </div>
+      </div>
+    `);
+  }
+
+  async function fetchAccessProfile(opts = {}) {
+    if (!supabaseClient || !state.auth.user) {
+      resetAccessState();
+      return;
+    }
+    state.access.loading = true;
+    try {
+      const { data, error } = await supabaseClient.rpc('get_my_access_profile');
+      if (error) throw error;
+      if (data && typeof data === 'object') {
+        const dailyLimit = Math.max(1, Math.round(Number(data.pro_daily_ai_limit) || 20));
+        const usedToday = Math.max(0, Math.round(Number(data.ai_used_today) || 0));
+        const role = data.role === 'master' ? 'master' : 'user';
+        const plan = data.plan === 'pro' ? 'pro' : 'free';
+        const effectivePlan = role === 'master'
+          ? 'pro'
+          : (data.effective_plan === 'pro' ? 'pro' : 'free');
+        state.access = {
+          loaded: true,
+          loading: false,
+          role,
+          plan,
+          effective_plan: effectivePlan,
+          pro_expires_at: data.pro_expires_at || null,
+          ai_suspended: Boolean(data.ai_suspended),
+          pro_daily_ai_limit: dailyLimit,
+          ai_used_today: usedToday,
+          ai_remaining_today: role === 'master'
+            ? null
+            : Math.max(0, data.ai_remaining_today != null ? Math.round(Number(data.ai_remaining_today)) : (dailyLimit - usedToday))
+        };
+      }
+    } catch (err) {
+      console.warn('fetchAccessProfile error:', err);
+      const userEmail = String(state.auth.user.email || '').trim().toLowerCase();
+      if (userEmail === MASTER_ADMIN_EMAIL) {
+        state.access = {
+          ...state.access,
+          loaded: true,
+          loading: false,
+          role: 'master',
+          plan: 'pro',
+          effective_plan: 'pro',
+          pro_expires_at: null,
+          ai_suspended: false,
+          ai_remaining_today: null
+        };
+      } else {
+        state.access.loaded = true;
+        state.access.loading = false;
+      }
+    }
+
+    if (state.accountSubView === 'master' && !isMasterAccount()) {
+      state.accountSubView = 'main';
+    }
+
+    if (!opts.skipRender) {
+      if (state.activeTab === 'analytics') renderAnalytics();
+      if (state.activeTab === 'ai' && window.ChatAIUI) window.ChatAIUI.render();
+      if (state.activeTab === 'data') renderDataTab();
+    }
+  }
+
+  function touchUserActivity(force = false) {
+    if (!supabaseClient || !state.auth.user) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const now = Date.now();
+    if (!force && (now - lastActivityTouchAt) < ACTIVITY_TOUCH_THROTTLE_MS) return;
+    lastActivityTouchAt = now;
+    supabaseClient.rpc('touch_user_activity').catch(() => {});
   }
 
   function cleanAuthUrlParams() {
@@ -1664,7 +1951,11 @@
       if (window.ChatAIUI && typeof window.ChatAIUI.reset === 'function') {
         window.ChatAIUI.reset({ userId: user.id });
       }
-      await pullStateFromCloud({ isInitialLogin: true });
+      await Promise.all([
+        pullStateFromCloud({ isInitialLogin: true }),
+        fetchAccessProfile()
+      ]);
+      touchUserActivity(true);
       subscribeRealtime(user.id);
       if (window.AssetJournalStore) {
         window.AssetJournalStore.pullFromCloud();
@@ -1790,6 +2081,7 @@
     state.auth.syncStatus = 'local';
     state.auth.lastSyncedAt = null;
     state.auth.syncError = null;
+    resetAccessState();
 
     clearLocalUserDataOnSignOut();
     renderAll();
@@ -1826,6 +2118,7 @@
           state.auth.lastSyncedAt = null;
           state.auth.syncError = null;
           state.auth.ready = true;
+          resetAccessState();
           if (hadSignedInUser) {
             clearLocalUserDataOnSignOut();
             renderAll();
@@ -1836,6 +2129,7 @@
               window.ChatAIUI.render();
             }
             if (state.activeTab === 'data') renderDataTab();
+            if (state.activeTab === 'analytics') renderAnalytics();
           }
         }
       });
@@ -7848,6 +8142,52 @@
     const summary = computePortfolioSummary();
     const activeSubTab = (state.analytics && state.analytics.subTab === 'portfolio') ? 'portfolio' : 'cashflow';
 
+    if (!isEffectivePro()) {
+      root.innerHTML = `
+        <div class="pro-paywall-stage pro-paywall-stage--analytics">
+          <div class="pro-paywall-blur-layer pro-paywall-blur-layer--analytics" aria-hidden="true">
+            <div class="stack-md analytics-view-wrap">
+              <div class="analytics-subtab-bar">
+                <span class="analytics-subtab-btn active">Arus Kas</span>
+                <span class="analytics-subtab-btn">Portofolio</span>
+              </div>
+              ${renderAnalyticsCashflowSubtab(summary)}
+            </div>
+          </div>
+
+          <div class="pro-paywall-overlay">
+            <div class="pro-paywall-card" role="region" aria-label="Fitur GrowFlow PRO">
+              <div class="pro-paywall-badge-row">
+                <span class="pro-paywall-lock-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                </span>
+                <span class="pro-paywall-pill">GrowFlow PRO</span>
+              </div>
+              <h2 class="pro-paywall-title">Buka Analisis Lengkap di GrowFlow PRO</h2>
+              <ul class="pro-paywall-points">
+                <li>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Analisis Arus Kas &amp; Runway Dana Darurat</span>
+                </li>
+                <li>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Profil Risiko &amp; Eksposur Mata Uang</span>
+                </li>
+                <li>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Simulasi Compounding Aset</span>
+                </li>
+              </ul>
+              <button type="button" class="btn-primary pro-paywall-cta" data-action="open-upgrade-pro-modal">
+                Upgrade ke PRO
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     root.innerHTML = `
       <div class="stack-md analytics-view-wrap">
         <div class="analytics-subtab-bar" role="tablist" aria-label="Sub-menu Statistik">
@@ -7956,6 +8296,37 @@
       const initial = String(displayName || 'U').trim().charAt(0).toUpperCase();
       const lastSync = formatSyncTime(state.auth.lastSyncedAt);
 
+      let tierBadgeHtml = '';
+      if (isMasterAccount()) {
+        tierBadgeHtml = `
+          <div class="account-tier-row">
+            <span class="tier-badge is-master">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+              <span>Master</span>
+            </span>
+          </div>
+        `;
+      } else if (isEffectivePro()) {
+        const expText = state.access.pro_expires_at
+          ? `PRO • Berlaku s/d ${formatProDateId(state.access.pro_expires_at)}`
+          : 'PRO • Lifetime';
+        tierBadgeHtml = `
+          <div class="account-tier-row">
+            <span class="tier-badge is-pro">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>${escapeHtml(expText)}</span>
+            </span>
+          </div>
+        `;
+      } else {
+        tierBadgeHtml = `
+          <div class="account-tier-row">
+            <span class="tier-badge is-free">Free</span>
+            <button type="button" class="btn-upgrade-inline" data-action="open-upgrade-pro-modal">Upgrade PRO</button>
+          </div>
+        `;
+      }
+
       return `
         <section class="card">
           <div class="section-head">
@@ -7975,6 +8346,7 @@
             <div class="auth-profile-info">
               <p class="auth-profile-name">${escapeHtml(displayName)}</p>
               <p class="auth-profile-email">${escapeHtml(email)}</p>
+              ${tierBadgeHtml}
             </div>
             <button type="button" class="btn-logout-compact" data-action="google-logout" ${state.auth.busy ? 'disabled' : ''} title="Keluar dari akun Google">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
@@ -8128,10 +8500,510 @@
     `;
   }
 
+  // ==========================================================================
+  // Panel Master (Khusus role === 'master')
+  // ==========================================================================
+
+  async function loadMasterPanelData() {
+    if (!supabaseClient || !isMasterAccount()) return;
+    state.masterPanel.loading = true;
+    state.masterPanel.error = null;
+    if (state.activeTab === 'data' && state.accountSubView === 'master') {
+      renderMasterPanelView();
+    }
+
+    try {
+      const [summaryRes, usersRes] = await Promise.all([
+        supabaseClient.rpc('master_get_dashboard_summary'),
+        supabaseClient.rpc('master_list_users')
+      ]);
+
+      if (summaryRes.error) throw summaryRes.error;
+      if (usersRes.error) throw usersRes.error;
+
+      state.masterPanel.summary = (summaryRes.data && typeof summaryRes.data === 'object')
+        ? summaryRes.data
+        : null;
+      state.masterPanel.users = Array.isArray(usersRes.data) ? usersRes.data : [];
+      state.masterPanel.loading = false;
+      state.masterPanel.error = null;
+
+      if (state.masterPanel.summary && typeof state.masterPanel.summary.pro_daily_ai_limit === 'number') {
+        state.access.pro_daily_ai_limit = state.masterPanel.summary.pro_daily_ai_limit;
+      }
+    } catch (err) {
+      console.warn('loadMasterPanelData error:', err);
+      state.masterPanel.loading = false;
+      state.masterPanel.error = (err && err.message) || 'Gagal memuat data Panel Master.';
+    }
+
+    if (state.activeTab === 'data' && state.accountSubView === 'master') {
+      renderMasterPanelView();
+    }
+  }
+
+  function getFilteredMasterUsers() {
+    const users = Array.isArray(state.masterPanel.users) ? state.masterPanel.users : [];
+    const q = String(state.masterPanel.search || '').trim().toLowerCase();
+    const filter = state.masterPanel.filter || 'all';
+    const sevenDaysAgo = Date.now() - 7 * 86400000;
+
+    return users.filter((u) => {
+      if (filter === 'pro' && u.effective_plan !== 'pro' && u.role !== 'master') return false;
+      if (filter === 'free' && (u.effective_plan === 'pro' || u.role === 'master')) return false;
+      if (filter === 'active7d') {
+        const ts = Date.parse(u.last_active_at || '');
+        if (!Number.isFinite(ts) || ts < sevenDaysAgo) return false;
+      }
+      if (q) {
+        const hay = `${u.full_name || ''} ${u.email || ''} ${u.admin_note || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderMasterUsersListHtml() {
+    const mp = state.masterPanel;
+    const dailyLimit = Math.max(1, Math.round(Number(
+      (mp.summary && mp.summary.pro_daily_ai_limit) || state.access.pro_daily_ai_limit || 20
+    )));
+
+    if (mp.loading && (!mp.users || mp.users.length === 0)) {
+      return `
+        <div class="master-empty-state">
+          <p>Memuat daftar pengguna...</p>
+        </div>
+      `;
+    }
+
+    const filtered = getFilteredMasterUsers();
+    if (filtered.length === 0) {
+      return `
+        <div class="master-empty-state">
+          <p>Tidak ada pengguna yang cocok dengan filter atau pencarian saat ini.</p>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="master-user-list">
+        ${filtered.map((u) => {
+          const isMasterRow = u.role === 'master';
+          const isProRow = isMasterRow || u.effective_plan === 'pro';
+          const name = String(u.full_name || '').trim() || (u.email ? String(u.email).split('@')[0] : 'Pengguna');
+          const email = String(u.email || '');
+          const initial = name.charAt(0).toUpperCase();
+          const lastActiveLabel = formatRelativeTimeId(u.last_active_at);
+          const createdLabel = formatProDateId(u.created_at) || '—';
+          const usedToday = Math.max(0, Math.round(Number(u.ai_used_today) || 0));
+          const usedTotal = Math.max(0, Math.round(Number(u.ai_used_total) || 0));
+          const noteText = String(u.admin_note || '').trim();
+
+          let statusBadge = '';
+          if (isMasterRow) {
+            statusBadge = `<span class="tier-badge is-master">Master</span>`;
+          } else if (isProRow) {
+            const rem = u.pro_expires_at
+              ? `PRO • ${formatProDateId(u.pro_expires_at)} (${formatRemainingProDays(u.pro_expires_at)})`
+              : 'PRO • Lifetime';
+            statusBadge = `<span class="tier-badge is-pro">${escapeHtml(rem)}</span>`;
+          } else {
+            const wasExpired = u.plan === 'pro' && u.pro_expires_at;
+            statusBadge = `<span class="tier-badge is-free">${wasExpired ? 'Free (PRO Habis)' : 'Free'}</span>`;
+          }
+
+          return `
+            <article class="master-user-card${u.ai_suspended ? ' is-suspended' : ''}">
+              <div class="master-user-top">
+                <div class="master-user-ident">
+                  <span class="master-user-avatar${isMasterRow ? ' is-master' : (isProRow ? ' is-pro' : '')}" aria-hidden="true">${escapeHtml(initial)}</span>
+                  <div class="master-user-copy">
+                    <div class="master-user-name-row">
+                      <h4>${escapeHtml(name)}</h4>
+                    </div>
+                    <p class="master-user-email">${escapeHtml(email)}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="btn-secondary master-manage-btn"
+                  data-action="open-master-edit-user"
+                  data-user-id="${escapeHtml(u.user_id)}"
+                >Atur Paket</button>
+              </div>
+
+              <div class="master-user-badges">
+                ${statusBadge}
+                ${u.ai_suspended ? `<span class="tier-badge is-suspended">AI Dibatasi</span>` : ''}
+              </div>
+
+              <div class="master-user-meta-grid">
+                <div class="master-meta-item">
+                  <span class="master-meta-label">Aktivitas</span>
+                  <span class="master-meta-val">Terakhir aktif: <strong>${escapeHtml(lastActiveLabel)}</strong> • Daftar: ${escapeHtml(createdLabel)}</span>
+                </div>
+                <div class="master-meta-item">
+                  <span class="master-meta-label">Pemakaian AI</span>
+                  <span class="master-meta-val tabular">Hari ini: <strong>${isMasterRow ? `${usedToday}x (∞)` : `${usedToday}/${dailyLimit}`}</strong> • Total: <strong>${usedTotal}x</strong></span>
+                </div>
+              </div>
+
+              ${noteText ? `
+                <div class="master-user-note">
+                  <span class="master-note-tag">Catatan</span>
+                  <span>${escapeHtml(noteText)}</span>
+                </div>
+              ` : ''}
+            </article>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function renderMasterPanelView() {
+    if (!isMasterAccount()) {
+      state.accountSubView = 'main';
+      renderDataTab();
+      return;
+    }
+
+    const root = document.getElementById('view-data');
+    if (!root) return;
+
+    const mp = state.masterPanel;
+    const s = mp.summary || {};
+    const users = Array.isArray(mp.users) ? mp.users : [];
+    const sevenDaysAgo = Date.now() - 7 * 86400000;
+    const totalCount = users.length;
+    const proCount = users.filter((u) => u.role === 'master' || u.effective_plan === 'pro').length;
+    const freeCount = users.filter((u) => u.role !== 'master' && u.effective_plan !== 'pro').length;
+    const active7dCount = users.filter((u) => {
+      const ts = Date.parse(u.last_active_at || '');
+      return Number.isFinite(ts) && ts >= sevenDaysAgo;
+    }).length;
+    const currentLimit = Math.max(1, Math.round(Number(s.pro_daily_ai_limit || state.access.pro_daily_ai_limit || 20)));
+
+    root.innerHTML = `
+      <div class="stack-md master-panel-wrap">
+        <section class="card master-header-card">
+          <div class="master-page-head">
+            <div class="trash-page-head-left">
+              <button type="button" class="icon-btn trash-back-btn" data-action="close-master-panel" aria-label="Kembali ke Akun">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <div>
+                <div class="trash-page-title-row">
+                  <h2 class="section-title">Panel Master</h2>
+                  <span class="tier-badge is-master">Master</span>
+                </div>
+                <p class="trash-page-sub">Kelola paket Free/PRO, kuota harian AI, &amp; aktivitas pengguna (metadata saja).</p>
+              </div>
+            </div>
+            <button type="button" class="btn-secondary master-refresh-btn" data-action="refresh-master-panel" ${mp.loading ? 'disabled' : ''}>
+              ${mp.loading ? 'Memuat...' : 'Segarkan'}
+            </button>
+          </div>
+
+          ${mp.error ? `
+            <div class="master-error-banner">${escapeHtml(mp.error)}</div>
+          ` : ''}
+
+          <div class="master-summary-grid">
+            <div class="master-stat-card">
+              <span class="master-stat-label">Total Pengguna</span>
+              <strong class="master-stat-value tabular">${s.total_users != null ? Number(s.total_users).toLocaleString('id-ID') : '—'}</strong>
+              <span class="master-stat-sub">Terdaftar di GrowFlow</span>
+            </div>
+            <div class="master-stat-card">
+              <span class="master-stat-label">Aktif Hari Ini (DAU)</span>
+              <strong class="master-stat-value tabular">${s.active_today != null ? Number(s.active_today).toLocaleString('id-ID') : '—'}</strong>
+              <span class="master-stat-sub tabular">Aktif 7 hari: ${s.active_7d != null ? Number(s.active_7d).toLocaleString('id-ID') : '—'}</span>
+            </div>
+            <div class="master-stat-card is-pro">
+              <span class="master-stat-label">Pengguna PRO Aktif</span>
+              <strong class="master-stat-value tabular">${s.total_pro_active != null ? Number(s.total_pro_active).toLocaleString('id-ID') : '—'}</strong>
+              <span class="master-stat-sub">Termasuk akun Master</span>
+            </div>
+            <div class="master-stat-card is-ai">
+              <span class="master-stat-label">Total Chat AI Hari Ini</span>
+              <strong class="master-stat-value tabular">${s.ai_requests_today != null ? Number(s.ai_requests_today).toLocaleString('id-ID') : '—'}</strong>
+              <span class="master-stat-sub">Reset 00:00 WIB</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card master-limit-card">
+          <div class="master-limit-row">
+            <div class="master-limit-copy">
+              <h4>Batas Kuota Harian AI (PRO)</h4>
+              <p>Berlaku dinamis untuk semua pengguna PRO aktif tanpa perlu edit kode.</p>
+            </div>
+            <div class="master-limit-controls">
+              <input
+                type="number"
+                id="master-ai-limit-input"
+                class="master-limit-input tabular"
+                min="1"
+                max="500"
+                step="1"
+                value="${currentLimit}"
+                aria-label="Batas kuota harian AI PRO"
+              />
+              <button type="button" class="btn-primary master-limit-save-btn" data-action="save-master-ai-limit" ${mp.savingLimit ? 'disabled' : ''}>
+                ${mp.savingLimit ? 'Menyimpan...' : 'Simpan'}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card master-users-section">
+          <div class="master-users-toolbar">
+            <div class="master-search-wrap">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input
+                type="search"
+                id="master-user-search"
+                class="master-search-input"
+                placeholder="Cari nama, email, atau catatan..."
+                value="${escapeHtml(mp.search || '')}"
+              />
+            </div>
+            <div class="master-filter-tabs" role="tablist" aria-label="Filter pengguna">
+              <button type="button" class="master-filter-btn${mp.filter === 'all' ? ' active' : ''}" data-action="set-master-filter" data-filter="all">Semua <span class="tabular">${totalCount}</span></button>
+              <button type="button" class="master-filter-btn${mp.filter === 'pro' ? ' active' : ''}" data-action="set-master-filter" data-filter="pro">PRO <span class="tabular">${proCount}</span></button>
+              <button type="button" class="master-filter-btn${mp.filter === 'free' ? ' active' : ''}" data-action="set-master-filter" data-filter="free">Free <span class="tabular">${freeCount}</span></button>
+              <button type="button" class="master-filter-btn${mp.filter === 'active7d' ? ' active' : ''}" data-action="set-master-filter" data-filter="active7d">Aktif 7 Hari <span class="tabular">${active7dCount}</span></button>
+            </div>
+          </div>
+
+          <div id="master-users-list-container">
+            ${renderMasterUsersListHtml()}
+          </div>
+        </section>
+      </div>
+    `;
+
+    const searchInput = document.getElementById('master-user-search');
+    if (searchInput) {
+      searchInput.addEventListener('input', (e) => {
+        state.masterPanel.search = e.target.value || '';
+        const listBox = document.getElementById('master-users-list-container');
+        if (listBox) listBox.innerHTML = renderMasterUsersListHtml();
+      });
+    }
+  }
+
+  function toDateInputValue(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  function openMasterEditUserModal(targetUserId) {
+    if (!isMasterAccount()) return;
+    const userObj = (state.masterPanel.users || []).find((u) => u.user_id === targetUserId);
+    if (!userObj) return;
+
+    const isMasterRow = userObj.role === 'master';
+    const currentPlan = isMasterRow ? 'pro' : (userObj.plan === 'pro' ? 'pro' : 'free');
+    const currentExpiryDate = toDateInputValue(userObj.pro_expires_at);
+    const isLifetime = currentPlan === 'pro' && !userObj.pro_expires_at;
+    const displayName = String(userObj.full_name || '').trim() || (userObj.email ? String(userObj.email).split('@')[0] : 'Pengguna');
+
+    openModal(`
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div>
+          <h3 class="sheet-title">Atur Paket Pengguna</h3>
+          <p class="master-modal-sub">${escapeHtml(displayName)} • ${escapeHtml(userObj.email || '')}</p>
+        </div>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
+      </div>
+
+      ${isMasterRow ? `
+        <div class="master-info-note">
+          Akun <strong>Master</strong> selalu memiliki paket PRO Lifetime tanpa batas dan tidak dapat diturunkan atau dibatasi. Anda tetap dapat memperbarui catatan admin.
+        </div>
+      ` : ''}
+
+      <form id="master-edit-user-form" class="master-edit-form">
+        <div class="form-group">
+          <label class="form-label">Status Paket</label>
+          <div class="master-plan-toggle" role="radiogroup" aria-label="Pilih Paket">
+            <button type="button" class="master-plan-opt${currentPlan === 'free' ? ' active' : ''}" data-plan-choice="free" ${isMasterRow ? 'disabled' : ''}>Free</button>
+            <button type="button" class="master-plan-opt${currentPlan === 'pro' ? ' active' : ''}" data-plan-choice="pro">GrowFlow PRO</button>
+          </div>
+          <input type="hidden" id="master-edit-plan" value="${currentPlan}" />
+        </div>
+
+        <div id="master-pro-expiry-wrap" class="form-group" style="${currentPlan === 'pro' && !isMasterRow ? '' : 'display:none'}">
+          <label class="form-label" for="master-edit-expiry">Masa Aktif PRO</label>
+          <div class="master-preset-row">
+            <button type="button" class="master-preset-chip" data-pro-preset="30d">+30 Hari</button>
+            <button type="button" class="master-preset-chip" data-pro-preset="1y">+1 Tahun</button>
+            <button type="button" class="master-preset-chip${isLifetime ? ' active' : ''}" data-pro-preset="lifetime">Lifetime</button>
+          </div>
+          <input
+            type="date"
+            id="master-edit-expiry"
+            class="form-input"
+            value="${escapeHtml(currentExpiryDate)}"
+          />
+          <span class="form-hint" id="master-expiry-hint">
+            ${isLifetime ? 'Kosongkan tanggal untuk akses PRO Lifetime (tanpa kedaluwarsa).' : 'Berlaku hingga akhir hari tanggal yang dipilih (23:59 WIB).'}
+          </span>
+        </div>
+
+        ${!isMasterRow ? `
+          <div class="master-suspend-row">
+            <div class="master-suspend-copy">
+              <h4>Batasi AI (Suspend)</h4>
+              <p>Blokir akses GrowFlow AI sementara jika akun melakukan spam.</p>
+            </div>
+            <label class="switch-toggle">
+              <input type="checkbox" id="master-edit-suspended" ${userObj.ai_suspended ? 'checked' : ''} />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+        ` : ''}
+
+        <div class="form-group">
+          <label class="form-label" for="master-edit-note">Catatan Admin</label>
+          <textarea
+            id="master-edit-note"
+            class="form-input master-note-textarea"
+            rows="2"
+            maxlength="300"
+            placeholder="Misal: Bukti transfer manual 24 Des, akun tester, dll."
+          >${escapeHtml(userObj.admin_note || '')}</textarea>
+        </div>
+
+        <div class="sheet-footer">
+          <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
+          <button type="submit" id="master-edit-submit" class="btn-primary" style="flex:1">Simpan Perubahan</button>
+        </div>
+      </form>
+    `);
+
+    const form = document.getElementById('master-edit-user-form');
+    const planInput = document.getElementById('master-edit-plan');
+    const expiryWrap = document.getElementById('master-pro-expiry-wrap');
+    const expiryInput = document.getElementById('master-edit-expiry');
+    const expiryHint = document.getElementById('master-expiry-hint');
+    const planBtns = form ? form.querySelectorAll('[data-plan-choice]') : [];
+    const presetBtns = form ? form.querySelectorAll('[data-pro-preset]') : [];
+
+    const syncPlanUi = (nextPlan) => {
+      if (planInput) planInput.value = nextPlan;
+      planBtns.forEach((b) => b.classList.toggle('active', b.getAttribute('data-plan-choice') === nextPlan));
+      if (expiryWrap) {
+        expiryWrap.style.display = (nextPlan === 'pro' && !isMasterRow) ? '' : 'none';
+      }
+    };
+
+    planBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (isMasterRow) return;
+        const choice = btn.getAttribute('data-plan-choice') || 'free';
+        syncPlanUi(choice);
+      });
+    });
+
+    presetBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.getAttribute('data-pro-preset');
+        presetBtns.forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        if (preset === 'lifetime') {
+          if (expiryInput) expiryInput.value = '';
+          if (expiryHint) expiryHint.textContent = 'Akses PRO Lifetime aktif (tanpa tanggal kedaluwarsa).';
+        } else {
+          const baseDate = new Date();
+          if (preset === '30d') baseDate.setDate(baseDate.getDate() + 30);
+          else if (preset === '1y') baseDate.setFullYear(baseDate.getFullYear() + 1);
+          if (expiryInput) expiryInput.value = toDateInputValue(baseDate.toISOString());
+          if (expiryHint) expiryHint.textContent = `Berlaku hingga akhir hari ${formatProDateId(baseDate.toISOString())} (23:59 WIB).`;
+        }
+      });
+    });
+
+    if (expiryInput) {
+      expiryInput.addEventListener('input', () => {
+        presetBtns.forEach((p) => p.classList.remove('active'));
+        if (!expiryInput.value) {
+          if (expiryHint) expiryHint.textContent = 'Kosongkan tanggal untuk akses PRO Lifetime (tanpa kedaluwarsa).';
+        } else if (expiryHint) {
+          expiryHint.textContent = `Berlaku hingga akhir hari ${formatProDateId(expiryInput.value + 'T00:00:00+07:00')} (23:59 WIB).`;
+        }
+      });
+    }
+
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!supabaseClient || !isMasterAccount()) return;
+        const submitBtn = document.getElementById('master-edit-submit');
+        const nextPlan = isMasterRow ? 'pro' : ((planInput && planInput.value === 'pro') ? 'pro' : 'free');
+        const rawDate = expiryInput ? String(expiryInput.value || '').trim() : '';
+        let nextExpiryIso = null;
+        if (nextPlan === 'pro' && !isMasterRow && rawDate) {
+          // End of selected day in WIB (+07:00)
+          nextExpiryIso = `${rawDate}T23:59:59+07:00`;
+        }
+        const suspendCheckbox = document.getElementById('master-edit-suspended');
+        const nextSuspended = isMasterRow ? false : Boolean(suspendCheckbox && suspendCheckbox.checked);
+        const noteEl = document.getElementById('master-edit-note');
+        const nextNote = noteEl ? String(noteEl.value || '').trim() : '';
+
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Menyimpan...';
+        }
+
+        try {
+          const { error } = await supabaseClient.rpc('master_update_user_access', {
+            target_user_id: targetUserId,
+            new_plan: nextPlan,
+            new_pro_expires_at: nextExpiryIso,
+            new_ai_suspended: nextSuspended,
+            new_admin_note: nextNote
+          });
+          if (error) throw error;
+          closeModal();
+          showToast(`Akses ${displayName} berhasil diperbarui`);
+          await Promise.all([
+            loadMasterPanelData(),
+            fetchAccessProfile({ skipRender: true })
+          ]);
+        } catch (err) {
+          console.warn('master_update_user_access error:', err);
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Simpan Perubahan';
+          }
+          showToast((err && err.message) || 'Gagal memperbarui akses pengguna');
+        }
+      });
+    }
+  }
+
   function renderDataTab() {
     if (state.accountSubView === 'trash') {
       renderTrashView();
       return;
+    }
+    if (state.accountSubView === 'master') {
+      if (isMasterAccount()) {
+        renderMasterPanelView();
+        return;
+      }
+      state.accountSubView = 'main';
     }
 
     const root = document.getElementById('view-data');
@@ -8139,12 +9011,33 @@
     const kb = (storageBytes / 1024).toFixed(1);
     const trashCount = Array.isArray(state.trash) ? state.trash.length : 0;
     const isLoggedIn = Boolean(state.auth.user);
+    const isMaster = isMasterAccount();
     const isStandalonePwa = isRunningStandalonePwa();
     const fxUpdatedTime = formatSyncTime(state.fx.updatedAt);
 
     root.innerHTML = `
       <div class="stack-md">
         ${renderAuthCard()}
+
+        ${isMaster ? `
+          <section class="card master-menu-card">
+            <button type="button" class="trash-menu-trigger master-menu-trigger" data-action="open-master-panel">
+              <div class="trash-menu-left">
+                <span class="master-menu-icon" aria-hidden="true">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                </span>
+                <div class="trash-menu-copy">
+                  <div class="trash-menu-title-row">
+                    <h4>Panel Master</h4>
+                    <span class="tier-badge is-master">Admin</span>
+                  </div>
+                  <p>Pantau DAU, kuota AI harian PRO, dan kelola akses paket pengguna.</p>
+                </div>
+              </div>
+              <svg class="trash-menu-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+          </section>
+        ` : ''}
 
         <section class="card trash-menu-card">
           <button type="button" class="trash-menu-trigger" data-action="open-trash-view">
@@ -11253,6 +12146,66 @@
       } else if (action === 'close-trash-view') {
         state.accountSubView = 'main';
         renderDataTab();
+      } else if (action === 'open-upgrade-pro-modal') {
+        openUpgradeProModal();
+      } else if (action === 'copy-admin-email') {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(MASTER_ADMIN_EMAIL)
+            .then(() => showToast('Email admin disalin: ' + MASTER_ADMIN_EMAIL))
+            .catch(() => showToast('Email admin: ' + MASTER_ADMIN_EMAIL));
+        } else {
+          showToast('Email admin: ' + MASTER_ADMIN_EMAIL);
+        }
+      } else if (action === 'open-master-panel') {
+        if (!isMasterAccount()) return;
+        state.accountSubView = 'master';
+        renderDataTab();
+        loadMasterPanelData();
+      } else if (action === 'close-master-panel') {
+        state.accountSubView = 'main';
+        renderDataTab();
+      } else if (action === 'refresh-master-panel') {
+        if (!isMasterAccount()) return;
+        loadMasterPanelData();
+      } else if (action === 'set-master-filter') {
+        if (!isMasterAccount()) return;
+        const nextFilter = actionEl.dataset.filter || 'all';
+        state.masterPanel.filter = nextFilter;
+        renderMasterPanelView();
+      } else if (action === 'save-master-ai-limit') {
+        if (!isMasterAccount() || !supabaseClient) return;
+        const inputEl = document.getElementById('master-ai-limit-input');
+        const nextVal = Math.round(Number(inputEl && inputEl.value));
+        if (!Number.isFinite(nextVal) || nextVal < 1 || nextVal > 500) {
+          showToast('Batas kuota harian PRO harus antara 1 sampai 500');
+          return;
+        }
+        state.masterPanel.savingLimit = true;
+        renderMasterPanelView();
+        supabaseClient.rpc('master_update_ai_limit', { new_limit: nextVal })
+          .then(async ({ error }) => {
+            state.masterPanel.savingLimit = false;
+            if (error) {
+              showToast(error.message || 'Gagal menyimpan batas kuota AI');
+              renderMasterPanelView();
+              return;
+            }
+            state.access.pro_daily_ai_limit = nextVal;
+            if (state.masterPanel.summary) {
+              state.masterPanel.summary.pro_daily_ai_limit = nextVal;
+            }
+            showToast(`Kuota harian AI PRO diperbarui menjadi ${nextVal}x/hari`);
+            await loadMasterPanelData();
+          })
+          .catch((err) => {
+            state.masterPanel.savingLimit = false;
+            showToast((err && err.message) || 'Gagal menyimpan batas kuota AI');
+            renderMasterPanelView();
+          });
+      } else if (action === 'open-master-edit-user') {
+        if (!isMasterAccount()) return;
+        const targetUid = actionEl.dataset.userId;
+        if (targetUid) openMasterEditUserModal(targetUid);
       } else if (action === 'restore-trash-item') {
         const trashId = actionEl.dataset.trashId;
         if (trashId) {
@@ -12506,6 +13459,7 @@
       window.ChatAIUI.init({
         getSupabase: () => supabaseClient,
         getUser: () => state.auth.user,
+        getAccessProfile: () => ({ ...state.access }),
         getFinancialContext: buildAiFinancialContext,
         getInstrumentBalance: getAiInstrumentAvailableBalance,
         getActiveFinancialGoals: getAiActiveFinancialGoals,
@@ -12525,11 +13479,31 @@
         },
         onGoToAccount: () => {
           navigateToTab('data');
+        },
+        onOpenUpgradeModal: () => {
+          openUpgradeProModal();
+        },
+        onQuotaUpdated: (quota) => {
+          if (!quota || typeof quota !== 'object') return;
+          if (typeof quota.used === 'number') state.access.ai_used_today = quota.used;
+          if (typeof quota.limit === 'number') state.access.pro_daily_ai_limit = quota.limit;
+          if (typeof quota.remaining === 'number') state.access.ai_remaining_today = quota.remaining;
+        },
+        onRefreshAccessProfile: () => {
+          fetchAccessProfile();
         }
       });
     }
     initHistoryNavigation();
     setupEvents();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        touchUserActivity(false);
+      }
+    });
+    document.addEventListener('pointerdown', () => {
+      touchUserActivity(false);
+    }, { passive: true });
     renderAll();
     fetchUsdToIdr(false);
     if (window.AssetJournalStore && window.AssetJournalStore.fetchBtcIdrPrice) {

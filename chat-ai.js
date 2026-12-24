@@ -120,6 +120,16 @@
   let hooks = {
     getSupabase: () => null,
     getUser: () => null,
+    getAccessProfile: () => ({
+      role: 'user',
+      plan: 'free',
+      effective_plan: 'free',
+      pro_expires_at: null,
+      ai_suspended: false,
+      pro_daily_ai_limit: 20,
+      ai_used_today: 0,
+      ai_remaining_today: 20
+    }),
     getFinancialContext: () => ({}),
     getInstrumentBalance: () => ({ availableIdr: 0, allocatedIdr: 0 }),
     getActiveFinancialGoals: () => [],
@@ -138,7 +148,10 @@
     getUsdRate: () => 16000,
     onGoToHome: () => {},
     onGoToCashflow: () => {},
-    onGoToAccount: () => {}
+    onGoToAccount: () => {},
+    onOpenUpgradeModal: () => {},
+    onQuotaUpdated: () => {},
+    onRefreshAccessProfile: () => {}
   };
 
   const chatState = {
@@ -1328,13 +1341,188 @@
     return bubbles + typingHtml;
   }
 
+  function getResolvedAccess() {
+    const raw = (hooks.getAccessProfile && hooks.getAccessProfile()) || {};
+    const role = raw.role === 'master' ? 'master' : 'user';
+    const isMaster = role === 'master';
+    const effectivePlan = isMaster ? 'pro' : (raw.effective_plan === 'pro' ? 'pro' : 'free');
+    const dailyLimit = Math.max(1, Math.round(Number(raw.pro_daily_ai_limit) || 20));
+    const usedToday = Math.max(0, Math.round(Number(raw.ai_used_today) || 0));
+    const remainingFromProfile = isMaster
+      ? null
+      : Math.max(0, raw.ai_remaining_today != null ? Math.round(Number(raw.ai_remaining_today)) : (dailyLimit - usedToday));
+    return {
+      role,
+      isMaster,
+      effectivePlan,
+      isPro: effectivePlan === 'pro',
+      aiSuspended: Boolean(raw.ai_suspended) && !isMaster,
+      dailyLimit,
+      usedToday,
+      remainingFromProfile
+    };
+  }
+
+  function renderLockedPreviewMessagesHtml() {
+    return `
+      <div class="ai-msg-row is-user">
+        <div class="ai-msg-bubble is-user">
+          <div class="ai-msg-text">soto 17k, air minum 12k</div>
+          <span class="ai-msg-time">12:14</span>
+        </div>
+      </div>
+
+      <div class="ai-msg-row is-assistant">
+        <div class="ai-msg-bubble is-assistant">
+          <div class="ai-msg-text">Siap! Saya sudah menyiapkan <strong>2 kartu pengeluaran</strong> dari catatanmu:</div>
+          <div class="ai-tx-card-list">
+            <div class="ai-tx-card is-expense">
+              <div class="ai-tx-card-head">
+                <span class="ai-tx-badge is-expense">Pengeluaran</span>
+                <span class="ai-tx-date">Hari ini</span>
+              </div>
+              <div class="ai-tx-title">Soto</div>
+              <div class="ai-tx-meta"><span>Kategori: Makanan</span></div>
+              <div class="ai-tx-amount tabular">-Rp 17.000</div>
+            </div>
+            <div class="ai-tx-card is-expense">
+              <div class="ai-tx-card-head">
+                <span class="ai-tx-badge is-expense">Pengeluaran</span>
+                <span class="ai-tx-date">Hari ini</span>
+              </div>
+              <div class="ai-tx-title">Air Minum</div>
+              <div class="ai-tx-meta"><span>Kategori: Minuman</span></div>
+              <div class="ai-tx-amount tabular">-Rp 12.000</div>
+            </div>
+          </div>
+          <span class="ai-msg-time">12:14</span>
+        </div>
+      </div>
+
+      <div class="ai-msg-row is-user">
+        <div class="ai-msg-bubble is-user">
+          <div class="ai-msg-text">Analisis portofolio &amp; arus kas saya bulan ini</div>
+          <span class="ai-msg-time">12:16</span>
+        </div>
+      </div>
+
+      <div class="ai-msg-row is-assistant">
+        <div class="ai-msg-bubble is-assistant">
+          <div class="ai-msg-text">
+            Portofolio investasimu tumbuh <strong>+6,4%</strong> bulan ini dengan porsi terbesar di <strong>RDPU (42%)</strong> dan <strong>Saham ID (35%)</strong>.<br />
+            • Rasio menabung bulan ini: <strong>34%</strong> (di atas target 20%)<br />
+            • Runway Dana Darurat: <strong>6,5 bulan</strong> pengeluaran rata-rata.
+          </div>
+          <span class="ai-msg-time">12:16</span>
+        </div>
+      </div>
+    `;
+  }
+
   function render() {
     syncActiveUser();
     const root = document.getElementById('view-ai');
     if (!root) return;
     const esc = hooks.escapeHtml;
+    const access = getResolvedAccess();
+    const isLocked = !access.isPro;
     const isEmpty = chatState.messages.length === 0;
-    const canSend = !chatState.isSending && (Boolean(chatState.draftText.trim()) || Boolean(chatState.pendingImage));
+    const canSend = !isLocked && !chatState.isSending && (Boolean(chatState.draftText.trim()) || Boolean(chatState.pendingImage));
+
+    let headerSubtitle = '';
+    if (access.isMaster) {
+      headerSubtitle = 'Akses Master • Tanpa Batas';
+    } else if (access.isPro) {
+      const limitVal = (chatState.dailyQuota && typeof chatState.dailyQuota.limit === 'number')
+        ? chatState.dailyQuota.limit
+        : access.dailyLimit;
+      const remVal = (chatState.dailyQuota && typeof chatState.dailyQuota.remaining === 'number')
+        ? chatState.dailyQuota.remaining
+        : access.remainingFromProfile;
+      headerSubtitle = `Sisa kuota AI hari ini: ${remVal}/${limitVal} (reset 00:00 WIB)`;
+    } else {
+      headerSubtitle = `Fitur GrowFlow PRO • Kuota hingga ${access.dailyLimit}x chat/hari`;
+    }
+
+    if (isLocked) {
+      root.innerHTML = `
+        <div class="ai-chat-shell is-pro-locked">
+          <header class="ai-chat-header">
+            <div class="ai-chat-header-main">
+              <span class="ai-chat-avatar" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/><path d="M5 2l.7 1.6L7.3 4.3 5.7 5 5 6.6 4.3 5 2.7 4.3l1.6-.7L5 2z"/></svg>
+              </span>
+              <div class="ai-chat-header-text">
+                <h1 class="ai-chat-title">GrowFlow AI</h1>
+                <p class="ai-chat-subtitle">${esc(headerSubtitle)}</p>
+              </div>
+            </div>
+            <span class="pro-inline-pill">PRO</span>
+          </header>
+
+          <div class="ai-paywall-stage">
+            <div class="ai-paywall-blur-layer" aria-hidden="true">
+              <div class="ai-chat-messages ai-chat-messages--preview">
+                ${renderLockedPreviewMessagesHtml()}
+              </div>
+            </div>
+
+            <div class="pro-paywall-overlay">
+              <div class="pro-paywall-card" role="region" aria-label="Fitur GrowFlow PRO">
+                <div class="pro-paywall-badge-row">
+                  <span class="pro-paywall-lock-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  </span>
+                  <span class="pro-paywall-pill">GrowFlow PRO</span>
+                </div>
+                <h2 class="pro-paywall-title">Catat &amp; Analisis Keuangan Lebih Cepat dengan GrowFlow AI</h2>
+                <ul class="pro-paywall-points">
+                  <li>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Catat transaksi lewat chat &amp; foto struk</span>
+                  </li>
+                  <li>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Analisis portofolio otomatis</span>
+                  </li>
+                  <li>
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    <span>Kuota hingga ${access.dailyLimit}x chat/hari</span>
+                  </li>
+                </ul>
+                <button type="button" class="btn-primary pro-paywall-cta" data-ai-action="open-upgrade-pro">
+                  Upgrade ke PRO
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ai-composer-dock is-locked">
+            <div class="ai-composer-inner">
+              <div class="ai-input-bar is-locked" aria-disabled="true">
+                <button type="button" class="ai-attach-btn" disabled aria-label="Terkunci untuk GrowFlow PRO">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                </button>
+                <textarea
+                  id="ai-text-input"
+                  class="ai-text-input"
+                  rows="1"
+                  placeholder="Aktifkan GrowFlow PRO untuk mulai chat dengan AI..."
+                  disabled
+                  readonly
+                ></textarea>
+                <button type="button" id="ai-send-btn" class="ai-send-btn" disabled aria-label="Terkunci">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      bindEvents(root);
+      return;
+    }
 
     root.innerHTML = `
       <div class="ai-chat-shell">
@@ -1345,11 +1533,7 @@
             </span>
             <div class="ai-chat-header-text">
               <h1 class="ai-chat-title">GrowFlow AI</h1>
-              <p class="ai-chat-subtitle">${
-                chatState.dailyQuota && typeof chatState.dailyQuota.remaining === 'number'
-                  ? `Sisa kuota AI hari ini: ${chatState.dailyQuota.remaining}/${chatState.dailyQuota.limit || 20} (reset 00:00 WIB)`
-                  : 'Catat pemasukan, pengeluaran, aset &amp; analisis keuanganmu • Maks. 20x/hari'
-              }</p>
+              <p class="ai-chat-subtitle${access.isMaster ? ' is-master' : ''}">${esc(headerSubtitle)}</p>
             </div>
           </div>
           ${!isEmpty ? `
@@ -1444,6 +1628,11 @@
 
   async function sendMessage(overrideText) {
     syncActiveUser();
+    const access = getResolvedAccess();
+    if (!access.isPro) {
+      if (hooks.onOpenUpgradeModal) hooks.onOpenUpgradeModal();
+      return;
+    }
     if (chatState.isSending) return;
     const text = typeof overrideText === 'string' ? overrideText.trim() : chatState.draftText.trim();
     const image = chatState.pendingImage;
@@ -1506,22 +1695,29 @@
 
       if (error) {
         let errDetail = error.message || 'Gagal menghubungi server Asisten AI.';
+        let errCode = '';
         if (error.context && typeof error.context.json === 'function') {
           try {
             const errBody = await error.context.json();
             if (errBody && errBody.quota && typeof errBody.quota === 'object') {
               chatState.dailyQuota = errBody.quota;
+              if (hooks.onQuotaUpdated) hooks.onQuotaUpdated(errBody.quota);
             }
+            if (errBody && errBody.code) errCode = String(errBody.code);
             if (errBody && errBody.error) errDetail = errBody.error;
           } catch (_) {
             // ignore JSON parse failure
           }
+        }
+        if (errCode === 'PRO_REQUIRED' && hooks.onRefreshAccessProfile) {
+          hooks.onRefreshAccessProfile();
         }
         throw new Error(errDetail);
       }
 
       if (data && data.quota && typeof data.quota === 'object') {
         chatState.dailyQuota = data.quota;
+        if (hooks.onQuotaUpdated) hooks.onQuotaUpdated(data.quota);
       }
 
       const replyText = (data && typeof data.reply === 'string' && data.reply.trim())
@@ -1734,6 +1930,8 @@
           hooks.onGoToCashflow();
         } else if (action === 'go-account') {
           hooks.onGoToAccount();
+        } else if (action === 'open-upgrade-pro') {
+          if (hooks.onOpenUpgradeModal) hooks.onOpenUpgradeModal();
         } else if (action === 'save-tx' && msgId) {
           handleSaveTransaction(msgId, txId);
         } else if (action === 'save-all-tx' && msgId) {
