@@ -588,6 +588,33 @@
     return type === 'goal';
   }
 
+  function normalizeGoalInstrument(raw) {
+    const val = String(raw || '').trim().toLowerCase();
+    if (val === 'rdpu') return 'rdpu';
+    if (val === 'bonds' || val === 'bond' || val === 'obligasi' || val === 'sbn') return 'bonds';
+    return 'cash';
+  }
+
+  function isYieldGoalInstrument(inst) {
+    return inst === 'rdpu' || inst === 'bonds';
+  }
+
+  function getGoalDefaultReturnPct(inst) {
+    return inst === 'bonds' ? 6.5 : 4.5;
+  }
+
+  function getGoalInstrumentLabel(inst) {
+    if (inst === 'rdpu') return 'RDPU';
+    if (inst === 'bonds') return 'Bonds';
+    return 'Cash';
+  }
+
+  function getGoalInstrumentBadgeClass(inst) {
+    if (inst === 'rdpu') return 'is-rdpu';
+    if (inst === 'bonds') return 'is-bonds';
+    return 'is-cash';
+  }
+
   function normalizeFinancialGoal(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const now = new Date();
@@ -597,12 +624,13 @@
     const targetAmount = Math.max(0, Math.round(Number(raw.targetAmount) || 0));
     const targetYear = Math.min(2100, Math.max(2000, parseInt(raw.targetYear, 10) || defaultTargetDate.getFullYear()));
     const targetMonth = Math.min(12, Math.max(1, parseInt(raw.targetMonth, 10) || (defaultTargetDate.getMonth() + 1)));
-    const instrument = raw.instrument === 'rdpu' ? 'rdpu' : 'cash';
+    const instrument = normalizeGoalInstrument(raw.instrument);
+    const hasYield = isYieldGoalInstrument(instrument);
     const scheme = raw.scheme === 'weekly' ? 'weekly' : 'monthly';
     const rawReturn = parseFloat(raw.expectedReturnPct);
     const expectedReturnPct = Number.isFinite(rawReturn)
       ? Math.min(50, Math.max(0, Math.round(rawReturn * 100) / 100))
-      : 4.5;
+      : getGoalDefaultReturnPct(instrument);
     const manualYieldDelta = Number.isFinite(Number(raw.manualYieldDelta))
       ? Math.round(Number(raw.manualYieldDelta))
       : 0;
@@ -622,8 +650,8 @@
       instrument,
       scheme,
       expectedReturnPct,
-      manualYieldDelta: instrument === 'rdpu' ? manualYieldDelta : 0,
-      manualCurrentValue: instrument === 'rdpu' ? manualCurrentValue : null,
+      manualYieldDelta: hasYield ? manualYieldDelta : 0,
+      manualCurrentValue: hasYield ? manualCurrentValue : null,
       status,
       createdAt: String(raw.createdAt || now.toISOString()),
       settledAt: raw.settledAt ? String(raw.settledAt) : null,
@@ -2111,10 +2139,11 @@
     const currentValue = Math.max(0, Math.round(Number(params.currentValue) || 0));
     const targetYear = parseInt(params.targetYear, 10) || now.getFullYear();
     const targetMonth = Math.min(12, Math.max(1, parseInt(params.targetMonth, 10) || (now.getMonth() + 1)));
-    const instrument = params.instrument === 'rdpu' ? 'rdpu' : 'cash';
+    const instrument = normalizeGoalInstrument(params.instrument);
+    const hasYield = isYieldGoalInstrument(instrument);
     const scheme = params.scheme === 'weekly' ? 'weekly' : 'monthly';
     const rawRet = parseFloat(params.expectedReturnPct);
-    const expectedReturnPct = Number.isFinite(rawRet) ? Math.min(50, Math.max(0, rawRet)) : 4.5;
+    const expectedReturnPct = Number.isFinite(rawRet) ? Math.min(50, Math.max(0, rawRet)) : getGoalDefaultReturnPct(instrument);
 
     const nowYM = now.getFullYear() * 12 + (now.getMonth() + 1);
     const tgtYM = targetYear * 12 + targetMonth;
@@ -2136,7 +2165,7 @@
     let rdpuRoutineDeposit = routineDeposit;
     let rdpuSavingsPerPeriod = 0;
     let rdpuEstimatedYield = 0;
-    if (instrument === 'rdpu' && expectedReturnPct > 0 && remainingAmount > 0) {
+    if (hasYield && expectedReturnPct > 0 && remainingAmount > 0) {
       const periods = scheme === 'weekly' ? effWeeks : effMonths;
       const r = (expectedReturnPct / 100) / (scheme === 'weekly' ? 52 : 12);
       if (r > 0 && periods > 0) {
@@ -2241,8 +2270,8 @@
       if (!goal) return;
       const contrib = getGoalCashflowContributions(goal);
       const principal = contrib.principalTotal;
-      const isRdpu = goal.instrument === 'rdpu';
-      const yieldDelta = isRdpu ? (Math.round(Number(goal.manualYieldDelta) || 0)) : 0;
+      const hasYield = isYieldGoalInstrument(goal.instrument);
+      const yieldDelta = hasYield ? (Math.round(Number(goal.manualYieldDelta) || 0)) : 0;
       const computedActiveVal = Math.max(0, Math.round(principal + yieldDelta));
       const isActive = goal.status === 'active';
       const displayValue = isActive
@@ -2349,7 +2378,7 @@
         note: trimmedNote
       });
     }
-    if (goal.instrument === 'rdpu' && goal.manualCurrentValue !== null) {
+    if (isYieldGoalInstrument(goal.instrument) && goal.manualCurrentValue !== null) {
       goal.manualCurrentValue = Math.max(0, Math.round(Number(goal.manualCurrentValue) || 0) + cleanAmt);
     }
     saveState();
@@ -5035,14 +5064,14 @@
               const pctBarWidth = Math.max(0, Math.min(100, plan.progressPct));
               const collectedDisp = maskOverviewMoney(formatRpCompact(g.currentValue));
               const targetDisp = maskOverviewMoney(formatRpCompact(g.targetAmount));
-              const routineVal = g.instrument === 'rdpu' && g.expectedReturnPct > 0 && plan.rdpuRoutineDeposit < plan.routineDeposit
+              const routineVal = isYieldGoalInstrument(g.instrument) && g.expectedReturnPct > 0 && plan.rdpuRoutineDeposit < plan.routineDeposit
                 ? plan.rdpuRoutineDeposit
                 : plan.routineDeposit;
               const routineText = plan.remainingAmount <= 0 && g.targetAmount > 0
                 ? 'Target tercapai'
                 : `${maskOverviewMoney(formatRpCompact(routineVal))}/${plan.routineUnit}`;
-              const instBadge = g.instrument === 'rdpu' ? 'RDPU' : 'Cash';
-              const instClass = g.instrument === 'rdpu' ? 'is-rdpu' : 'is-cash';
+              const instBadge = getGoalInstrumentLabel(g.instrument);
+              const instClass = getGoalInstrumentBadgeClass(g.instrument);
               const isAchieved = plan.remainingAmount <= 0 && g.targetAmount > 0;
               return `
                 <div class="goal-card ${isAchieved ? 'is-achieved' : ''}" role="button" tabindex="0"
@@ -8275,9 +8304,14 @@
     const initTarget = existing ? String(existing.targetAmount) : '';
     const initMonth = existing ? existing.targetMonth : (defaultDate.getMonth() + 1);
     const initYear = existing ? existing.targetYear : defaultDate.getFullYear();
-    const initInst = existing ? existing.instrument : 'cash';
+    const initInst = existing ? normalizeGoalInstrument(existing.instrument) : 'cash';
+    const initHasYield = isYieldGoalInstrument(initInst);
+    const initInstLabel = getGoalInstrumentLabel(initInst);
+    const initDefaultRetStr = String(getGoalDefaultReturnPct(initInst)).replace('.', ',');
     const initScheme = existing ? existing.scheme : 'monthly';
-    const initReturn = existing ? String(existing.expectedReturnPct).replace('.', ',') : '4,5';
+    const initReturn = existing
+      ? String(existing.expectedReturnPct).replace('.', ',')
+      : initDefaultRetStr;
     const currentValueForCalc = existing ? existing.currentValue : 0;
 
     const minYear = now.getFullYear();
@@ -8340,32 +8374,31 @@
           </div>
         </div>
 
-        <div class="goal-two-col-fields">
-          <div class="field">
-            <label>Instrumen</label>
-            <div class="segmented is-two-col" id="g-inst-group">
-              <button type="button" class="seg-btn ${initInst === 'cash' ? 'active' : ''}" data-goal-inst="cash">Cash</button>
-              <button type="button" class="seg-btn ${initInst === 'rdpu' ? 'active' : ''}" data-goal-inst="rdpu">RDPU</button>
-            </div>
-            <input type="hidden" id="g-instrument" value="${escapeHtml(initInst)}" />
+        <div class="field">
+          <label>Instrumen</label>
+          <div class="segmented is-three-col" id="g-inst-group">
+            <button type="button" class="seg-btn ${initInst === 'cash' ? 'active' : ''}" data-goal-inst="cash">Cash</button>
+            <button type="button" class="seg-btn ${initInst === 'rdpu' ? 'active' : ''}" data-goal-inst="rdpu">RDPU</button>
+            <button type="button" class="seg-btn ${initInst === 'bonds' ? 'active' : ''}" data-goal-inst="bonds">Bonds</button>
           </div>
-
-          <div class="field">
-            <label>Skema Setoran</label>
-            <div class="segmented is-two-col" id="g-scheme-group">
-              <button type="button" class="seg-btn ${initScheme === 'weekly' ? 'active' : ''}" data-goal-scheme="weekly">Mingguan</button>
-              <button type="button" class="seg-btn ${initScheme === 'monthly' ? 'active' : ''}" data-goal-scheme="monthly">Bulanan</button>
-            </div>
-            <input type="hidden" id="g-scheme" value="${escapeHtml(initScheme)}" />
-          </div>
+          <input type="hidden" id="g-instrument" value="${escapeHtml(initInst)}" />
         </div>
 
-        <div class="field" id="g-rdpu-return-field" ${initInst === 'rdpu' ? '' : 'hidden'}>
-          <label for="g-return-pct">Asumsi Return Tahunan RDPU (%) — opsional</label>
+        <div class="field">
+          <label>Skema Setoran</label>
+          <div class="segmented is-two-col" id="g-scheme-group">
+            <button type="button" class="seg-btn ${initScheme === 'weekly' ? 'active' : ''}" data-goal-scheme="weekly">Mingguan</button>
+            <button type="button" class="seg-btn ${initScheme === 'monthly' ? 'active' : ''}" data-goal-scheme="monthly">Bulanan</button>
+          </div>
+          <input type="hidden" id="g-scheme" value="${escapeHtml(initScheme)}" />
+        </div>
+
+        <div class="field" id="g-rdpu-return-field" ${initHasYield ? '' : 'hidden'}>
+          <label id="g-return-label" for="g-return-pct">Asumsi Return Tahunan ${escapeHtml(initInstLabel)} (%) — opsional</label>
           <input id="g-return-pct" class="input-control tabular" type="text" inputmode="decimal"
-            placeholder="4,5"
+            placeholder="${escapeHtml(initDefaultRetStr)}"
             value="${escapeHtml(initReturn)}" />
-          <span class="field-helper-text">Hanya sebagai simulasi perbandingan. Terpisah dari kartu RDPU di Portofolio Investasi.</span>
+          <span id="g-return-helper" class="field-helper-text">Hanya sebagai simulasi perbandingan. Terpisah dari kartu ${escapeHtml(initInstLabel)} di Portofolio Investasi.</span>
         </div>
 
         <div id="g-calc-box" class="goal-calc-box" aria-live="polite"></div>
@@ -8385,6 +8418,8 @@
     const instInput = document.getElementById('g-instrument');
     const schemeInput = document.getElementById('g-scheme');
     const rdpuField = document.getElementById('g-rdpu-return-field');
+    const returnLabelEl = document.getElementById('g-return-label');
+    const returnHelperEl = document.getElementById('g-return-helper');
     const returnEl = document.getElementById('g-return-pct');
     const calcBox = document.getElementById('g-calc-box');
 
@@ -8392,7 +8427,8 @@
       const s = String(returnEl.value || '').trim().replace(',', '.');
       if (!s) return 0;
       const n = parseFloat(s);
-      return Number.isFinite(n) ? Math.min(50, Math.max(0, n)) : 4.5;
+      const curInst = normalizeGoalInstrument(instInput.value);
+      return Number.isFinite(n) ? Math.min(50, Math.max(0, n)) : getGoalDefaultReturnPct(curInst);
     };
 
     const updateCalculator = () => {
@@ -8408,7 +8444,9 @@
 
       const tMonth = parseInt(monthEl.value, 10) || (now.getMonth() + 1);
       const tYear = parseInt(yearEl.value, 10) || now.getFullYear();
-      const inst = instInput.value === 'rdpu' ? 'rdpu' : 'cash';
+      const inst = normalizeGoalInstrument(instInput.value);
+      const hasYield = isYieldGoalInstrument(inst);
+      const instLabel = getGoalInstrumentLabel(inst);
       const scheme = schemeInput.value === 'weekly' ? 'weekly' : 'monthly';
       const retPct = parseReturnPct();
 
@@ -8436,10 +8474,10 @@
         return;
       }
 
-      const rdpuNoteHtml = (inst === 'rdpu' && retPct > 0 && plan.remainingAmount > 0) ? `
+      const yieldNoteHtml = (hasYield && retPct > 0 && plan.remainingAmount > 0) ? `
         <div class="goal-calc-rdpu-compare">
           <div class="goal-calc-rdpu-row">
-            <span>Simulasi RDPU (${String(retPct).replace('.', ',')}%/thn)</span>
+            <span>Simulasi ${escapeHtml(instLabel)} (${String(retPct).replace('.', ',')}%/thn)</span>
             <strong class="tabular">${escapeHtml(formatRp(plan.rdpuRoutineDeposit))}/${unitShort}</strong>
           </div>
           <div class="goal-calc-rdpu-sub tabular">
@@ -8456,13 +8494,13 @@
           <span class="goal-calc-tenor tabular">${escapeHtml(periodCountText)}</span>
         </div>
         <div class="goal-calc-main tabular">
-          <span class="goal-calc-lbl">Kebutuhan setoran rutin (${inst === 'rdpu' ? 'tanpa return' : 'Cash'}):</span>
+          <span class="goal-calc-lbl">Kebutuhan setoran rutin (${hasYield ? 'tanpa return' : 'Cash'}):</span>
           <strong class="goal-calc-val">${escapeHtml(formatRp(plan.routineDeposit))}/${unitShort}</strong>
         </div>
         ${existing && currentValueForCalc > 0 ? `
           <div class="goal-calc-sub tabular">Sisa kebutuhan: ${escapeHtml(formatRp(plan.remainingAmount))} (sudah terkumpul ${escapeHtml(formatRp(currentValueForCalc))})</div>
         ` : ''}
-        ${rdpuNoteHtml}
+        ${yieldNoteHtml}
       `;
     };
 
@@ -8500,10 +8538,30 @@
 
     document.querySelectorAll('[data-goal-inst]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const val = btn.dataset.goalInst === 'rdpu' ? 'rdpu' : 'cash';
+        const prevInst = normalizeGoalInstrument(instInput.value);
+        const val = normalizeGoalInstrument(btn.dataset.goalInst);
         instInput.value = val;
         document.querySelectorAll('[data-goal-inst]').forEach((b) => b.classList.toggle('active', b === btn));
-        if (rdpuField) rdpuField.hidden = val !== 'rdpu';
+        const hasYield = isYieldGoalInstrument(val);
+        if (rdpuField) rdpuField.hidden = !hasYield;
+        if (hasYield) {
+          const nextLabel = getGoalInstrumentLabel(val);
+          const nextDefaultStr = String(getGoalDefaultReturnPct(val)).replace('.', ',');
+          const prevDefaultStr = String(getGoalDefaultReturnPct(prevInst)).replace('.', ',');
+          if (returnLabelEl) {
+            returnLabelEl.textContent = `Asumsi Return Tahunan ${nextLabel} (%) — opsional`;
+          }
+          if (returnHelperEl) {
+            returnHelperEl.textContent = `Hanya sebagai simulasi perbandingan. Terpisah dari kartu ${nextLabel} di Portofolio Investasi.`;
+          }
+          if (returnEl) {
+            returnEl.placeholder = nextDefaultStr;
+            const curValNorm = String(returnEl.value || '').trim().replace('.', ',');
+            if (!curValNorm || prevInst === 'cash' || curValNorm === prevDefaultStr) {
+              returnEl.value = nextDefaultStr;
+            }
+          }
+        }
         updateCalculator();
       });
     });
@@ -8539,9 +8597,11 @@
       const targetAmount = parseAmountExpression(amountEl.value);
       const targetMonth = parseInt(monthEl.value, 10) || (now.getMonth() + 1);
       const targetYear = parseInt(yearEl.value, 10) || now.getFullYear();
-      const instrument = instInput.value === 'rdpu' ? 'rdpu' : 'cash';
+      const instrument = normalizeGoalInstrument(instInput.value);
       const scheme = schemeInput.value === 'weekly' ? 'weekly' : 'monthly';
-      const expectedReturnPct = instrument === 'rdpu' ? parseReturnPct() : 4.5;
+      const expectedReturnPct = isYieldGoalInstrument(instrument)
+        ? parseReturnPct()
+        : getGoalDefaultReturnPct(instrument);
 
       if (!name) {
         showToast('Nama target wajib diisi');
@@ -8576,7 +8636,7 @@
         rawExisting.instrument = instrument;
         rawExisting.scheme = scheme;
         rawExisting.expectedReturnPct = expectedReturnPct;
-        if (instrument !== 'rdpu') {
+        if (!isYieldGoalInstrument(instrument)) {
           rawExisting.manualYieldDelta = 0;
           rawExisting.manualCurrentValue = null;
         }
@@ -8639,12 +8699,15 @@
     }
 
     const isActive = goal.status === 'active';
-    const isRdpu = goal.instrument === 'rdpu';
+    const inst = normalizeGoalInstrument(goal.instrument);
+    const hasYield = isYieldGoalInstrument(inst);
+    const instLabel = getGoalInstrumentLabel(inst);
+    const instClass = getGoalInstrumentBadgeClass(inst);
     const plan = goal.plan;
     const schedule = goal.schedule;
     const pctText = `${Math.round(plan.progressPct * 10) / 10}%`.replace('.', ',');
     const pctBarWidth = Math.max(0, Math.min(100, plan.progressPct));
-    const routineVal = isRdpu && goal.expectedReturnPct > 0 && plan.rdpuRoutineDeposit < plan.routineDeposit
+    const routineVal = hasYield && goal.expectedReturnPct > 0 && plan.rdpuRoutineDeposit < plan.routineDeposit
       ? plan.rdpuRoutineDeposit
       : plan.routineDeposit;
     const routineLabel = plan.remainingAmount <= 0 && goal.targetAmount > 0
@@ -8663,6 +8726,9 @@
       ? 'Rp 0'
       : `${goal.yieldDelta > 0 ? '+' : '-'}${formatRp(Math.abs(goal.yieldDelta))}`;
     const yieldToneClass = goal.yieldDelta > 0 ? 'is-pos' : (goal.yieldDelta < 0 ? 'is-neg' : '');
+    const manualHintText = inst === 'bonds'
+      ? 'Perbarui nilai Bonds saat ini secara berkala tanpa jurnal unit/kupon. Terpisah dari kartu Bonds di Portofolio Investasi & Total PnL.'
+      : 'Perbarui nilai RDPU saat ini secara berkala tanpa jurnal NAB/unit. Terpisah dari kartu RDPU di Portofolio Investasi & Total PnL.';
 
     openModal(`
       <div class="sheet-handle"></div>
@@ -8670,7 +8736,7 @@
         <div class="goal-detail-head-title">
           <h3 class="sheet-title">${escapeHtml(goal.name)}</h3>
           <div class="goal-detail-badges">
-            <span class="goal-inst-badge ${isRdpu ? 'is-rdpu' : 'is-cash'}">${isRdpu ? 'RDPU' : 'Cash'}</span>
+            <span class="goal-inst-badge ${instClass}">${escapeHtml(instLabel)}</span>
             ${isActive
               ? `<span class="goal-sched-badge ${scheduleClass}">${escapeHtml(schedule.label)}</span>`
               : `<span class="goal-settled-badge">${escapeHtml(settledStatusText)}</span>`}
@@ -8722,10 +8788,10 @@
           </div>
         </div>
 
-        ${isRdpu && isActive ? `
+        ${hasYield && isActive ? `
           <div class="goal-rdpu-panel">
             <div class="goal-rdpu-panel-head">
-              <span class="goal-rdpu-panel-title">Update Nilai RDPU (Manual)</span>
+              <span class="goal-rdpu-panel-title">Update Nilai ${escapeHtml(instLabel)} (Manual)</span>
               <span class="goal-rdpu-return-chip tabular">Asumsi ${escapeHtml(String(goal.expectedReturnPct).replace('.', ','))}%/thn</span>
             </div>
             <div class="goal-rdpu-meta-row tabular">
@@ -8738,7 +8804,7 @@
                 value="${escapeHtml(String(goal.currentValue))}" />
               <button type="submit" class="btn-secondary">Update Nilai</button>
             </form>
-            <div class="goal-rdpu-hint">Perbarui nilai RDPU saat ini secara berkala tanpa jurnal NAB/unit. Terpisah dari kartu RDPU di Portofolio Investasi &amp; Total PnL.</div>
+            <div class="goal-rdpu-hint">${escapeHtml(manualHintText)}</div>
           </div>
         ` : ''}
 
@@ -8807,14 +8873,15 @@
         const rawInput = document.getElementById('g-rdpu-cur-val').value.trim();
         const rawGoal = (state.financialGoals || []).find((g) => g.id === goal.id);
         if (!rawGoal) return;
+        const gLabel = getGoalInstrumentLabel(rawGoal.instrument);
         if (!rawInput) {
-          pushUndoSnapshot(`Reset Nilai RDPU ${rawGoal.name}`);
+          pushUndoSnapshot(`Reset Nilai ${gLabel} ${rawGoal.name}`);
           rawGoal.manualCurrentValue = null;
           rawGoal.manualYieldDelta = 0;
           saveState();
           renderAll();
           openGoalDetailModal(goal.id);
-          showToast('Nilai RDPU dikembalikan ke pokok setoran');
+          showToast(`Nilai ${gLabel} dikembalikan ke pokok setoran`);
           return;
         }
         const parsed = parseAmountExpression(rawInput);
@@ -8822,7 +8889,7 @@
           showToast('Format nominal Nilai Saat Ini tidak valid');
           return;
         }
-        pushUndoSnapshot(`Update Nilai RDPU ${rawGoal.name}`);
+        pushUndoSnapshot(`Update Nilai ${gLabel} ${rawGoal.name}`);
         rawGoal.manualCurrentValue = Math.round(parsed);
         rawGoal.manualYieldDelta = Math.round(parsed) - goal.principal;
         saveState();
@@ -9057,7 +9124,7 @@
             <div class="goal-history-card" role="button" tabindex="0" data-action="open-goal-detail" data-goal-id="${escapeHtml(g.id)}">
               <div class="goal-history-card-top">
                 <span class="goal-card-name">${escapeHtml(g.name)}</span>
-                <span class="goal-inst-badge ${g.instrument === 'rdpu' ? 'is-rdpu' : 'is-cash'}">${g.instrument === 'rdpu' ? 'RDPU' : 'Cash'}</span>
+                <span class="goal-inst-badge ${getGoalInstrumentBadgeClass(g.instrument)}">${escapeHtml(getGoalInstrumentLabel(g.instrument))}</span>
               </div>
               <div class="goal-history-card-mid tabular">
                 <strong>${escapeHtml(maskOverviewMoney(formatRp(g.currentValue)))}</strong>
@@ -9282,7 +9349,7 @@
         ...activeGoals.map((g) => `
           <button type="button" class="preset-chip goal-pick-chip" data-goal-pick-id="${escapeHtml(g.id)}" data-goal-pick-name="${escapeHtml(g.name)}">
             <span>${escapeHtml(g.name)}</span>
-            <span class="goal-pick-inst">${g.instrument === 'rdpu' ? 'RDPU' : 'Cash'}</span>
+            <span class="goal-pick-inst">${escapeHtml(getGoalInstrumentLabel(g.instrument))}</span>
           </button>
         `),
         '<button type="button" class="preset-chip goal-pick-new" id="btn-shortcut-new-goal">+ Target Baru</button>'
@@ -11136,7 +11203,7 @@
       active: goalsSummary.active.map((g) => {
         const plan = g.plan || {};
         const schedule = g.schedule || {};
-        const estimasiSetoranRutin = g.instrument === 'rdpu'
+        const estimasiSetoranRutin = isYieldGoalInstrument(g.instrument)
           ? Math.round(Number(plan.rdpuRoutineDeposit ?? plan.routineDeposit) || 0)
           : Math.round(Number(plan.routineDeposit) || 0);
         const statusProgres = schedule.status === 'achieved'
@@ -11145,7 +11212,7 @@
         return {
           id: String(g.id || ''),
           nama: String(g.name || '').trim(),
-          instrumen: g.instrument === 'rdpu' ? 'RDPU' : 'Cash',
+          instrumen: getGoalInstrumentLabel(g.instrument),
           saldoTerkumpul: Math.round(Number(g.currentValue) || 0),
           nominalTarget: Math.round(Number(g.targetAmount) || 0),
           sisaTarget: Math.round(Number(plan.remainingAmount) || 0),
@@ -11162,7 +11229,7 @@
       completed: goalsSummary.history.slice(0, 15).map((g) => ({
         id: String(g.id || ''),
         nama: String(g.name || '').trim(),
-        instrumen: g.instrument === 'rdpu' ? 'RDPU' : 'Cash',
+        instrumen: getGoalInstrumentLabel(g.instrument),
         saldoAkhir: Math.round(Number(g.currentValue) || 0),
         nominalTarget: Math.round(Number(g.targetAmount) || 0),
         status: (g.settledMode === 'return_cash' || g.status === 'returned')
@@ -11551,15 +11618,16 @@
     return goalsSummary.active.map((g) => {
       const plan = g.plan || {};
       const schedule = g.schedule || {};
+      const inst = normalizeGoalInstrument(g.instrument);
       return {
         id: String(g.id || ''),
         name: String(g.name || '').trim(),
-        instrument: g.instrument === 'rdpu' ? 'rdpu' : 'cash',
+        instrument: inst,
         currentValue: Math.round(Number(g.currentValue) || 0),
         targetAmount: Math.round(Number(g.targetAmount) || 0),
         progressPct: Math.round((Number(plan.progressPct) || 0) * 10) / 10,
         scheme: g.scheme === 'weekly' ? 'weekly' : 'monthly',
-        routineDeposit: g.instrument === 'rdpu'
+        routineDeposit: isYieldGoalInstrument(inst)
           ? Math.round(Number(plan.rdpuRoutineDeposit ?? plan.routineDeposit) || 0)
           : Math.round(Number(plan.routineDeposit) || 0),
         remainingTimeLabel: String(plan.remainingTimeLabel || ''),

@@ -337,6 +337,13 @@
     return 0;
   }
 
+  function formatGoalInstLabel(raw) {
+    const v = String(raw || '').trim().toLowerCase();
+    if (v === 'rdpu') return 'RDPU';
+    if (v === 'bonds' || v === 'bond' || v === 'obligasi' || v === 'sbn') return 'Bonds';
+    return 'Cash';
+  }
+
   function parseDirectGoalDepositFallback(userText) {
     const str = String(userText || '').trim();
     if (!str) return null;
@@ -356,7 +363,7 @@
       goal_id: matched.id,
       item_name: matched.name,
       category: 'Target',
-      instrument: matched.instrument === 'rdpu' ? 'RDPU' : 'Cash',
+      instrument: formatGoalInstLabel(matched.instrument),
       quantity: 1,
       unit: 'setoran',
       amount: amt,
@@ -408,17 +415,18 @@
     const hintText = String(userHint || '').trim();
     const activeGoals = getActiveGoalsList();
 
-    // HIGHEST-PRIORITY GUARD: never let a deposit/installment to an active Financial Target be misrouted as asset_buy (even for RDPU targets) or expense
+    // HIGHEST-PRIORITY GUARD: never let a deposit/installment to an active Financial Target be misrouted as asset_buy (even for RDPU or Bonds targets) or expense
     if (type !== 'income' && type !== 'setor_target' && activeGoals.length > 0) {
       const directTargetMatch =
         matchActiveGoalFlexible(raw.goal_id || raw.goalId, activeGoals) ||
         matchActiveGoalFlexible(rawItemName, activeGoals) ||
         matchActiveGoalFlexible(note, activeGoals);
       const hintTargetMatch = matchActiveGoalFlexible(hintText, activeGoals);
-      const isRdpuAssetBuy = type === 'asset_buy' && String(raw.instrument || raw.asset_name || raw.category || '').trim().toLowerCase() === 'rdpu';
+      const rawInstLower = String(raw.instrument || raw.asset_name || raw.category || '').trim().toLowerCase();
+      const isYieldGoalAssetBuy = type === 'asset_buy' && (rawInstLower === 'rdpu' || rawInstLower === 'bonds');
       if (
         directTargetMatch ||
-        (hintTargetMatch && !HAS_EXPLICIT_PORTFOLIO_ASSET_RE.test(combinedText) && (isRdpuAssetBuy || HAS_GOAL_DEPOSIT_VERB_RE.test(hintText)))
+        (hintTargetMatch && !HAS_EXPLICIT_PORTFOLIO_ASSET_RE.test(combinedText) && (isYieldGoalAssetBuy || HAS_GOAL_DEPOSIT_VERB_RE.test(hintText)))
       ) {
         type = 'setor_target';
       }
@@ -453,8 +461,8 @@
       ? normalizeIncomePos(raw.category || raw.pos, rawItemName, note, hintText)
       : (isGoal
         ? (matchedGoal
-          ? (matchedGoal.instrument === 'rdpu' ? 'RDPU' : 'Cash')
-          : (String(raw.instrument || '').toLowerCase() === 'rdpu' ? 'RDPU' : 'Cash'))
+          ? formatGoalInstLabel(matchedGoal.instrument)
+          : formatGoalInstLabel(raw.instrument))
         : (isAsset
           ? normalizeInstrument(raw.instrument || raw.asset_name || raw.category)
           : (String(raw.category || raw.instrument || 'Lainnya').trim() || 'Lainnya')));
@@ -820,7 +828,7 @@
               <label>Target Keuangan</label>
               ${activeGoals.length > 0
                 ? `<select name="goalId" required>
-                    ${activeGoals.map((g) => `<option value="${esc(g.id)}" ${String(g.id) === selectedGoalId ? 'selected' : ''}>${esc(g.name)} (${g.instrument === 'rdpu' ? 'RDPU' : 'Cash'})</option>`).join('')}
+                    ${activeGoals.map((g) => `<option value="${esc(g.id)}" ${String(g.id) === selectedGoalId ? 'selected' : ''}>${esc(g.name)} (${esc(formatGoalInstLabel(g.instrument))})</option>`).join('')}
                   </select>`
                 : `<input type="text" name="itemName" value="${esc(tx.itemName)}" placeholder="Belum ada target aktif" required />`
               }
@@ -935,9 +943,11 @@
         matchActiveGoalFlexible(tx.itemName, activeGoals);
       const goalName = matchedGoal ? matchedGoal.name : (tx.itemName || '-');
       const goalInstr = matchedGoal
-        ? (matchedGoal.instrument === 'rdpu' ? 'RDPU' : 'Cash')
-        : (String(tx.categoryOrInstrument || '').toLowerCase() === 'rdpu' ? 'RDPU' : 'Cash');
-      const instrBadgeClass = goalInstr === 'RDPU' ? 'is-rdpu' : 'is-cash';
+        ? formatGoalInstLabel(matchedGoal.instrument)
+        : formatGoalInstLabel(tx.categoryOrInstrument);
+      const instrBadgeClass = goalInstr === 'RDPU'
+        ? 'is-rdpu'
+        : (goalInstr === 'Bonds' ? 'is-bonds' : 'is-cash');
       const currentMonthLabel = getCurrentMonthLabelId();
       gridHtml = `
         <div class="ai-tx-grid">
@@ -1698,7 +1708,7 @@
             null;
           tx.goalId = matched ? String(matched.id) : '';
           tx.itemName = matched ? String(matched.name) : (tx.itemName || 'Target Keuangan');
-          tx.categoryOrInstrument = matched && matched.instrument === 'rdpu' ? 'RDPU' : 'Cash';
+          tx.categoryOrInstrument = matched ? formatGoalInstLabel(matched.instrument) : 'Cash';
           tx.quantity = 1;
           tx.unit = 'setoran';
           tx.currency = 'IDR';
@@ -1780,7 +1790,7 @@
             matchActiveGoalFlexible(nextItem, activeGoals);
           tx.goalId = matched ? String(matched.id) : nextGoalId;
           tx.itemName = matched ? String(matched.name) : (nextItem || tx.itemName || 'Target Keuangan');
-          tx.categoryOrInstrument = matched && matched.instrument === 'rdpu' ? 'RDPU' : 'Cash';
+          tx.categoryOrInstrument = matched ? formatGoalInstLabel(matched.instrument) : 'Cash';
           tx.quantity = 1;
           tx.unit = 'setoran';
           tx.currency = 'IDR';
