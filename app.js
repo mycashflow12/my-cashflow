@@ -5943,7 +5943,7 @@
             </div>
             <div class="kpi-box highlight">
               <div class="kpi-top-row">
-                <span class="kpi-label">Diinvestasikan</span>
+                <span class="kpi-label">Dialokasikan</span>
                 <span class="kpi-pill highlight tabular">${escapeHtml(investPillText)}</span>
               </div>
               <span class="kpi-val ${getKpiValSizeClass(investFmt)} tabular" title="${escapeHtml(investFmt)}">${escapeHtml(investFmt)}</span>
@@ -6987,7 +6987,7 @@
             <strong class="cf-cal-sum-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(calData.monthExpense)))}</strong>
           </div>
           <div class="cf-cal-sum-pill is-invest">
-            <span class="cf-cal-sum-lbl"><span class="cf-cal-dot is-invest"></span>Investasi</span>
+            <span class="cf-cal-sum-lbl"><span class="cf-cal-dot is-invest"></span>Alokasi</span>
             <strong class="cf-cal-sum-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(calData.monthInvestment)))}</strong>
           </div>
         </div>
@@ -7021,7 +7021,7 @@
                 <strong class="cf-cal-day-tot-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(selectedBucket.expense)))}</strong>
               </div>
               <div class="cf-cal-day-tot is-invest">
-                <span class="cf-cal-day-tot-lbl">Investasi</span>
+                <span class="cf-cal-day-tot-lbl">Alokasi</span>
                 <strong class="cf-cal-day-tot-val tabular">${escapeHtml(maskAnalyticsMoney(formatRp(selectedBucket.investment)))}</strong>
               </div>
             </div>

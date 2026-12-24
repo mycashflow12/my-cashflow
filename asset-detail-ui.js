@@ -2114,30 +2114,31 @@
             ${equityUsdSub}
           </div>
 
-          <div class="ad-summary-grid is-btc-grid">
-            <div class="ad-stat-box is-rdn">
-              <div class="ad-rdn-head">
-                <span class="ad-stat-label">Saldo Tersedia (USD Cash)</span>
-                <button type="button" class="ad-withdraw-btn" data-ad-action="open-withdraw" data-asset-name="USD Cash" ${usdData.availableBalanceIdr <= 0 ? 'disabled aria-disabled="true"' : ''} title="${usdData.availableBalanceIdr <= 0 ? 'Saldo tersedia kosong' : 'Tarik saldo tersedia USD Cash'}">Withdraw</button>
+          <div class="ad-summary-grid is-two-col">
+            <div class="ad-stat-box is-rdn is-rdn-col">
+              <div class="ad-rdn-main">
+                <div class="ad-rdn-head">
+                  <span class="ad-stat-label">Saldo Tersedia (USD Cash)</span>
+                  <button type="button" class="ad-withdraw-btn" data-ad-action="open-withdraw" data-asset-name="USD Cash" ${usdData.availableBalanceIdr <= 0 ? 'disabled aria-disabled="true"' : ''} title="${usdData.availableBalanceIdr <= 0 ? 'Saldo tersedia kosong' : 'Tarik saldo tersedia USD Cash'}">Withdraw</button>
+                </div>
+                <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(usdData.availableBalanceIdr)))}</span>
               </div>
-              <span class="ad-stat-val is-blue tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(usdData.availableBalanceIdr)))}</span>
             </div>
 
-            <div class="ad-stat-box">
-              <span class="ad-stat-label">Total Modal</span>
-              <span class="ad-stat-val tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(usdData.totalModalIdr)))}</span>
-            </div>
-
-            <div class="ad-stat-box">
-              <span class="ad-stat-label">Selisih Kurs (Unrealized)</span>
-              <span class="ad-stat-val ${unPlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(usdData.unrealizedPlIdr)))}</span>
-              <span class="ad-stat-pill ${unPlClass} tabular">${ctx.escapeHtml(formatSignedPct(summaryUnrealizedPlPct))}</span>
-            </div>
-
-            <div class="ad-stat-box">
-              <span class="ad-stat-label">Realized P/L + ${ctx.escapeHtml(usdData.config.dividendLabel)}</span>
-              <span class="ad-stat-val ${rePlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(realizedDisplayVal)))}</span>
-              ${realizedBreakdown}
+            <div class="ad-stat-box is-pnl-combined">
+              <div class="ad-pnl-part is-top">
+                <span class="ad-stat-label">Selisih Kurs (Unrealized)</span>
+                <div class="ad-pnl-val-row">
+                  <span class="ad-stat-val ${unPlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(usdData.unrealizedPlIdr)))}</span>
+                  <span class="ad-stat-pill ${unPlClass} tabular">${ctx.escapeHtml(formatSignedPct(summaryUnrealizedPlPct))}</span>
+                </div>
+              </div>
+              <div class="ad-pnl-divider" aria-hidden="true"></div>
+              <div class="ad-pnl-part is-bottom">
+                <span class="ad-stat-label">Realized P/L + ${ctx.escapeHtml(usdData.config.dividendLabel)}</span>
+                <span class="ad-stat-val ${rePlClass} tabular">${ctx.escapeHtml(maskMoney(formatSignedRp(realizedDisplayVal)))}</span>
+                ${realizedBreakdown}
+              </div>
             </div>
           </div>
         </section>
