@@ -5,11 +5,123 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://mycashflow12.github.io',
+  'http://localhost:3000',
+  'http://localhost:5173',
+  'http://localhost:8080',
+  'http://127.0.0.1:5500',
+  'http://127.0.0.1:8080',
+];
+
+function getAllowedOrigins(): string[] {
+  const configured = (Deno.env.get('ALLOWED_ORIGINS') || '').trim();
+  if (!configured) return DEFAULT_ALLOWED_ORIGINS;
+  return configured.split(',').map((o) => o.trim()).filter(Boolean);
+}
+
+function buildCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get('Origin') || '').trim();
+  const allowed = getAllowedOrigins();
+  const allowAll = allowed.includes('*');
+  const resolvedOrigin = allowAll
+    ? '*'
+    : (origin && allowed.includes(origin) ? origin : allowed[0] || 'https://mycashflow12.github.io');
+  return {
+    'Access-Control-Allow-Origin': resolvedOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin',
+  };
+}
+
+const MAX_BODY_BYTES = 2_000_000; // 2 MB max raw request body
+const MAX_MESSAGE_CHARS = 2_000;
+const MAX_HISTORY_TURNS = 10;
+const MAX_HISTORY_ITEM_CHARS = 1_500;
+const MAX_IMAGE_BASE64_CHARS = 1_600_000; // ~1.2 MB decoded image
+const GEMINI_TIMEOUT_MS = 25_000;
+const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+// Rate limiting: max 20 requests per account per day (WIB / Asia/Jakarta) + 5/min burst guard
+const DAILY_QUOTA_LIMIT = 20;
+const RATE_LIMIT_PER_MIN = 5;
+
+interface UserQuotaRecord {
+  dateWib: string;
+  dailyCount: number;
+  recentMinuteTimestamps: number[];
+}
+
+const userQuotaCache = new Map<string, UserQuotaRecord>();
+
+function getTodayWibDate(): string {
+  // Asia/Jakarta is fixed UTC+7 (no DST)
+  const wibMs = Date.now() + 7 * 3_600_000;
+  return new Date(wibMs).toISOString().slice(0, 10);
+}
+
+function checkInMemoryQuota(userId: string): {
+  allowed: boolean;
+  reason?: 'minute' | 'daily';
+  used: number;
+  limit: number;
+  remaining: number;
+  retryAfterSec: number;
+} {
+  const now = Date.now();
+  const todayWib = getTodayWibDate();
+  const oneMinAgo = now - 60_000;
+
+  let rec = userQuotaCache.get(userId);
+  if (!rec || rec.dateWib !== todayWib) {
+    rec = { dateWib: todayWib, dailyCount: 0, recentMinuteTimestamps: [] };
+  }
+  rec.recentMinuteTimestamps = rec.recentMinuteTimestamps.filter((ts) => ts > oneMinAgo);
+
+  if (rec.dailyCount >= DAILY_QUOTA_LIMIT) {
+    userQuotaCache.set(userId, rec);
+    return {
+      allowed: false,
+      reason: 'daily',
+      used: rec.dailyCount,
+      limit: DAILY_QUOTA_LIMIT,
+      remaining: 0,
+      retryAfterSec: 3600,
+    };
+  }
+
+  if (rec.recentMinuteTimestamps.length >= RATE_LIMIT_PER_MIN) {
+    const oldest = rec.recentMinuteTimestamps[0];
+    userQuotaCache.set(userId, rec);
+    return {
+      allowed: false,
+      reason: 'minute',
+      used: rec.dailyCount,
+      limit: DAILY_QUOTA_LIMIT,
+      remaining: Math.max(0, DAILY_QUOTA_LIMIT - rec.dailyCount),
+      retryAfterSec: Math.max(1, Math.ceil((oldest + 60_000 - now) / 1000)),
+    };
+  }
+
+  rec.dailyCount += 1;
+  rec.recentMinuteTimestamps.push(now);
+  userQuotaCache.set(userId, rec);
+
+  if (userQuotaCache.size > 500) {
+    for (const [k, v] of userQuotaCache.entries()) {
+      if (v.dateWib !== todayWib) userQuotaCache.delete(k);
+    }
+  }
+
+  return {
+    allowed: true,
+    used: rec.dailyCount,
+    limit: DAILY_QUOTA_LIMIT,
+    remaining: Math.max(0, DAILY_QUOTA_LIMIT - rec.dailyCount),
+    retryAfterSec: 0,
+  };
+}
 
 const DEFAULT_MODEL_CANDIDATES = [
   'gemini-3.5-flash-lite',
@@ -281,38 +393,186 @@ function matchActiveFinancialTarget(
 }
 
 function sanitizeFinancialContext(raw: unknown): Record<string, unknown> {
+  const emptyResult = {
+    portfolio: { holdings: [], availableBalances: [], recentJournal: [] },
+    financialTargets: {
+      activeCount: 0,
+      totalActiveCollectedIdr: 0,
+      totalActiveTargetIdr: 0,
+      active: [],
+      completedCount: 0,
+      completed: [],
+    },
+  };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return {
-      portfolio: { holdings: [], availableBalances: [], recentJournal: [] },
-      financialTargets: {
-        activeCount: 0,
-        totalActiveCollectedIdr: 0,
-        totalActiveTargetIdr: 0,
-        active: [],
-        completedCount: 0,
-        completed: [],
-      },
+    return emptyResult;
+  }
+  const src = raw as Record<string, unknown>;
+  const safeIsoDate = (val: unknown): string => {
+    const s = String(val ?? '').slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+  };
+  const safeNum = (val: unknown, fallback = 0): number => {
+    const n = Number(val);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const safeStr = (val: unknown, maxLen: number): string =>
+    String(val ?? '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+
+  const ctxObj: Record<string, unknown> = {};
+
+  const today = safeIsoDate(src.today);
+  if (today) ctxObj.today = today;
+  const yesterday = safeIsoDate(src.yesterday);
+  if (yesterday) ctxObj.yesterday = yesterday;
+
+  const usdRate = Math.round(safeNum(src.usdToIdrRate, 16000));
+  ctxObj.usdToIdrRate = usdRate > 0 ? Math.min(1_000_000, usdRate) : 16000;
+  ctxObj.includeRdpuInEmergency = Boolean(src.includeRdpuInEmergency);
+  ctxObj.emergencyFundTotal = Math.max(0, Math.round(safeNum(src.emergencyFundTotal)));
+  ctxObj.runwayMonths = Math.max(0, Number(safeNum(src.runwayMonths).toFixed(1)));
+  ctxObj.runwayTargetMonths = Math.min(120, Math.max(1, Math.round(safeNum(src.runwayTargetMonths, 6))));
+
+  if (src.emergencyFund && typeof src.emergencyFund === 'object' && !Array.isArray(src.emergencyFund)) {
+    const ef = src.emergencyFund as Record<string, unknown>;
+    ctxObj.emergencyFund = {
+      totalIdr: Math.max(0, Math.round(safeNum(ef.totalIdr))),
+      baseTotalIdr: Math.max(0, Math.round(safeNum(ef.baseTotalIdr))),
+      idrAmount: Math.max(0, Math.round(safeNum(ef.idrAmount))),
+      usdAmountIdr: Math.max(0, Math.round(safeNum(ef.usdAmountIdr))),
+      othersAmountIdr: Math.max(0, Math.round(safeNum(ef.othersAmountIdr))),
+      includeRdpuInEmergency: Boolean(ef.includeRdpuInEmergency),
+      rdpuAmountIdr: Math.max(0, Math.round(safeNum(ef.rdpuAmountIdr))),
+      avgMonthlyExpenseIdr: Math.max(0, Math.round(safeNum(ef.avgMonthlyExpenseIdr))),
+      runwayMonths: Math.max(0, Number(safeNum(ef.runwayMonths).toFixed(1))),
+      runwayTargetMonths: Math.min(120, Math.max(1, Math.round(safeNum(ef.runwayTargetMonths, 6)))),
     };
   }
-  const ctxObj = { ...(raw as Record<string, unknown>) };
 
-  if (Array.isArray(ctxObj.recentDailyExpenses)) {
-    ctxObj.recentDailyExpenses = ctxObj.recentDailyExpenses
+  if (src.todayExpenses && typeof src.todayExpenses === 'object' && !Array.isArray(src.todayExpenses)) {
+    const te = src.todayExpenses as Record<string, unknown>;
+    const rawLargest = te.largestItem && typeof te.largestItem === 'object' && !Array.isArray(te.largestItem)
+      ? (te.largestItem as Record<string, unknown>)
+      : null;
+    ctxObj.todayExpenses = {
+      date: safeIsoDate(te.date) || today,
+      totalIdr: Math.max(0, Math.round(safeNum(te.totalIdr))),
+      count: Math.max(0, Math.round(safeNum(te.count))),
+      largestItem: rawLargest
+        ? {
+            category: safeStr(rawLargest.category, 40) || 'Lainnya',
+            amount: Math.max(0, Math.round(safeNum(rawLargest.amount))),
+            note: safeStr(rawLargest.note, 100),
+          }
+        : null,
+      byCategory: Array.isArray(te.byCategory)
+        ? te.byCategory
+            .filter((c) => c && typeof c === 'object')
+            .slice(0, 15)
+            .map((c) => {
+              const rec = c as Record<string, unknown>;
+              return {
+                category: safeStr(rec.category, 40) || 'Lainnya',
+                total: Math.max(0, Math.round(safeNum(rec.total))),
+              };
+            })
+        : [],
+      items: Array.isArray(te.items)
+        ? te.items
+            .filter((it) => it && typeof it === 'object')
+            .slice(0, 40)
+            .map((it) => {
+              const rec = it as Record<string, unknown>;
+              return {
+                category: safeStr(rec.category, 40) || 'Lainnya',
+                amount: Math.max(0, Math.round(safeNum(rec.amount))),
+                note: safeStr(rec.note, 100),
+              };
+            })
+        : [],
+    };
+  }
+
+  if (Array.isArray(src.recentDailyExpenses)) {
+    ctxObj.recentDailyExpenses = src.recentDailyExpenses
       .filter((d) => d && typeof d === 'object')
       .slice(0, 60)
       .map((d) => {
         const rec = d as Record<string, unknown>;
         return {
-          date: String(rec.date ?? '').slice(0, 10),
-          category: String(rec.category ?? 'Lainnya').trim() || 'Lainnya',
-          amount: Math.round(Number(rec.amount) || 0),
-          note: String(rec.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 100),
+          date: safeIsoDate(rec.date),
+          category: safeStr(rec.category, 40) || 'Lainnya',
+          amount: Math.max(0, Math.round(safeNum(rec.amount))),
+          note: safeStr(rec.note, 100),
         };
       });
+  } else {
+    ctxObj.recentDailyExpenses = [];
   }
 
-  const rawTargets = ctxObj.financialTargets && typeof ctxObj.financialTargets === 'object' && !Array.isArray(ctxObj.financialTargets)
-    ? (ctxObj.financialTargets as Record<string, unknown>)
+  if (src.currentMonth && typeof src.currentMonth === 'object' && !Array.isArray(src.currentMonth)) {
+    const cm = src.currentMonth as Record<string, unknown>;
+    ctxObj.currentMonth = {
+      label: safeStr(cm.label, 30),
+      year: Math.min(2100, Math.max(2000, Math.round(safeNum(cm.year, new Date().getFullYear())))),
+      month: Math.min(12, Math.max(1, Math.round(safeNum(cm.month, new Date().getMonth() + 1)))),
+      totalIncome: Math.round(safeNum(cm.totalIncome)),
+      incomeItems: Array.isArray(cm.incomeItems)
+        ? cm.incomeItems
+            .filter((it) => it && typeof it === 'object')
+            .slice(0, 20)
+            .map((it) => {
+              const rec = it as Record<string, unknown>;
+              return { name: safeStr(rec.name, 60), amount: Math.round(safeNum(rec.amount)) };
+            })
+        : [],
+      totalExpenses: Math.round(safeNum(cm.totalExpenses)),
+      totalDailyExpenses: Math.round(safeNum(cm.totalDailyExpenses)),
+      fixedExpenses: Array.isArray(cm.fixedExpenses)
+        ? cm.fixedExpenses
+            .filter((it) => it && typeof it === 'object')
+            .slice(0, 25)
+            .map((it) => {
+              const rec = it as Record<string, unknown>;
+              return { name: safeStr(rec.name, 60), amount: Math.round(safeNum(rec.amount)) };
+            })
+        : [],
+      totalInvested: Math.round(safeNum(cm.totalInvested)),
+      netCash: Math.round(safeNum(cm.netCash)),
+      investRatePct: Number(safeNum(cm.investRatePct).toFixed(1)),
+      expenseRatePct: Number(safeNum(cm.expenseRatePct).toFixed(1)),
+      topExpenseCategories: Array.isArray(cm.topExpenseCategories)
+        ? cm.topExpenseCategories
+            .filter((it) => it && typeof it === 'object')
+            .slice(0, 12)
+            .map((it) => {
+              const rec = it as Record<string, unknown>;
+              return { category: safeStr(rec.category, 60), total: Math.round(safeNum(rec.total)) };
+            })
+        : [],
+    };
+  } else {
+    ctxObj.currentMonth = null;
+  }
+
+  ctxObj.recentMonths = Array.isArray(src.recentMonths)
+    ? src.recentMonths
+        .filter((m) => m && typeof m === 'object')
+        .slice(0, 12)
+        .map((m) => {
+          const rec = m as Record<string, unknown>;
+          return {
+            label: safeStr(rec.label, 30),
+            income: Math.round(safeNum(rec.income)),
+            expenses: Math.round(safeNum(rec.expenses)),
+            invested: Math.round(safeNum(rec.invested)),
+            netCash: Math.round(safeNum(rec.netCash)),
+          };
+        })
+    : [];
+
+  const rawTargets = src.financialTargets && typeof src.financialTargets === 'object' && !Array.isArray(src.financialTargets)
+    ? (src.financialTargets as Record<string, unknown>)
     : {};
   const rawActiveTargets = Array.isArray(rawTargets.active) ? rawTargets.active : [];
   const activeTargets: SanitizedFinancialTarget[] = rawActiveTargets
@@ -330,23 +590,23 @@ function sanitizeFinancialContext(raw: unknown): Record<string, unknown> {
       const statusProgres: 'Sesuai Jadwal' | 'Tertinggal' | 'Tercapai' = statusRaw.includes('tercapai')
         ? 'Tercapai'
         : (statusRaw.includes('tertinggal') ? 'Tertinggal' : 'Sesuai Jadwal');
-      const saldoTerkumpul = Math.max(0, Math.round(Number(rec.saldoTerkumpul) || 0));
-      const nominalTarget = Math.max(0, Math.round(Number(rec.nominalTarget) || 0));
+      const saldoTerkumpul = Math.max(0, Math.round(safeNum(rec.saldoTerkumpul)));
+      const nominalTarget = Math.max(0, Math.round(safeNum(rec.nominalTarget)));
       const pctNum = Number(rec.persenProgres);
       return {
-        id: String(rec.id ?? '').trim(),
-        nama: String(rec.nama ?? rec.name ?? '').trim().slice(0, 80),
+        id: safeStr(rec.id, 64),
+        nama: safeStr(rec.nama ?? rec.name, 80),
         instrumen,
         saldoTerkumpul,
         nominalTarget,
-        sisaTarget: Math.max(0, Math.round(Number(rec.sisaTarget ?? (nominalTarget - saldoTerkumpul)) || 0)),
+        sisaTarget: Math.max(0, Math.round(safeNum(rec.sisaTarget, nominalTarget - saldoTerkumpul))),
         persenProgres: Number.isFinite(pctNum) ? Math.min(100, Math.max(0, Number(pctNum.toFixed(1)))) : 0,
         skemaSetoran,
-        estimasiSetoranRutin: Math.max(0, Math.round(Number(rec.estimasiSetoranRutin) || 0)),
-        targetBulan: String(rec.targetBulan ?? '').trim().slice(0, 30),
-        sisaWaktu: String(rec.sisaWaktu ?? '').trim().slice(0, 40),
+        estimasiSetoranRutin: Math.max(0, Math.round(safeNum(rec.estimasiSetoranRutin))),
+        targetBulan: safeStr(rec.targetBulan, 30),
+        sisaWaktu: safeStr(rec.sisaWaktu, 40),
         statusProgres,
-        detailStatusProgres: String(rec.detailStatusProgres ?? statusProgres).trim().slice(0, 60),
+        detailStatusProgres: safeStr(rec.detailStatusProgres ?? statusProgres, 60),
       };
     })
     .filter((t) => Boolean(t.id && t.nama));
@@ -362,81 +622,102 @@ function sanitizeFinancialContext(raw: unknown): Record<string, unknown> {
         ? 'RDPU'
         : ((instrRaw === 'bonds' || instrRaw === 'bond' || instrRaw === 'obligasi' || instrRaw === 'sbn') ? 'Bonds' : 'Cash');
       return {
-        id: String(rec.id ?? '').trim(),
-        nama: String(rec.nama ?? rec.name ?? '').trim().slice(0, 80),
+        id: safeStr(rec.id, 64),
+        nama: safeStr(rec.nama ?? rec.name, 80),
         instrumen,
-        saldoAkhir: Math.max(0, Math.round(Number(rec.saldoAkhir) || 0)),
-        nominalTarget: Math.max(0, Math.round(Number(rec.nominalTarget) || 0)),
-        status: String(rec.status ?? 'Selesai').trim().slice(0, 40),
-        tanggalSelesai: String(rec.tanggalSelesai ?? '').slice(0, 10),
+        saldoAkhir: Math.max(0, Math.round(safeNum(rec.saldoAkhir))),
+        nominalTarget: Math.max(0, Math.round(safeNum(rec.nominalTarget))),
+        status: safeStr(rec.status ?? 'Selesai', 40),
+        tanggalSelesai: safeIsoDate(rec.tanggalSelesai),
       };
     })
     .filter((t) => Boolean(t.nama));
 
   ctxObj.financialTargets = {
     activeCount: activeTargets.length,
-    totalActiveCollectedIdr: Math.max(0, Math.round(Number(rawTargets.totalActiveCollectedIdr) || 0)),
-    totalActiveTargetIdr: Math.max(0, Math.round(Number(rawTargets.totalActiveTargetIdr) || 0)),
+    totalActiveCollectedIdr: Math.max(0, Math.round(safeNum(rawTargets.totalActiveCollectedIdr))),
+    totalActiveTargetIdr: Math.max(0, Math.round(safeNum(rawTargets.totalActiveTargetIdr))),
     active: activeTargets,
-    completedCount: Math.max(completedTargets.length, Math.round(Number(rawTargets.completedCount) || 0)),
+    completedCount: Math.max(completedTargets.length, Math.round(safeNum(rawTargets.completedCount))),
     completed: completedTargets,
   };
 
-  const rawPortfolio = ctxObj.portfolio && typeof ctxObj.portfolio === 'object' && !Array.isArray(ctxObj.portfolio)
-    ? { ...(ctxObj.portfolio as Record<string, unknown>) }
+  const rawPortfolio = src.portfolio && typeof src.portfolio === 'object' && !Array.isArray(src.portfolio)
+    ? (src.portfolio as Record<string, unknown>)
     : {};
+
+  const instruments = Array.isArray(rawPortfolio.instruments)
+    ? rawPortfolio.instruments
+        .filter((inst) => inst && typeof inst === 'object')
+        .slice(0, 25)
+        .map((inst) => {
+          const rec = inst as Record<string, unknown>;
+          return {
+            name: safeStr(rec.name, 50),
+            type: safeStr(rec.type, 24) || 'other',
+            valueIdr: Math.round(safeNum(rec.valueIdr)),
+            modalIdr: Math.round(safeNum(rec.modalIdr)),
+            equityIdr: Math.round(safeNum(rec.equityIdr)),
+            pnlIdr: Math.round(safeNum(rec.pnlIdr)),
+            pnlPct: Number(safeNum(rec.pnlPct).toFixed(1)),
+            sharePct: Number(safeNum(rec.sharePct).toFixed(1)),
+          };
+        })
+    : [];
 
   const rawHoldings = Array.isArray(rawPortfolio.holdings)
     ? rawPortfolio.holdings
-    : (Array.isArray(ctxObj.holdings) ? ctxObj.holdings : []);
+    : (Array.isArray(src.holdings) ? src.holdings : []);
   const holdings = rawHoldings
     .filter((h) => h && typeof h === 'object')
+    .slice(0, 60)
     .map((h) => {
       const rec = h as Record<string, unknown>;
       const wPct = Number(rec.weightPct);
       return {
-        instrument: String(rec.instrument ?? '').trim(),
-        ticker: String(rec.ticker ?? '').trim(),
-        qty: Number(rec.qty) || 0,
-        modal: Math.round(Number(rec.modal) || 0),
-        currentValue: Math.round(Number(rec.currentValue) || 0),
-        pnlRp: Math.round(Number(rec.pnlRp) || 0),
-        pnlPct: Number(rec.pnlPct) || 0,
+        instrument: safeStr(rec.instrument, 40),
+        ticker: safeStr(rec.ticker, 40),
+        qty: safeNum(rec.qty),
+        modal: Math.round(safeNum(rec.modal)),
+        currentValue: Math.round(safeNum(rec.currentValue)),
+        pnlRp: Math.round(safeNum(rec.pnlRp)),
+        pnlPct: safeNum(rec.pnlPct),
         weightPct: Number.isFinite(wPct) && wPct > 0 ? Number(wPct.toFixed(1)) : 0,
       };
     });
 
   const rawAvailableBalances = Array.isArray(rawPortfolio.availableBalances)
     ? rawPortfolio.availableBalances
-    : (Array.isArray(ctxObj.availableBalances) ? ctxObj.availableBalances : []);
+    : (Array.isArray(src.availableBalances) ? src.availableBalances : []);
   const availableBalances = rawAvailableBalances
     .filter((b) => b && typeof b === 'object')
+    .slice(0, 10)
     .map((b) => {
       const rec = b as Record<string, unknown>;
       const wPct = Number(rec.weightPct);
       return {
-        instrument: String(rec.instrument ?? '').trim(),
-        label: String(rec.label ?? '').trim(),
-        balanceIdr: Math.max(0, Math.round(Number(rec.balanceIdr) || 0)),
-        totalEquityIdr: Math.max(0, Math.round(Number(rec.totalEquityIdr) || 0)),
+        instrument: safeStr(rec.instrument, 40),
+        label: safeStr(rec.label, 60),
+        balanceIdr: Math.max(0, Math.round(safeNum(rec.balanceIdr))),
+        totalEquityIdr: Math.max(0, Math.round(safeNum(rec.totalEquityIdr))),
         weightPct: Number.isFinite(wPct) && wPct > 0 ? Number(wPct.toFixed(1)) : 0,
       };
     });
 
   const rawJournal = Array.isArray(rawPortfolio.recentJournal)
     ? rawPortfolio.recentJournal
-    : (Array.isArray(ctxObj.recentJournal) ? ctxObj.recentJournal : []);
+    : (Array.isArray(src.recentJournal) ? src.recentJournal : []);
   const recentJournal = rawJournal
     .filter((j) => j && typeof j === 'object')
     .slice(0, 30)
     .map((j) => {
       const rec = j as Record<string, unknown>;
       const entry: Record<string, unknown> = {
-        date: String(rec.date ?? '').slice(0, 10),
-        instrument: String(rec.instrument ?? '').trim(),
-        ticker: String(rec.ticker ?? '').trim(),
+        date: safeIsoDate(rec.date),
+        instrument: safeStr(rec.instrument, 40),
+        ticker: safeStr(rec.ticker, 40),
         action: String(rec.action ?? '').trim() === 'Jual' ? 'Jual' : 'Beli',
-        amount: Math.round(Number(rec.amount) || 0),
+        amount: Math.round(safeNum(rec.amount)),
       };
       if (rec.realizedPnlRp !== undefined && rec.realizedPnlRp !== null && Number.isFinite(Number(rec.realizedPnlRp))) {
         entry.realizedPnlRp = Math.round(Number(rec.realizedPnlRp));
@@ -444,24 +725,37 @@ function sanitizeFinancialContext(raw: unknown): Record<string, unknown> {
       if (rec.realizedPnlPct !== undefined && rec.realizedPnlPct !== null && Number.isFinite(Number(rec.realizedPnlPct))) {
         entry.realizedPnlPct = Number(rec.realizedPnlPct);
       }
-      entry.notes = String(rec.notes ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      entry.notes = safeStr(rec.notes, 120);
       return entry;
     });
 
-  rawPortfolio.holdings = holdings;
-  rawPortfolio.availableBalances = availableBalances;
-  rawPortfolio.recentJournal = recentJournal;
-  ctxObj.portfolio = rawPortfolio;
-  delete ctxObj.holdings;
-  delete ctxObj.availableBalances;
-  delete ctxObj.recentJournal;
+  ctxObj.portfolio = {
+    totalPortfolioIdr: Math.round(safeNum(rawPortfolio.totalPortfolioIdr)),
+    totalInvestModalIdr: Math.round(safeNum(rawPortfolio.totalInvestModalIdr)),
+    totalInvestEquityIdr: Math.round(safeNum(rawPortfolio.totalInvestEquityIdr)),
+    totalInvestPnlIdr: Math.round(safeNum(rawPortfolio.totalInvestPnlIdr)),
+    totalInvestPnlPct: Number(safeNum(rawPortfolio.totalInvestPnlPct).toFixed(1)),
+    totalCashIdr: Math.round(safeNum(rawPortfolio.totalCashIdr)),
+    avgInvestRatePct: Number(safeNum(rawPortfolio.avgInvestRatePct).toFixed(1)),
+    avgSaveRatePct: Number(safeNum(rawPortfolio.avgSaveRatePct).toFixed(1)),
+    instruments,
+    holdings,
+    availableBalances,
+    recentJournal,
+  };
+
   return ctxObj;
 }
 
-function jsonResponse(body: unknown, status = 200) {
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  corsHeaders: Record<string, string> = {},
+  extraHeaders: Record<string, string> = {}
+) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    headers: { ...corsHeaders, ...extraHeaders, 'Content-Type': 'application/json' },
   });
 }
 
@@ -479,51 +773,154 @@ function buildModelCandidates(): string[] {
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = buildCorsHeaders(req);
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
 
   if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Method not allowed' }, 405);
+    return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
   }
 
   try {
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) {
-      return jsonResponse({ error: 'Autentikasi diperlukan. Silakan masuk terlebih dahulu.' }, 401);
+      return jsonResponse({ error: 'Autentikasi diperlukan. Silakan masuk terlebih dahulu.' }, 401, corsHeaders);
     }
 
-    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
+    const supabaseUrl = (Deno.env.get('SUPABASE_URL') || '').trim();
+    const supabaseAnonKey = (Deno.env.get('SUPABASE_ANON_KEY') || '').trim();
+    if (!supabaseUrl || !supabaseAnonKey) {
+      console.error('[chat-assistant] Missing SUPABASE_URL or SUPABASE_ANON_KEY env');
+      return jsonResponse({ error: 'Konfigurasi server belum siap. Silakan coba lagi nanti.' }, 500, corsHeaders);
+    }
+
     const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
     });
 
     const { data: userData, error: authError } = await supabase.auth.getUser();
     if (authError || !userData?.user) {
-      return jsonResponse({ error: 'Sesi login tidak valid atau sudah berakhir. Silakan login ulang di tab Akun.' }, 401);
+      return jsonResponse({ error: 'Sesi login tidak valid atau sudah berakhir. Silakan login ulang di tab Akun.' }, 401, corsHeaders);
     }
 
     const geminiApiKey = (Deno.env.get('GEMINI_API_KEY') || '').trim();
     if (!geminiApiKey) {
+      console.error('[chat-assistant] Missing GEMINI_API_KEY secret');
       return jsonResponse(
-        { error: 'GEMINI_API_KEY belum diisi pada Supabase Edge Functions -> Secrets.' },
-        500
+        { error: 'Layanan Asisten AI belum dikonfigurasi pada server.' },
+        500,
+        corsHeaders
       );
     }
 
-    const body = await req.json();
-    const message = typeof body?.message === 'string' ? body.message.trim() : '';
-    const history = Array.isArray(body?.history) ? body.history.slice(-10) : [];
-    const imageBase64 = typeof body?.imageBase64 === 'string' && body.imageBase64.length > 0 ? body.imageBase64 : null;
-    const imageMimeType = typeof body?.imageMimeType === 'string' && body.imageMimeType.startsWith('image/')
-      ? body.imageMimeType
-      : 'image/jpeg';
-    const context = sanitizeFinancialContext(body?.context);
+    // Enforce raw payload size limit before parsing JSON
+    const contentLengthHeader = Number(req.headers.get('content-length') || 0);
+    if (Number.isFinite(contentLengthHeader) && contentLengthHeader > MAX_BODY_BYTES) {
+      return jsonResponse({ error: 'Ukuran permintaan terlalu besar (maksimal 2 MB).' }, 413, corsHeaders);
+    }
+
+    const rawBodyText = await req.text();
+    if (rawBodyText.length > MAX_BODY_BYTES) {
+      return jsonResponse({ error: 'Ukuran permintaan terlalu besar (maksimal 2 MB).' }, 413, corsHeaders);
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      const parsedBody = JSON.parse(rawBodyText);
+      if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+        return jsonResponse({ error: 'Format permintaan tidak valid.' }, 400, corsHeaders);
+      }
+      body = parsedBody as Record<string, unknown>;
+    } catch {
+      return jsonResponse({ error: 'Format JSON tidak valid.' }, 400, corsHeaders);
+    }
+
+    const rawMessage = typeof body.message === 'string' ? body.message.trim() : '';
+    if (rawMessage.length > MAX_MESSAGE_CHARS) {
+      return jsonResponse(
+        { error: `Pesan terlalu panjang (maksimal ${MAX_MESSAGE_CHARS} karakter).` },
+        400,
+        corsHeaders
+      );
+    }
+    const message = rawMessage;
+
+    const history = Array.isArray(body.history) ? body.history.slice(-MAX_HISTORY_TURNS) : [];
+    const imageBase64 = typeof body.imageBase64 === 'string' && body.imageBase64.length > 0
+      ? body.imageBase64.trim()
+      : null;
+
+    if (imageBase64 && imageBase64.length > MAX_IMAGE_BASE64_CHARS) {
+      return jsonResponse(
+        { error: 'Ukuran gambar terlalu besar. Gunakan gambar dengan ukuran lebih kecil.' },
+        413,
+        corsHeaders
+      );
+    }
+
+    const rawMime = typeof body.imageMimeType === 'string' ? body.imageMimeType.trim().toLowerCase() : '';
+    if (imageBase64 && rawMime && !ALLOWED_IMAGE_MIME_TYPES.has(rawMime)) {
+      return jsonResponse(
+        { error: 'Format gambar tidak didukung. Gunakan JPG, PNG, atau WEBP.' },
+        400,
+        corsHeaders
+      );
+    }
+    const imageMimeType = ALLOWED_IMAGE_MIME_TYPES.has(rawMime) ? rawMime : 'image/jpeg';
 
     if (!message && !imageBase64) {
-      return jsonResponse({ error: 'Pesan atau gambar tidak boleh kosong.' }, 400);
+      return jsonResponse({ error: 'Pesan atau gambar tidak boleh kosong.' }, 400, corsHeaders);
     }
+
+    // Enforce per-account daily quota (20x/day WIB) + per-minute burst limit
+    let quotaInfo = { used: 0, limit: DAILY_QUOTA_LIMIT, remaining: DAILY_QUOTA_LIMIT };
+    let usedDbQuota = false;
+    try {
+      const { data: rpcQuota, error: rpcErr } = await supabase.rpc('check_and_increment_ai_quota', {
+        p_daily_limit: DAILY_QUOTA_LIMIT,
+      });
+      if (!rpcErr && rpcQuota && typeof rpcQuota === 'object') {
+        usedDbQuota = true;
+        const q = rpcQuota as Record<string, unknown>;
+        const usedToday = Math.max(0, Math.round(Number(q.used_today) || 0));
+        const dailyLimit = Math.max(1, Math.round(Number(q.daily_limit) || DAILY_QUOTA_LIMIT));
+        const remainingToday = Math.max(0, Math.round(Number(q.remaining_today) || 0));
+        quotaInfo = { used: usedToday, limit: dailyLimit, remaining: remainingToday };
+        if (q.allowed === false) {
+          return jsonResponse(
+            {
+              error: `Batas penggunaan Asisten AI harian Anda (${dailyLimit}x/hari) telah tercapai. Kuota akan direset besok pukul 00:00 WIB.`,
+              quota: quotaInfo,
+            },
+            429,
+            corsHeaders,
+            { 'Retry-After': '3600' }
+          );
+        }
+      }
+    } catch (quotaErr) {
+      console.warn('[chat-assistant] DB quota RPC unavailable, using in-memory fallback:', quotaErr);
+    }
+
+    if (!usedDbQuota) {
+      const memQuota = checkInMemoryQuota(userData.user.id);
+      quotaInfo = { used: memQuota.used, limit: memQuota.limit, remaining: memQuota.remaining };
+      if (!memQuota.allowed) {
+        const limitMsg = memQuota.reason === 'minute'
+          ? `Terlalu banyak permintaan dalam 1 menit. Tunggu ${memQuota.retryAfterSec} detik lalu coba lagi.`
+          : `Batas penggunaan Asisten AI harian Anda (${memQuota.limit}x/hari) telah tercapai. Kuota akan direset besok pukul 00:00 WIB.`;
+        return jsonResponse(
+          { error: limitMsg, quota: quotaInfo },
+          429,
+          corsHeaders,
+          { 'Retry-After': String(memQuota.retryAfterSec) }
+        );
+      }
+    }
+
+    const context = sanitizeFinancialContext(body.context);
 
     const contextJson = JSON.stringify(context);
     const systemText = `${BASE_SYSTEM_INSTRUCTION}\n\nRingkasan data cashflow & portofolio user saat ini (JSON):\n${contextJson}`;
@@ -542,8 +939,10 @@ Deno.serve(async (req: Request) => {
     };
 
     for (const turn of history) {
-      const role = turn?.role === 'assistant' ? 'model' : 'user';
-      const content = typeof turn?.content === 'string' ? turn.content.trim() : '';
+      const rec = turn && typeof turn === 'object' ? (turn as Record<string, unknown>) : null;
+      if (!rec) continue;
+      const role = rec.role === 'assistant' ? 'model' : 'user';
+      const content = typeof rec.content === 'string' ? rec.content.trim().slice(0, MAX_HISTORY_ITEM_CHARS) : '';
       if (!content) continue;
       pushTurn(role, [{ text: content }]);
     }
@@ -583,14 +982,27 @@ Deno.serve(async (req: Request) => {
       usedModel = candidateModel;
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidateModel)}:generateContent`;
 
-      const res = await fetch(geminiUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': geminiApiKey,
-        },
-        body: reqBody,
-      });
+      let res: Response;
+      try {
+        res = await fetch(geminiUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiApiKey,
+          },
+          body: reqBody,
+          signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+        });
+      } catch (fetchErr) {
+        lastStatus = 504;
+        lastErrText = String(fetchErr);
+        console.error(`[chat-assistant] Model ${candidateModel} fetch error:`, fetchErr);
+        if (i < models.length - 1) {
+          await new Promise((r) => setTimeout(r, 650));
+          continue;
+        }
+        break;
+      }
 
       if (res.ok) {
         geminiRes = res;
@@ -628,21 +1040,21 @@ Deno.serve(async (req: Request) => {
     }
 
     if (!geminiRes) {
-      let friendly = `Layanan AI sedang sibuk (HTTP ${lastStatus}). Coba beberapa saat lagi.`;
+      let friendly = 'Layanan Asisten AI sedang sibuk. Silakan coba beberapa saat lagi.';
       if (
         lastStatus === 401 ||
         lastStatus === 403 ||
         /API_KEY_INVALID|API key not valid|API key expired|leaked/i.test(lastErrText)
       ) {
-        friendly = `API Key Gemini tidak valid atau ditolak (HTTP ${lastStatus}). Buat API Key baru di Google AI Studio lalu perbarui GEMINI_API_KEY di Supabase Edge Functions -> Secrets.`;
+        friendly = 'Layanan Asisten AI sedang mengalami kendala konfigurasi server. Silakan coba lagi nanti.';
       } else if (lastStatus === 429) {
-        friendly = 'Batas kuota Gemini API tercapai (HTTP 429). Tunggu sekitar 30-60 detik lalu coba lagi, atau cek kuota API Key di Google AI Studio.';
-      } else if (lastStatus === 404) {
-        friendly = `Model AI (${usedModel}) tidak ditemukan (HTTP 404). Hapus secret GEMINI_MODEL di Supabase jika pernah diatur manual.`;
+        friendly = 'Layanan Asisten AI sedang padat. Tunggu sekitar 30-60 detik lalu coba lagi.';
       } else if (lastStatus === 400) {
-        friendly = 'Permintaan atau gambar tidak dapat diproses oleh AI (HTTP 400). Coba ulangi atau unggah gambar yang lebih jelas.';
+        friendly = 'Permintaan atau gambar tidak dapat diproses oleh AI. Coba ulangi atau unggah gambar yang lebih jelas.';
+      } else if (lastStatus === 504) {
+        friendly = 'Permintaan ke Asisten AI melebihi batas waktu. Silakan coba lagi.';
       }
-      return jsonResponse({ error: friendly }, 502);
+      return jsonResponse({ error: friendly, quota: quotaInfo }, 502, corsHeaders);
     }
 
     const geminiData = await geminiRes.json();
@@ -891,16 +1303,20 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    return jsonResponse({
-      reply: typeof parsed.reply === 'string' && parsed.reply.trim()
-        ? parsed.reply.trim()
-        : 'Berikut hasil analisis dari pesanmu.',
-      transactions: txList,
-      transaction: txList[0] ?? null,
-      model: usedModel,
-    });
+    return jsonResponse(
+      {
+        reply: typeof parsed.reply === 'string' && parsed.reply.trim()
+          ? parsed.reply.trim()
+          : 'Berikut hasil analisis dari pesanmu.',
+        transactions: txList,
+        transaction: txList[0] ?? null,
+        quota: quotaInfo,
+      },
+      200,
+      corsHeaders
+    );
   } catch (err) {
     console.error('[chat-assistant] Unexpected error:', err);
-    return jsonResponse({ error: 'Terjadi kesalahan internal pada server Asisten AI.' }, 500);
+    return jsonResponse({ error: 'Terjadi kesalahan internal pada server Asisten AI.' }, 500, corsHeaders);
   }
 });

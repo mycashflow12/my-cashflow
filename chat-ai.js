@@ -147,7 +147,8 @@
     draftText: '',
     isSending: false,
     activeUserId: undefined,
-    sessionEpoch: 0
+    sessionEpoch: 0,
+    dailyQuota: null // { used, limit, remaining }
   };
 
   function getCurrentUserId() {
@@ -162,6 +163,7 @@
     chatState.pendingImage = null;
     chatState.draftText = '';
     chatState.isSending = false;
+    chatState.dailyQuota = null;
     if (Object.prototype.hasOwnProperty.call(opts, 'userId')) {
       chatState.activeUserId = opts.userId ? String(opts.userId) : null;
     } else {
@@ -1343,7 +1345,11 @@
             </span>
             <div class="ai-chat-header-text">
               <h1 class="ai-chat-title">Asisten My Cashflow</h1>
-              <p class="ai-chat-subtitle">Catat pemasukan, pengeluaran, aset &amp; analisis keuanganmu</p>
+              <p class="ai-chat-subtitle">${
+                chatState.dailyQuota && typeof chatState.dailyQuota.remaining === 'number'
+                  ? `Sisa kuota AI hari ini: ${chatState.dailyQuota.remaining}/${chatState.dailyQuota.limit || 20} (reset 00:00 WIB)`
+                  : 'Catat pemasukan, pengeluaran, aset &amp; analisis keuanganmu • Maks. 20x/hari'
+              }</p>
             </div>
           </div>
           ${!isEmpty ? `
@@ -1390,6 +1396,7 @@
                 id="ai-text-input"
                 class="ai-text-input"
                 rows="1"
+                maxlength="2000"
                 placeholder="Ketik pesan atau unggah struk/screenshot..."
                 ${chatState.isSending ? 'disabled' : ''}
               >${esc(chatState.draftText)}</textarea>
@@ -1502,12 +1509,19 @@
         if (error.context && typeof error.context.json === 'function') {
           try {
             const errBody = await error.context.json();
+            if (errBody && errBody.quota && typeof errBody.quota === 'object') {
+              chatState.dailyQuota = errBody.quota;
+            }
             if (errBody && errBody.error) errDetail = errBody.error;
           } catch (_) {
             // ignore JSON parse failure
           }
         }
         throw new Error(errDetail);
+      }
+
+      if (data && data.quota && typeof data.quota === 'object') {
+        chatState.dailyQuota = data.quota;
       }
 
       const replyText = (data && typeof data.reply === 'string' && data.reply.trim())

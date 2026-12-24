@@ -1701,30 +1701,7 @@
     }
   }
 
-  async function signOutFromGoogle() {
-    if (!supabaseClient) return;
-    if (cloudSyncTimer) {
-      clearTimeout(cloudSyncTimer);
-      cloudSyncTimer = null;
-    }
-    unsubscribeRealtime();
-    pendingCloudSync = false;
-    state.auth.busy = true;
-    if (state.activeTab === 'data') renderDataTab();
-
-    try {
-      await supabaseClient.auth.signOut();
-    } catch (err) {
-      console.warn('Logout error:', err);
-    }
-
-    activeAuthUserId = null;
-    state.auth.user = null;
-    state.auth.busy = false;
-    state.auth.syncStatus = 'local';
-    state.auth.lastSyncedAt = null;
-    state.auth.syncError = null;
-
+  function clearLocalUserDataOnSignOut() {
     // Reset local device state so private financial data isn't left behind on shared devices
     isApplyingRemote = true;
     clearUndoHistory();
@@ -1736,6 +1713,8 @@
       localStorage.removeItem(HIDE_ZERO_ALLOCATIONS_STORAGE_KEY);
       localStorage.removeItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY);
       localStorage.removeItem(SIM_PREFS_STORAGE_KEY);
+      localStorage.removeItem(ANALYTICS_PREFS_STORAGE_KEY);
+      localStorage.removeItem(FX_URL_STORAGE_KEY);
       localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
       localStorage.removeItem(PORTFOLIO_EQUITY_SNAPSHOTS_STORAGE_KEY);
     } catch (err) {}
@@ -1743,6 +1722,9 @@
     state.hideZeroInstruments = false;
     state.hideZeroAllocations = false;
     state.includeRdpuInEmergency = false;
+    state.analytics.saveRateTargetPct = 20;
+    state.analytics.runwayTargetMonths = 6;
+    state.fx.customUrl = DEFAULT_FX_URL;
     state.equitySnapshots = {};
     state.portfolioEquitySnapshots = {};
     state.sim.years = 10;
@@ -1755,7 +1737,7 @@
     state.financialGoals = [];
     state.selectedMonthId = getDefaultCashflowTargetId();
     state.selectedChartIdx = state.months.length - 1;
-      state.selectedNetWorthChartIdx = state.months.length - 1;
+    state.selectedNetWorthChartIdx = state.months.length - 1;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         months: state.months,
@@ -1783,7 +1765,33 @@
       } catch (err) {}
     }
     isApplyingRemote = false;
+  }
 
+  async function signOutFromGoogle() {
+    if (!supabaseClient) return;
+    if (cloudSyncTimer) {
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = null;
+    }
+    unsubscribeRealtime();
+    pendingCloudSync = false;
+    state.auth.busy = true;
+    if (state.activeTab === 'data') renderDataTab();
+
+    try {
+      await supabaseClient.auth.signOut();
+    } catch (err) {
+      console.warn('Logout error:', err);
+    }
+
+    activeAuthUserId = null;
+    state.auth.user = null;
+    state.auth.busy = false;
+    state.auth.syncStatus = 'local';
+    state.auth.lastSyncedAt = null;
+    state.auth.syncError = null;
+
+    clearLocalUserDataOnSignOut();
     renderAll();
     showToast('Berhasil keluar — data lokal perangkat dibersihkan');
   }
@@ -1810,17 +1818,25 @@
         if (session && session.user) {
           handleSignedInUser(session.user);
         } else if (event === 'SIGNED_OUT') {
+          const hadSignedInUser = Boolean(activeAuthUserId || state.auth.user);
           activeAuthUserId = null;
           unsubscribeRealtime();
           state.auth.user = null;
           state.auth.syncStatus = 'local';
+          state.auth.lastSyncedAt = null;
+          state.auth.syncError = null;
           state.auth.ready = true;
-          if (window.ChatAIUI && typeof window.ChatAIUI.reset === 'function') {
-            window.ChatAIUI.reset({ userId: null });
-          } else if (state.activeTab === 'ai' && window.ChatAIUI) {
-            window.ChatAIUI.render();
+          if (hadSignedInUser) {
+            clearLocalUserDataOnSignOut();
+            renderAll();
+          } else {
+            if (window.ChatAIUI && typeof window.ChatAIUI.reset === 'function') {
+              window.ChatAIUI.reset({ userId: null });
+            } else if (state.activeTab === 'ai' && window.ChatAIUI) {
+              window.ChatAIUI.render();
+            }
+            if (state.activeTab === 'data') renderDataTab();
           }
-          if (state.activeTab === 'data') renderDataTab();
         }
       });
 
@@ -7935,7 +7951,8 @@
       const meta = user.user_metadata || {};
       const displayName = meta.full_name || meta.name || (user.email ? user.email.split('@')[0] : 'Pengguna');
       const email = user.email || '';
-      const avatarUrl = meta.avatar_url || meta.picture || '';
+      const rawAvatarUrl = String(meta.avatar_url || meta.picture || '').trim();
+      const avatarUrl = /^https:\/\//i.test(rawAvatarUrl) ? rawAvatarUrl : '';
       const initial = String(displayName || 'U').trim().charAt(0).toUpperCase();
       const lastSync = formatSyncTime(state.auth.lastSyncedAt);
 
@@ -10822,9 +10839,62 @@
         rows.push([m.label, 'Pengeluaran Harian', d.date, d.category, d.amount, d.note || '']);
       });
     });
-    const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csvCell = (val) => {
+      if (typeof val === 'number') return `"${String(val)}"`;
+      let str = String(val == null ? '' : val);
+      if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+      }
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+    const csv = rows.map((r) => r.map(csvCell).join(',')).join('\n');
     downloadFile('my-cashflow-export.csv', '\uFEFF' + csv, 'text/csv;charset=utf-8');
     showToast('File CSV diunduh');
+  }
+
+  function normalizeImportedMonth(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const now = new Date();
+    const year = Math.min(2100, Math.max(2000, parseInt(raw.year, 10) || now.getFullYear()));
+    const month = Math.min(12, Math.max(1, parseInt(raw.month, 10) || (now.getMonth() + 1)));
+    const label = String(raw.label || `${MONTH_NAMES[month - 1]} ${year}`).trim().slice(0, 60);
+    const id = String(raw.id || raw.client_id || uid()).trim().slice(0, 80) || uid();
+
+    const income = (Array.isArray(raw.income) ? raw.income : [])
+      .filter((it) => it && typeof it === 'object')
+      .map((it) => ({
+        id: String(it.id || uid()),
+        name: String(it.name || 'Pemasukan').trim().slice(0, 80) || 'Pemasukan',
+        amount: Math.max(0, Math.round(Number(it.amount) || 0)),
+        note: String(it.note || '').trim().slice(0, 200),
+        ...(it.date ? { date: String(it.date).slice(0, 10) } : {}),
+        ...(Array.isArray(it.entries) ? { entries: it.entries } : {})
+      }));
+
+    const allocations = (Array.isArray(raw.allocations) ? raw.allocations : [])
+      .filter((it) => it && typeof it === 'object')
+      .map((it) => ({
+        id: String(it.id || uid()),
+        name: String(it.name || 'Alokasi').trim().slice(0, 80) || 'Alokasi',
+        amount: Math.max(0, Math.round(Number(it.amount) || 0)),
+        type: ['expense', 'emergency', 'investment', 'goal'].includes(String(it.type || ''))
+          ? String(it.type)
+          : 'expense',
+        note: String(it.note || '').trim().slice(0, 200),
+        ...(it.goalId ? { goalId: String(it.goalId) } : {})
+      }));
+
+    const dailyExpenses = (Array.isArray(raw.dailyExpenses) ? raw.dailyExpenses : [])
+      .filter((d) => d && typeof d === 'object')
+      .map((d) => ({
+        id: String(d.id || uid()),
+        date: /^\d{4}-\d{2}-\d{2}/.test(String(d.date || '')) ? String(d.date).slice(0, 10) : '',
+        category: String(d.category || 'Lainnya').trim().slice(0, 60) || 'Lainnya',
+        amount: Math.max(0, Math.round(Number(d.amount) || 0)),
+        note: String(d.note || '').trim().slice(0, 200)
+      }));
+
+    return { id, label, year, month, income, allocations, dailyExpenses };
   }
 
   function handleImportFile(event) {
@@ -10834,11 +10904,17 @@
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result));
-        if (!Array.isArray(parsed.months) || !parsed.months.length) {
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.months) || !parsed.months.length) {
           throw new Error('Struktur JSON tidak sesuai');
         }
+        const normalizedMonths = parsed.months
+          .map(normalizeImportedMonth)
+          .filter(Boolean);
+        if (!normalizedMonths.length) {
+          throw new Error('Data bulan pada file JSON tidak valid');
+        }
         pushUndoSnapshot('Import JSON');
-        state.months = parsed.months;
+        state.months = normalizedMonths;
         state.initialAssets = normalizeInitialAssets(parsed.initialAssets);
         state.financialGoals = normalizeFinancialGoals(parsed.financialGoals);
         if (parsed.equitySnapshots && typeof parsed.equitySnapshots === 'object') {
@@ -11224,7 +11300,7 @@
             <button type="button" class="icon-btn" data-action="close-modal">&times;</button>
           </div>
           <p style="margin:0;color:var(--ink-secondary);font-size:13.5px;line-height:1.5;">
-            Seluruh data arus kas bulanan dan aset awal akan dikosongkan ke <strong>Rp 0</strong> agar Anda bisa mulai mencatat dari awal.${state.auth.user ? ' Perubahan ini juga akan tersinkron ke akun cloud Anda.' : ''} Pastikan Anda sudah Export Backup JSON terlebih dahulu bila diperlukan.
+            Seluruh data arus kas bulanan, aset awal, target keuangan, dan jurnal transaksi investasi akan dikosongkan ke <strong>Rp 0</strong> agar Anda bisa mulai mencatat dari awal.${state.auth.user ? ' Perubahan ini juga akan tersinkron ke akun cloud Anda.' : ''} Pastikan Anda sudah Export Backup JSON terlebih dahulu bila diperlukan.
           </p>
           <div class="sheet-footer">
             <button type="button" class="btn-secondary" data-action="close-modal">Batal</button>
@@ -11242,9 +11318,12 @@
             localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
             localStorage.removeItem(PORTFOLIO_EQUITY_SNAPSHOTS_STORAGE_KEY);
           } catch (err) {}
+          if (window.AssetJournalStore && typeof window.AssetJournalStore.clearAllTransactions === 'function') {
+            window.AssetJournalStore.clearAllTransactions();
+          }
           state.selectedMonthId = getDefaultCashflowTargetId();
           state.selectedChartIdx = state.months.length - 1;
-      state.selectedNetWorthChartIdx = state.months.length - 1;
+          state.selectedNetWorthChartIdx = state.months.length - 1;
           state.sim.customInitial = null;
           state.sim.customMonthly = null;
           state.sim.selectedYear = null;

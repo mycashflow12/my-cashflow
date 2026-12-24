@@ -2071,10 +2071,20 @@
     const supabase = hooks.getSupabase();
     if (supabase && user && isOnline()) {
       try {
-        const { error } = await supabase
+        const row = toSupabaseRow(updated, user.id);
+        const { data: updatedRows, error } = await supabase
           .from('asset_journal')
-          .upsert(toSupabaseRow(updated, user.id), { onConflict: 'id' });
+          .update(row)
+          .eq('id', updated.id)
+          .eq('user_id', user.id)
+          .select('id');
         if (error) throw error;
+        if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+          const { error: insertErr } = await supabase
+            .from('asset_journal')
+            .insert(row);
+          if (insertErr) throw insertErr;
+        }
         lastLocalPushAt = Date.now();
         return { ok: true, synced: true, entry: updated };
       } catch (err) {
@@ -2086,6 +2096,42 @@
       queueUpsert(updated.id);
     }
     return { ok: true, synced: false, entry: updated };
+  }
+
+  async function clearAllTransactions() {
+    entries = [];
+    manualPrices = {};
+    rdpuCalibrations = {};
+    rdpuSipConfig = null;
+    bondPricePcts = {};
+    pendingQueue = { upserts: [], deletes: [] };
+    try {
+      localStorage.removeItem(JOURNAL_STORAGE_KEY);
+      localStorage.removeItem(PRICES_STORAGE_KEY);
+      localStorage.removeItem(PENDING_SYNC_KEY);
+      localStorage.removeItem(RDPU_CALIB_STORAGE_KEY);
+      localStorage.removeItem(RDPU_SIP_STORAGE_KEY);
+      localStorage.removeItem(BOND_PRICE_PCT_STORAGE_KEY);
+    } catch (err) {}
+    hooks.onChange();
+
+    const supabase = hooks.getSupabase();
+    const user = hooks.getUser();
+    if (supabase && user && isOnline()) {
+      try {
+        const { error } = await supabase
+          .from('asset_journal')
+          .delete()
+          .eq('user_id', user.id);
+        if (error) throw error;
+        lastLocalPushAt = Date.now();
+        return { ok: true, synced: true };
+      } catch (err) {
+        console.warn('[AssetJournalStore] clearAllTransactions cloud error:', err);
+        return { ok: false, synced: false, error: err };
+      }
+    }
+    return { ok: true, synced: false };
   }
 
   async function deleteTransaction(id) {
@@ -2913,6 +2959,7 @@
     createTransaction,
     updateTransaction,
     deleteTransaction,
+    clearAllTransactions,
     restoreTransaction,
     getManualPrice,
     setManualPrice,
