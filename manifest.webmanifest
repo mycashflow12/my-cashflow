@@ -6,31 +6,31 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#F8FAFC",
+  "background_color": "#FFFFFF",
   "theme_color": "#F8FAFC",
   "lang": "id-ID",
   "categories": ["finance", "productivity"],
   "icons": [
     {
-      "src": "./icons/icon-192.png?v=4",
+      "src": "./icons/icon-192.png?v=5",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-512.png?v=4",
+      "src": "./icons/icon-512.png?v=5",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-maskable-192.png?v=3",
+      "src": "./icons/icon-maskable-192.png?v=5",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "./icons/icon-maskable-512.png?v=3",
+      "src": "./icons/icon-maskable-512.png?v=5",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

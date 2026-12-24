@@ -4296,12 +4296,12 @@ button, input, select {
 }
 
 .splash-icon {
-  width: 96px;
-  height: 96px;
+  width: 168px;
+  height: 168px;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
 }
 
 .splash-icon svg,

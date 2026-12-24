@@ -1,20 +1,20 @@
-const CACHE_NAME = 'growflow-pwa-v130';
+const CACHE_NAME = 'growflow-pwa-v131';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=130',
+  './styles.css?v=131',
   './asset-journal-store.js?v=129',
   './asset-detail-ui.js?v=129',
   './chat-ai.js?v=129',
   './app.js?v=129',
-  './manifest.webmanifest?v=6',
+  './manifest.webmanifest?v=7',
   './favicon.ico?v=3',
   './icons/favicon.png?v=3',
-  './icons/logo-growflow.png?v=3',
-  './icons/icon-192.png?v=4',
-  './icons/icon-512.png?v=4',
-  './icons/icon-maskable-192.png?v=3',
-  './icons/icon-maskable-512.png?v=3',
+  './icons/logo-growflow.png?v=5',
+  './icons/icon-192.png?v=5',
+  './icons/icon-512.png?v=5',
+  './icons/icon-maskable-192.png?v=5',
+  './icons/icon-maskable-512.png?v=5',
   './icons/apple-touch-icon.png?v=3'
 ];
 
