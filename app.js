@@ -123,6 +123,7 @@
     cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
     cashflowPanel: 'list',    // 'list' (Daftar) | 'calendar' (Kalender Arus Kas)
     selectedChartIdx: null,
+    selectedNetWorthChartIdx: null,
     selectedAnalyticsChartIdx: null,
     selectedSlices: {},         // monthId -> itemId
     expandedDailyMonths: {},    // monthId -> boolean
@@ -839,6 +840,7 @@
     state.selectedMonthId = snapshot.selectedMonthId || getDefaultCashflowTargetId();
     if (state.months.length) {
       state.selectedChartIdx = state.months.length - 1;
+      state.selectedNetWorthChartIdx = state.months.length - 1;
     }
   }
 
@@ -1554,6 +1556,7 @@
           state.financialGoals = [];
           state.selectedMonthId = getDefaultCashflowTargetId();
           state.selectedChartIdx = state.months.length - 1;
+      state.selectedNetWorthChartIdx = state.months.length - 1;
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify({
               months: state.months,
@@ -1741,6 +1744,7 @@
     state.financialGoals = [];
     state.selectedMonthId = getDefaultCashflowTargetId();
     state.selectedChartIdx = state.months.length - 1;
+      state.selectedNetWorthChartIdx = state.months.length - 1;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         months: state.months,
@@ -2636,6 +2640,7 @@
     const initialTotalWealth = initialInvestedTotal + initialCash;
     let cumulative = initialTotalWealth;
     let cumulativePortfolioInvestModal = initialPortfolioInvestedTotal;
+    let cumulativeGoals = 0;
     let monthlyAccumulated = 0;
     let totalInvestedAll = 0;
     let totalNetCashAll = 0;
@@ -2653,8 +2658,12 @@
       totalExpenseAll += met.totalExpenses;
 
       let monthPortfolioInvested = 0;
+      let monthGoalsDeposit = 0;
       m.allocations.forEach((item) => {
-        if (isGoalType(item.type)) return;
+        if (isGoalType(item.type)) {
+          monthGoalsDeposit += Number(item.amount) || 0;
+          return;
+        }
         if (!isInvestmentType(item.type) && !isUsdCashName(item.name)) return;
         const key = canonicalInstrumentKey(item.name);
         const amt = Number(item.amount) || 0;
@@ -2673,6 +2682,7 @@
         byInstrument.set(key, prev);
       });
       cumulativePortfolioInvestModal += monthPortfolioInvested;
+      cumulativeGoals += monthGoalsDeposit;
 
       const rmy = resolveMonthYear(m);
       const shortMon = MONTH_SHORT_NAMES[rmy.month - 1] || m.label.split(' ')[0].slice(0, 3);
@@ -2689,6 +2699,7 @@
         netCash: met.netCash,
         cumulative,
         cumulativePortfolioInvestModal,
+        cumulativeGoals,
         income: met.totalIncome,
         expenses: met.totalExpenses,
         investRate: met.investRate,
@@ -3038,6 +3049,27 @@
       color: getCategoryColor({ name: 'Dana Darurat', type: 'emergency' })
     };
 
+    // Enrich monthlySeries with Total Aset (Kekayaan Bersih) & 3-komponen rincian untuk grafik Home
+    const liveNetWorthInvest = Math.round(totalInvestmentValueIdr);
+    const liveNetWorthCashEmergency = Math.round(emTotalIdr + Math.round(totalCashWithInitial));
+    const liveNetWorthGoals = Math.round(Number(goalsSummary && goalsSummary.totalActiveValue) || 0);
+    monthlySeries.forEach((s, idx) => {
+      if (idx === liveIdx) {
+        s.netWorth = totalEquityCurrent;
+        s.netWorthInvest = liveNetWorthInvest;
+        s.netWorthCashEmergency = liveNetWorthCashEmergency;
+        s.netWorthGoals = liveNetWorthGoals;
+      } else {
+        const nwTotal = Math.round(Number(s.equity != null ? s.equity : s.cumulative) || 0);
+        const nwInvest = Math.max(0, Math.round(Number(s.portfolioEquity != null ? s.portfolioEquity : s.cumulativePortfolioInvestModal) || 0));
+        const nwGoals = Math.max(0, Math.round(Number(s.cumulativeGoals) || 0));
+        s.netWorth = nwTotal;
+        s.netWorthInvest = nwInvest;
+        s.netWorthGoals = nwGoals;
+        s.netWorthCashEmergency = Math.round(nwTotal - nwInvest - nwGoals);
+      }
+    });
+
     const avgInvestRate = totalIncomeAll > 0 ? totalInvestedAll / totalIncomeAll : 0;
     const avgSaveRate = totalIncomeAll > 0 ? monthlyAccumulated / totalIncomeAll : 0;
     return {
@@ -3366,6 +3398,7 @@
 
   const chartGeomCache = {
     growth: null,
+    netWorth: null,
     sim: null,
     analytics: null
   };
@@ -3377,7 +3410,7 @@
     }
 
     const n = series.length;
-    const W = getChartWidth('view-overview');
+    const W = getChartWidth('view-analytics');
     const isWide = W >= 680;
     const H = isWide ? 216 : 198;
     const padL = isWide ? 60 : 52;
@@ -3552,6 +3585,203 @@
             <rect class="chart-hit chart-hit-emerald" data-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
               width="${slot.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
               <title>${escapeHtml(chartAxisLabel(p, true))} — Equity ${escapeHtml(maskOverviewMoney(formatRp(p.equity)))} | Modal ${escapeHtml(maskOverviewMoney(formatRp(p.modal)))} | PnL ${escapeHtml(pnlNom)} (${escapeHtml(pnlPct)}) | Setoran ${escapeHtml(maskOverviewMoney(formatRp(p.depositVal)))}</title>
+            </rect>
+          `;
+        }).join('')}
+      </svg>
+    `;
+  }
+
+  function computeNetWorthDeltaInfo(series, idx) {
+    const list = Array.isArray(series) ? series : [];
+    const cur = list[idx];
+    const prev = idx > 0 ? list[idx - 1] : null;
+    if (!cur || !prev) {
+      return {
+        hasPrev: false,
+        delta: 0,
+        pct: null,
+        toneClass: 'is-neutral',
+        text: 'Bulan pertama tercatat'
+      };
+    }
+    const currVal = Math.round(Number(cur.netWorth != null ? cur.netWorth : cur.equity) || 0);
+    const prevVal = Math.round(Number(prev.netWorth != null ? prev.netWorth : prev.equity) || 0);
+    const delta = currVal - prevVal;
+    const isNegative = delta < 0;
+    const isPositive = delta > 0;
+    const sign = isNegative ? '-' : '+';
+    const nomText = state.hideBalance
+      ? `${delta === 0 ? '' : sign}Rp •••••••`
+      : (delta === 0 ? 'Rp 0' : `${sign}Rp ${Math.abs(delta).toLocaleString('id-ID')}`);
+    let text = nomText;
+    let pct = null;
+    if (prevVal > 0) {
+      pct = (delta / prevVal) * 100;
+      if (Number.isFinite(pct)) {
+        const pctStr = Math.abs(pct).toLocaleString('id-ID', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        });
+        text = `${nomText} / ${delta === 0 ? '' : sign}${pctStr}%`;
+      }
+    } else if (prevVal === 0 && delta === 0) {
+      pct = 0;
+      text = `${nomText} / 0,00%`;
+    }
+    const toneClass = isNegative ? 'is-loss' : (isPositive ? 'is-emerald' : 'is-neutral');
+    return {
+      hasPrev: true,
+      delta,
+      pct,
+      toneClass,
+      text
+    };
+  }
+
+  function renderNetWorthChartSVG(series, selectedIdx) {
+    if (!series.length) {
+      chartGeomCache.netWorth = null;
+      return '<div class="empty-state">Belum ada data bulan.</div>';
+    }
+
+    const n = series.length;
+    const W = getChartWidth('view-overview');
+    const isWide = W >= 680;
+    const H = isWide ? 208 : 190;
+    const padL = isWide ? 60 : 52;
+    const padR = 24;
+    const padT = 14;
+    const padB = 30;
+    const plotW = Math.max(120, W - padL - padR);
+    const plotH = H - padT - padB;
+
+    const maxVal = Math.max(1000000, ...series.map((d) => {
+      const nw = Number(d.netWorth != null ? d.netWorth : (d.equity != null ? d.equity : d.cumulative)) || 0;
+      return Math.max(0, nw);
+    }));
+    const { yMax, ticks } = niceScale(maxVal * 1.08, 4);
+
+    const slot = plotW / n;
+    const getX = (i) => padL + slot * i + slot / 2;
+    const getY = (val) => padT + plotH - (Math.max(0, val) / yMax) * plotH;
+    const baseY = padT + plotH;
+
+    const points = series.map((d, i) => {
+      const nw = Math.round(Number(d.netWorth != null ? d.netWorth : (d.equity != null ? d.equity : d.cumulative)) || 0);
+      const nwInvest = Math.round(Number(d.netWorthInvest != null ? d.netWorthInvest : d.portfolioEquity) || 0);
+      const nwGoals = Math.round(Number(d.netWorthGoals != null ? d.netWorthGoals : d.cumulativeGoals) || 0);
+      const nwCashEm = d.netWorthCashEmergency != null
+        ? Math.round(Number(d.netWorthCashEmergency) || 0)
+        : Math.round(nw - nwInvest - nwGoals);
+      return {
+        ...d,
+        i,
+        netWorth: nw,
+        netWorthInvest: nwInvest,
+        netWorthCashEmergency: nwCashEm,
+        netWorthGoals: nwGoals,
+        x: getX(i),
+        y: getY(nw)
+      };
+    });
+
+    const linePath = buildMonotonePath(points, 'y');
+    const areaPath = points.length > 1
+      ? `${linePath} L ${points[n - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
+      : '';
+
+    const plan = computeLabelPlan(n, slot, isWide, true);
+    const safeIdx = (selectedIdx != null && selectedIdx >= 0 && selectedIdx < n) ? selectedIdx : n - 1;
+    const sel = points[safeIdx] || points[n - 1];
+    const colHalfW = Math.min(slot * 0.44, 22);
+    const scrubLeft = points[0].x;
+    const scrubWidth = n > 1 ? Math.max(1, points[n - 1].x - points[0].x) : plotW;
+
+    chartGeomCache.netWorth = {
+      points,
+      colHalfW,
+      activeIdx: safeIdx
+    };
+
+    return `
+      <svg class="chart-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"
+        data-scrub-vbw="${W}" data-scrub-left="${scrubLeft.toFixed(2)}" data-scrub-width="${scrubWidth.toFixed(2)}" data-scrub-count="${n}"
+        role="img" aria-label="Grafik Pertumbuhan Kekayaan Bersih">
+        <defs>
+          <linearGradient id="areaNetWorthGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#2563EB" stop-opacity="0.20"/>
+            <stop offset="68%" stop-color="#2563EB" stop-opacity="0.05"/>
+            <stop offset="100%" stop-color="#2563EB" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Minimalist Gridlines & Y Labels -->
+        ${ticks.map((t) => {
+          const y = getY(t);
+          return `
+            <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
+              stroke="${t === 0 ? '#E2E8F0' : '#F1F5F9'}" stroke-width="1"/>
+            <text x="${padL - 10}" y="${(y + 3.5).toFixed(1)}" text-anchor="end"
+              fill="#94A3B8" font-size="10.5" font-weight="500">${escapeHtml(state.hideBalance ? '••••' : formatRpCompact(t))}</text>
+          `;
+        }).join('')}
+
+        <!-- Active Column Guide -->
+        ${sel ? `
+          <rect data-role="nw-active-col" x="${(sel.x - colHalfW).toFixed(1)}" y="${padT}"
+            width="${(colHalfW * 2).toFixed(1)}" height="${plotH.toFixed(1)}"
+            rx="6" fill="#EFF6FF" fill-opacity="0.78"/>
+          <line data-role="nw-active-line" x1="${sel.x.toFixed(1)}" y1="${padT}" x2="${sel.x.toFixed(1)}" y2="${baseY.toFixed(1)}"
+            stroke="#93C5FD" stroke-width="1" stroke-dasharray="3 3"/>
+        ` : ''}
+
+        <!-- Clean Gradient Area Fill (Total Aset) -->
+        ${areaPath ? `<path d="${areaPath}" fill="url(#areaNetWorthGrad)"/>` : ''}
+
+        <!-- Single Primary Trend Curve: Total Aset -->
+        ${points.length > 1
+          ? `<path d="${linePath}" fill="none" stroke="#2563EB" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`
+          : ''}
+
+        <!-- Data Nodes -->
+        ${points.map((p) => {
+          if (!plan.isShown(p.i)) return '';
+          return `
+            <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.3"
+              fill="#FFFFFF" stroke="#2563EB" stroke-width="2"/>
+          `;
+        }).join('')}
+
+        <!-- Active Point Indicator Node -->
+        ${sel ? `
+          <g data-role="nw-active-nodes">
+            <circle data-role="nw-active-halo" cx="${sel.x.toFixed(1)}" cy="${sel.y.toFixed(1)}" r="8.5"
+              fill="#2563EB" fill-opacity="0.16"/>
+            <circle data-role="nw-active-dot" cx="${sel.x.toFixed(1)}" cy="${sel.y.toFixed(1)}" r="4.6"
+              fill="#2563EB" stroke="#FFFFFF" stroke-width="2"/>
+          </g>
+        ` : ''}
+
+        <!-- Adaptive X-Axis Ticks & Labels -->
+        ${points.map((p) => {
+          if (!plan.isShown(p.i)) return '';
+          const isSel = p.i === safeIdx;
+          return `
+            <line data-nw-tick-idx="${p.i}" x1="${p.x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${p.x.toFixed(1)}" y2="${(baseY + 4).toFixed(1)}"
+              stroke="${isSel ? '#2563EB' : '#CBD5E1'}" stroke-width="1"/>
+            <text data-nw-label-idx="${p.i}" x="${p.x.toFixed(1)}" y="${H - 8}" text-anchor="middle"
+              fill="${isSel ? '#1D4ED8' : '#64748B'}" font-size="11" font-weight="${isSel ? '700' : '500'}">${escapeHtml(plan.text(p))}</text>
+          `;
+        }).join('')}
+
+        <!-- Interactive Full-Height Hit Columns -->
+        ${points.map((p) => {
+          const deltaInfo = computeNetWorthDeltaInfo(points, p.i);
+          return `
+            <rect class="chart-hit chart-hit-networth" data-networth-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
+              width="${slot.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
+              <title>${escapeHtml(chartAxisLabel(p, true))} — Total Aset ${escapeHtml(maskOverviewMoney(formatRp(p.netWorth)))} (${escapeHtml(deltaInfo.text)}) | Investasi ${escapeHtml(maskOverviewMoney(formatRpCompact(p.netWorthInvest)))} • Kas &amp; Darurat ${escapeHtml(maskOverviewMoney(formatRpCompact(p.netWorthCashEmergency)))} • Target ${escapeHtml(maskOverviewMoney(formatRpCompact(p.netWorthGoals)))}</title>
             </rect>
           `;
         }).join('')}
@@ -4210,6 +4440,131 @@
     if (eqDot) {
       eqDot.setAttribute('cx', selX);
       eqDot.setAttribute('cy', sel.yEquity.toFixed(1));
+    }
+
+    cache.activeIdx = idx;
+  }
+
+  function renderNetWorthReadoutHtml(series, idx) {
+    const list = Array.isArray(series) ? series : [];
+    const pt = list[idx];
+    if (!pt) return '';
+    const nwVal = Math.round(Number(pt.netWorth != null ? pt.netWorth : (pt.equity != null ? pt.equity : pt.cumulative)) || 0);
+    const nwInvest = Math.round(Number(pt.netWorthInvest != null ? pt.netWorthInvest : pt.portfolioEquity) || 0);
+    const nwGoals = Math.round(Number(pt.netWorthGoals != null ? pt.netWorthGoals : pt.cumulativeGoals) || 0);
+    const nwCashEm = pt.netWorthCashEmergency != null
+      ? Math.round(Number(pt.netWorthCashEmergency) || 0)
+      : Math.round(nwVal - nwInvest - nwGoals);
+    const deltaInfo = computeNetWorthDeltaInfo(list, idx);
+    return `
+      <div class="nw-readout-top">
+        <div class="chart-readout-left">
+          <span class="chart-readout-dot"></span>
+          <span class="chart-readout-month" data-ro="nw-month">${escapeHtml(chartAxisLabel(pt, true))}</span>
+        </div>
+        <div class="nw-readout-main tabular">
+          <strong class="nw-readout-total" data-ro="nw-total">${escapeHtml(maskOverviewMoney(formatRp(nwVal)))}</strong>
+          <span class="nw-readout-delta ${deltaInfo.toneClass}" data-ro="nw-delta">${escapeHtml(deltaInfo.text)}</span>
+        </div>
+      </div>
+      <div class="nw-readout-breakdown tabular" data-ro="nw-breakdown">
+        <span>Investasi <strong data-ro="nw-invest">${escapeHtml(maskOverviewMoney(formatRpCompact(nwInvest)))}</strong></span>
+        <span class="nw-bd-dot" aria-hidden="true">•</span>
+        <span>Kas &amp; Darurat <strong data-ro="nw-cashem">${escapeHtml(maskOverviewMoney(formatRpCompact(nwCashEm)))}</strong></span>
+        <span class="nw-bd-dot" aria-hidden="true">•</span>
+        <span>Target <strong data-ro="nw-goals">${escapeHtml(maskOverviewMoney(formatRpCompact(nwGoals)))}</strong></span>
+      </div>
+    `;
+  }
+
+  function updateNetWorthReadoutInPlace(elReadout, series, idx) {
+    if (!elReadout || !Array.isArray(series) || !series[idx]) return;
+    const elMonth = elReadout.querySelector('[data-ro="nw-month"]');
+    if (!elMonth) {
+      elReadout.innerHTML = renderNetWorthReadoutHtml(series, idx);
+      return;
+    }
+    const pt = series[idx];
+    const nwVal = Math.round(Number(pt.netWorth != null ? pt.netWorth : (pt.equity != null ? pt.equity : pt.cumulative)) || 0);
+    const nwInvest = Math.round(Number(pt.netWorthInvest != null ? pt.netWorthInvest : pt.portfolioEquity) || 0);
+    const nwGoals = Math.round(Number(pt.netWorthGoals != null ? pt.netWorthGoals : pt.cumulativeGoals) || 0);
+    const nwCashEm = pt.netWorthCashEmergency != null
+      ? Math.round(Number(pt.netWorthCashEmergency) || 0)
+      : Math.round(nwVal - nwInvest - nwGoals);
+    const deltaInfo = computeNetWorthDeltaInfo(series, idx);
+
+    elMonth.textContent = chartAxisLabel(pt, true);
+    const elTotal = elReadout.querySelector('[data-ro="nw-total"]');
+    const elDelta = elReadout.querySelector('[data-ro="nw-delta"]');
+    const elInv = elReadout.querySelector('[data-ro="nw-invest"]');
+    const elCashEm = elReadout.querySelector('[data-ro="nw-cashem"]');
+    const elGoals = elReadout.querySelector('[data-ro="nw-goals"]');
+    if (elTotal) elTotal.textContent = maskOverviewMoney(formatRp(nwVal));
+    if (elDelta) {
+      elDelta.textContent = deltaInfo.text;
+      elDelta.className = `nw-readout-delta ${deltaInfo.toneClass}`;
+    }
+    if (elInv) elInv.textContent = maskOverviewMoney(formatRpCompact(nwInvest));
+    if (elCashEm) elCashEm.textContent = maskOverviewMoney(formatRpCompact(nwCashEm));
+    if (elGoals) elGoals.textContent = maskOverviewMoney(formatRpCompact(nwGoals));
+  }
+
+  function updateNetWorthChartDOM(summary) {
+    const series = (summary && summary.monthlySeries) || [];
+    if (!series.length) return;
+    const idx = Math.max(0, Math.min(series.length - 1, Number(state.selectedNetWorthChartIdx) || 0));
+    state.selectedNetWorthChartIdx = idx;
+    const elReadout = document.getElementById('networth-chart-readout');
+    const elWrap = document.getElementById('networth-chart-wrap');
+    updateNetWorthReadoutInPlace(elReadout, series, idx);
+
+    if (!elWrap) return;
+    const svg = elWrap.querySelector('svg.chart-svg');
+    const cache = chartGeomCache.netWorth;
+    if (!svg || !cache || !cache.points || cache.points.length !== series.length) {
+      elWrap.innerHTML = renderNetWorthChartSVG(series, idx);
+      return;
+    }
+
+    const prevIdx = cache.activeIdx;
+    const sel = cache.points[idx];
+    if (!sel) return;
+    const selX = sel.x.toFixed(1);
+
+    const activeCol = svg.querySelector('[data-role="nw-active-col"]');
+    if (activeCol) activeCol.setAttribute('x', (sel.x - cache.colHalfW).toFixed(1));
+    const activeLine = svg.querySelector('[data-role="nw-active-line"]');
+    if (activeLine) {
+      activeLine.setAttribute('x1', selX);
+      activeLine.setAttribute('x2', selX);
+    }
+
+    if (prevIdx !== idx) {
+      const prevTick = svg.querySelector(`[data-nw-tick-idx="${prevIdx}"]`);
+      if (prevTick) prevTick.setAttribute('stroke', '#CBD5E1');
+      const prevLbl = svg.querySelector(`[data-nw-label-idx="${prevIdx}"]`);
+      if (prevLbl) {
+        prevLbl.setAttribute('fill', '#64748B');
+        prevLbl.setAttribute('font-weight', '500');
+      }
+    }
+    const nextTick = svg.querySelector(`[data-nw-tick-idx="${idx}"]`);
+    if (nextTick) nextTick.setAttribute('stroke', '#2563EB');
+    const nextLbl = svg.querySelector(`[data-nw-label-idx="${idx}"]`);
+    if (nextLbl) {
+      nextLbl.setAttribute('fill', '#1D4ED8');
+      nextLbl.setAttribute('font-weight', '700');
+    }
+
+    const halo = svg.querySelector('[data-role="nw-active-halo"]');
+    if (halo) {
+      halo.setAttribute('cx', selX);
+      halo.setAttribute('cy', sel.y.toFixed(1));
+    }
+    const dot = svg.querySelector('[data-role="nw-active-dot"]');
+    if (dot) {
+      dot.setAttribute('cx', selX);
+      dot.setAttribute('cy', sel.y.toFixed(1));
     }
 
     cache.activeIdx = idx;
@@ -4875,10 +5230,10 @@
     const summary = computePortfolioSummary();
     const currentDaily = computeCurrentMonthDailyExpenses();
     const series = summary.monthlySeries;
-    if (state.selectedChartIdx == null || state.selectedChartIdx >= series.length) {
-      state.selectedChartIdx = Math.max(0, series.length - 1);
+    if (state.selectedNetWorthChartIdx == null || state.selectedNetWorthChartIdx >= series.length) {
+      state.selectedNetWorthChartIdx = Math.max(0, series.length - 1);
     }
-    const activePoint = series[state.selectedChartIdx];
+    const activeNetWorthPoint = series[state.selectedNetWorthChartIdx];
     const lastSeries = series[series.length - 1];
 
     const fxPillText = state.fx.rate
@@ -5211,43 +5566,53 @@
           })()}
         </section>
 
-        <!-- Growth Combo Chart (Total Equity vs Akumulasi Modal + Setoran Bulanan) -->
-        <section class="card chart-card">
+        <!-- Minimalist Net Worth Growth Chart (Total Aset) -->
+        <section class="card chart-card" aria-label="Grafik Pertumbuhan Kekayaan Bersih">
           <div class="chart-header">
             <h2 class="section-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
-              Grafik Perkembangan Portofolio Investasi
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+              Grafik Pertumbuhan Kekayaan Bersih
             </h2>
             <div class="chart-legend">
               ${(() => {
                 const st = getChartStepForView('view-overview', series.length);
                 return st > 1 ? `<span class="chart-step-chip">Interval ${st} bln</span>` : '';
               })()}
-              <span class="legend-item"><span class="legend-line-solid is-emerald"></span>Total Equity</span>
-              <span class="legend-item"><span class="legend-line-dashed is-gray"></span>Akumulasi Modal</span>
-              <span class="legend-item"><span class="legend-bar is-emerald-soft"></span>Setoran Bulanan</span>
+              <span class="legend-item"><span class="legend-line-solid is-blue"></span>Total Aset</span>
             </div>
           </div>
 
-          ${activePoint ? `
-            <div id="growth-chart-readout" class="chart-readout is-emerald">
-              ${renderGrowthReadoutHtml(activePoint)}
+          ${activeNetWorthPoint ? `
+            <div id="networth-chart-readout" class="chart-readout is-networth">
+              ${renderNetWorthReadoutHtml(series, state.selectedNetWorthChartIdx)}
             </div>
           ` : ''}
 
-          <div id="growth-chart-wrap" class="chart-wrap is-scrubbable">
-            ${renderGrowthChartSVG(series, state.selectedChartIdx)}
+          <div id="networth-chart-wrap" class="chart-wrap is-scrubbable">
+            ${renderNetWorthChartSVG(series, state.selectedNetWorthChartIdx)}
           </div>
         </section>
       </div>
     `;
 
-    bindChartScrub(document.getElementById('growth-chart-wrap'), (idx) => {
-      if (idx === state.selectedChartIdx) return false;
-      state.selectedChartIdx = idx;
-      updateGrowthChartDOM(summary);
+    const nwWrap = document.getElementById('networth-chart-wrap');
+    bindChartScrub(nwWrap, (idx) => {
+      if (idx === state.selectedNetWorthChartIdx) return false;
+      state.selectedNetWorthChartIdx = idx;
+      updateNetWorthChartDOM(summary);
       return true;
     });
+    if (nwWrap) {
+      nwWrap.addEventListener('pointermove', (e) => {
+        if (e.pointerType !== 'mouse' || e.buttons !== 0) return;
+        const hit = e.target && e.target.closest ? e.target.closest('[data-networth-chart-idx]') : null;
+        if (!hit) return;
+        const idx = Number(hit.dataset.networthChartIdx);
+        if (!Number.isInteger(idx) || idx === state.selectedNetWorthChartIdx) return;
+        state.selectedNetWorthChartIdx = idx;
+        updateNetWorthChartDOM(summary);
+      });
+    }
   }
 
   function renderDailyExpensesCard(month, met) {
@@ -7195,7 +7560,46 @@
         `}
       </section>
 
+      ${renderPortfolioGrowthCard(summary)}
+
       ${renderCompoundingSimulationCard(summary)}
+    `;
+  }
+
+  function renderPortfolioGrowthCard(summary) {
+    const series = (summary && Array.isArray(summary.monthlySeries)) ? summary.monthlySeries : [];
+    if (state.selectedChartIdx == null || state.selectedChartIdx >= series.length) {
+      state.selectedChartIdx = Math.max(0, series.length - 1);
+    }
+    const activePoint = series[state.selectedChartIdx];
+    const step = getChartStepForView('view-analytics', series.length);
+
+    return `
+      <!-- Portfolio Investment Growth Combo Chart (Total Equity vs Akumulasi Modal + Setoran Bulanan) -->
+      <section class="card chart-card" aria-label="Grafik Perkembangan Portofolio Investasi">
+        <div class="chart-header">
+          <h2 class="section-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+            Grafik Perkembangan Portofolio Investasi
+          </h2>
+          <div class="chart-legend">
+            ${step > 1 ? `<span class="chart-step-chip">Interval ${step} bln</span>` : ''}
+            <span class="legend-item"><span class="legend-line-solid is-emerald"></span>Total Equity</span>
+            <span class="legend-item"><span class="legend-line-dashed is-gray"></span>Akumulasi Modal</span>
+            <span class="legend-item"><span class="legend-bar is-emerald-soft"></span>Setoran Bulanan</span>
+          </div>
+        </div>
+
+        ${activePoint ? `
+          <div id="growth-chart-readout" class="chart-readout is-emerald">
+            ${renderGrowthReadoutHtml(activePoint)}
+          </div>
+        ` : ''}
+
+        <div id="growth-chart-wrap" class="chart-wrap is-scrubbable">
+          ${renderGrowthChartSVG(series, state.selectedChartIdx)}
+        </div>
+      </section>
     `;
   }
 
@@ -7365,6 +7769,15 @@
         });
       }
     } else {
+      const growthChartWrap = document.getElementById('growth-chart-wrap');
+      if (growthChartWrap) {
+        bindChartScrub(growthChartWrap, (idx) => {
+          if (idx === state.selectedChartIdx) return false;
+          state.selectedChartIdx = idx;
+          updateGrowthChartDOM(summary);
+          return true;
+        });
+      }
       bindSimulationControls(summary);
       const simChartWrap = document.getElementById('sim-chart-wrap');
       if (simChartWrap) {
@@ -10372,6 +10785,14 @@
         return;
       }
 
+      // Net Worth chart point selection (Home)
+      const nwChartHit = e.target.closest('[data-networth-chart-idx]');
+      if (nwChartHit) {
+        state.selectedNetWorthChartIdx = Number(nwChartHit.dataset.networthChartIdx);
+        updateNetWorthChartDOM(computePortfolioSummary());
+        return;
+      }
+
       // Analytics comparison chart month selection
       const analyticsHit = e.target.closest('[data-analytics-chart-idx]');
       if (analyticsHit) {
@@ -10692,6 +11113,7 @@
           } catch (err) {}
           state.selectedMonthId = getDefaultCashflowTargetId();
           state.selectedChartIdx = state.months.length - 1;
+      state.selectedNetWorthChartIdx = state.months.length - 1;
           state.sim.customInitial = null;
           state.sim.customMonthly = null;
           state.sim.selectedYear = null;
@@ -10726,6 +11148,7 @@
           state.financialGoals = [];
           state.selectedMonthId = state.months[0].id;
           state.selectedChartIdx = state.months.length - 1;
+      state.selectedNetWorthChartIdx = state.months.length - 1;
           state.sim.customInitial = null;
           state.sim.customMonthly = null;
           state.sim.selectedYear = null;
