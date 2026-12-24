@@ -1979,6 +1979,7 @@
     const met = computeMonthMetrics(month);
     const rawMonthIncome = Math.round(met.totalIncome || 0);
     const monthIncome = Math.max(0, rawMonthIncome);
+    const monthDailyExpenses = Math.round(met.totalDailyExpenses || 0);
     const initialCash = Math.round(Number(state.initialAssets && state.initialAssets.cash) || 0);
 
     const targetMY = resolveMonthYear(month);
@@ -1986,12 +1987,15 @@
     const targetIdx = state.months.findIndex((m) => m.id === month.id);
 
     let prevMonthsNetCash = 0;
+    let hasLaterMonths = false;
     state.months.forEach((m, idx) => {
       if (!m || m.id === month.id) return;
       const my = resolveMonthYear(m);
       const ym = my.year * 100 + my.month;
       if (ym < targetYM || (ym === targetYM && targetIdx >= 0 && idx < targetIdx)) {
         prevMonthsNetCash += Math.round(computeMonthMetrics(m).netCash || 0);
+      } else {
+        hasLaterMonths = true;
       }
     });
 
@@ -2014,9 +2018,12 @@
     const isLocked = rawMonthIncome <= 0 && accumulatedPriorCash <= 0;
 
     return {
+      rawMonthIncome,
       monthIncome,
+      monthDailyExpenses,
       initialCash,
       prevMonthsNetCash,
+      hasLaterMonths,
       journalCashIn,
       accumulatedPriorCash,
       availablePriorCash,
@@ -7785,15 +7792,12 @@
     const isMonthlyAlloc = !isInitialAsset && section === 'allocations';
     const existing = itemId ? targetList.find((i) => i.id === itemId) : null;
 
-    let monthTotalIncome = 0;
-    let availablePriorCash = 0;
     let totalAvailableFunds = 0;
     let otherAllocTotal = 0;
     let maxAllocForItem = Infinity;
+    let allocLimitDetailText = '';
     if (isMonthlyAlloc) {
       const funds = computeMonthAvailableFunds(month);
-      monthTotalIncome = funds.monthIncome;
-      availablePriorCash = funds.availablePriorCash;
       totalAvailableFunds = funds.totalAvailableFunds;
       if (funds.isLocked && (!existing || (Number(existing.amount) || 0) <= 0)) {
         showToast('Isi Income bulan ini atau Saldo Kas terlebih dahulu sebelum mengisi Alokasi Dana');
@@ -7801,11 +7805,25 @@
       }
       otherAllocTotal = Math.round(
         (Array.isArray(month.allocations) ? month.allocations : []).reduce(
-          (s, it) => s + (existing && it.id === existing.id ? 0 : Math.max(0, Number(it.amount) || 0)),
+          (s, it) => s + (existing && it.id === existing.id ? 0 : (Number(it.amount) || 0)),
           0
         )
       );
-      maxAllocForItem = Math.max(0, totalAvailableFunds - otherAllocTotal);
+      const summary = computePortfolioSummary();
+      const homeSisaKas = Math.round(Number(summary.totalCashWithInitial) || 0);
+      const existingAmount = existing ? Math.round(Number(existing.amount) || 0) : 0;
+      const realCashMax = homeSisaKas + existingAmount;
+      const monthLevelMax = (funds.rawMonthIncome + funds.accumulatedPriorCash) - funds.monthDailyExpenses - otherAllocTotal;
+      const isCappedByMonthLevel = funds.hasLaterMonths && monthLevelMax < realCashMax;
+      maxAllocForItem = Math.max(0, isCappedByMonthLevel ? monthLevelMax : realCashMax);
+
+      if (isCappedByMonthLevel) {
+        allocLimitDetailText = '(Income + Saldo Kas − Pengeluaran & Alokasi lain)';
+      } else if (existing && existingAmount > 0) {
+        allocLimitDetailText = `(Sisa Kas ${formatRp(homeSisaKas)} + pos ini ${formatRp(existingAmount)})`;
+      } else {
+        allocLimitDetailText = '(Sesuai Sisa Kas tersedia)';
+      }
     }
 
     const title = isInitialAsset
@@ -7884,7 +7902,7 @@
           ${isMonthlyAlloc ? `
             <div class="alloc-limit-hint tabular">
               Maks. alokasi: <strong>${escapeHtml(formatRp(maxAllocForItem))}</strong>
-              <span>(Income ${escapeHtml(formatRp(monthTotalIncome))} + Saldo Kas ${escapeHtml(formatRp(availablePriorCash))})</span>
+              <span>${escapeHtml(allocLimitDetailText)}</span>
             </div>
           ` : ''}
           <div class="quick-chips">
