@@ -7657,8 +7657,8 @@ button, input, select {
 
 /* Risk Profile & Currency Exposure Stacked Bar */
 .risk-profile-box {
-  margin-top: 16px;
-  padding-top: 14px;
+  margin-top: 12px;
+  padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -7667,7 +7667,7 @@ button, input, select {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .risk-profile-title {
@@ -7681,14 +7681,14 @@ button, input, select {
   font-weight: 800;
   color: var(--blue-dark);
   background: var(--bg-blue-wash);
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: var(--radius-full);
 }
 
 .stacked-bar-track {
   display: flex;
   width: 100%;
-  height: 12px;
+  height: 10px;
   border-radius: var(--radius-full);
   overflow: hidden;
   background: #E2E8F0;
@@ -7718,49 +7718,59 @@ button, input, select {
 
 .stacked-legend-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  margin-top: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .stacked-legend-card {
   background: #F8FAFC;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 10px 12px;
+  padding: 8px 10px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
 }
 
 .stacked-legend-top {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
+}
+
+.stacked-legend-top .legend-dot {
+  flex-shrink: 0;
 }
 
 .stacked-legend-lbl {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  color: var(--ink-primary);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .stacked-legend-pct {
   margin-left: auto;
-  font-size: 13px;
+  font-size: 11.5px;
   font-weight: 800;
   color: var(--blue-dark);
+  flex-shrink: 0;
 }
 
 .stacked-legend-amt {
   margin-top: 4px;
-  font-size: 13.5px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 800;
   color: var(--ink-primary);
-}
-
-.stacked-legend-hint {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--ink-muted);
-  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Asset Performance (Best & Worst) */
@@ -7873,36 +7883,36 @@ button, input, select {
   color: var(--danger);
 }
 
-/* Realized P/L & Dividend / Yield Summary */
-.realized-hero-box {
-  background: linear-gradient(135deg, #EFF6FF 0%, #F8FAFC 100%);
-  border: 1px solid var(--border-blue);
-  border-radius: var(--radius-md);
-  padding: 14px;
+/* Realized P/L & Dividend / Yield Summary (Compact) */
+.realized-compact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin-bottom: 10px;
 }
 
-.realized-hero-lbl {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--ink-tertiary);
+.realized-compact-head .section-title {
+  margin: 0;
+  min-width: 0;
 }
 
-.realized-hero-val {
-  margin-top: 4px;
-  font-size: 22px;
+.realized-compact-total {
+  font-size: 15px;
   font-weight: 800;
   color: var(--ink-primary);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.realized-hero-val.is-pos,
+.realized-compact-total.is-pos,
 .realized-sub-val.is-pos,
 .realized-breakdown-vals strong.is-pos {
   color: var(--success);
 }
 
-.realized-hero-val.is-neg,
+.realized-compact-total.is-neg,
 .realized-sub-val.is-neg,
 .realized-breakdown-vals strong.is-neg {
   color: var(--danger);
@@ -7911,47 +7921,49 @@ button, input, select {
 .realized-sub-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 8px;
 }
 
 .realized-sub-card {
   background: #F8FAFC;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 11px 12px;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  min-width: 0;
 }
 
 .realized-sub-lbl {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--ink-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .realized-sub-val {
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 800;
   color: var(--ink-primary);
-}
-
-.realized-sub-hint {
-  font-size: 11px;
-  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .realized-breakdown {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 .realized-breakdown-title {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--ink-tertiary);
   text-transform: uppercase;
@@ -7963,7 +7975,7 @@ button, input, select {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .realized-breakdown-name {
@@ -7972,12 +7984,6 @@ button, input, select {
   gap: 7px;
   font-weight: 600;
   color: var(--ink-primary);
-}
-
-.realized-empty-hint {
-  margin: 10px 0 0;
-  font-size: 12px;
-  color: var(--ink-muted);
 }
 
 /* Target Edit Modal Helpers */
@@ -8040,8 +8046,9 @@ button, input, select {
     flex: 0 0 184px;
   }
 
-  .stacked-legend-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .stacked-legend-grid,
+  .realized-sub-grid {
+    gap: 10px;
   }
 }
 

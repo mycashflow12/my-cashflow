@@ -7413,7 +7413,6 @@
                 <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(aggrRatio))}</strong>
               </div>
               <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(aggressiveTotal)))}</div>
-              <div class="stacked-legend-hint">Saham ID, US Stock, US ETF, BTC</div>
             </div>
             <div class="stacked-legend-card">
               <div class="stacked-legend-top">
@@ -7422,7 +7421,6 @@
                 <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(defRatio))}</strong>
               </div>
               <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(defensiveTotal)))}</div>
-              <div class="stacked-legend-hint">RDPU, Bonds, Gold</div>
             </div>
           </div>
         </div>
@@ -7448,7 +7446,6 @@
                 <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(idrRatio))}</strong>
               </div>
               <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(idrTotal)))}</div>
-              <div class="stacked-legend-hint">Saham ID, RDPU, Bonds, Gold, Dana Darurat, Sisa Kas</div>
             </div>
             <div class="stacked-legend-card">
               <div class="stacked-legend-top">
@@ -7457,7 +7454,6 @@
                 <strong class="stacked-legend-pct tabular">${escapeHtml(formatPct(usdRatio))}</strong>
               </div>
               <div class="stacked-legend-amt tabular">${escapeHtml(maskAnalyticsMoney(formatRp(usdGlobalTotal)))}</div>
-              <div class="stacked-legend-hint">USD Cash, US Stock, US ETF, BTC</div>
             </div>
           </div>
         ` : `
@@ -7509,16 +7505,12 @@
         `}
       </section>
 
-      <section class="card">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title">Total Realized P/L &amp; Dividen/Yield</h2>
-            <p class="analytics-card-sub">Akumulasi keuntungan terealisasi, dividen &amp; bunga seluruh instrumen</p>
-          </div>
-        </div>
-        <div class="realized-hero-box">
-          <div class="realized-hero-lbl">Total Terealisasi &amp; Pendapatan Pasif</div>
-          <div class="realized-hero-val tabular ${combinedRealizedDivIdr > 0 ? 'is-pos' : (combinedRealizedDivIdr < 0 ? 'is-neg' : '')}">
+      ${renderPortfolioGrowthCard(summary)}
+
+      <section class="card realized-compact-card">
+        <div class="realized-compact-head">
+          <h2 class="section-title">Realized P/L &amp; Dividen</h2>
+          <div class="realized-compact-total tabular ${combinedRealizedDivIdr > 0 ? 'is-pos' : (combinedRealizedDivIdr < 0 ? 'is-neg' : '')}">
             ${escapeHtml(formatSignedMoney(combinedRealizedDivIdr))}
           </div>
         </div>
@@ -7528,14 +7520,12 @@
             <strong class="realized-sub-val tabular ${realizedPlIdr > 0 ? 'is-pos' : (realizedPlIdr < 0 ? 'is-neg' : '')}">
               ${escapeHtml(formatSignedMoney(realizedPlIdr))}
             </strong>
-            <span class="realized-sub-hint">Dari transaksi jual aset</span>
           </div>
           <div class="realized-sub-card">
-            <span class="realized-sub-lbl">Dividen / Kupon / Yield</span>
+            <span class="realized-sub-lbl">Dividen / Yield</span>
             <strong class="realized-sub-val tabular ${dividendIdr > 0 ? 'is-pos' : ''}">
               ${escapeHtml(formatSignedMoney(dividendIdr))}
             </strong>
-            <span class="realized-sub-hint">Dividen, kupon &amp; bunga</span>
           </div>
         </div>
         ${incomeBreakdown.length > 0 ? `
@@ -7556,14 +7546,8 @@
               `;
             }).join('')}
           </div>
-        ` : `
-          <p class="realized-empty-hint">
-            Belum ada transaksi jual terealisasi atau pencatatan dividen/yield di Jurnal Aset.
-          </p>
-        `}
+        ` : ''}
       </section>
-
-      ${renderPortfolioGrowthCard(summary)}
 
       ${renderCompoundingSimulationCard(summary)}
     `;
