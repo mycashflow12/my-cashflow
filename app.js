@@ -4729,17 +4729,23 @@
     cache.activeIdx = idx;
   }
 
+  function renderSimReadoutPlaceholderHtml() {
+    return '<span class="sim-tooltip-placeholder">Sentuh atau geser grafik untuk melihat rincian per tahun</span>';
+  }
+
   function renderSimReadoutHtml(pt) {
-    if (!pt) return '';
+    if (!pt) return renderSimReadoutPlaceholderHtml();
     return `
-      <div class="sim-tooltip-head">
-        <span class="chart-readout-dot is-emerald"></span>
-        <span class="chart-readout-month" data-ro="year">Thn ${pt.year}</span>
+      <div class="sim-tooltip-row sim-tooltip-row-top">
+        <div class="sim-tooltip-head">
+          <span class="chart-readout-dot is-emerald"></span>
+          <span class="chart-readout-month" data-ro="year">Thn ${pt.year}</span>
+        </div>
+        <span class="sim-tooltip-item tabular"><span class="chart-metric-lbl">Aset</span><strong class="is-emerald-deep" data-ro="asset">${escapeHtml(maskSimMoney(formatSimRp(pt.asset)))}</strong></span>
       </div>
-      <div class="sim-tooltip-metrics tabular">
+      <div class="sim-tooltip-row sim-tooltip-row-bottom tabular">
         <span class="sim-tooltip-item"><span class="chart-metric-lbl">Modal</span><strong class="is-blue-slate" data-ro="principal">${escapeHtml(maskSimMoney(formatSimRp(pt.principal)))}</strong></span>
         <span class="sim-tooltip-item"><span class="chart-metric-lbl">Profit</span><strong class="is-emerald" data-ro="profit">${escapeHtml(maskSimMoney('+' + formatSimRp(pt.profit)))}</strong></span>
-        <span class="sim-tooltip-item"><span class="chart-metric-lbl">Aset</span><strong class="is-emerald-deep" data-ro="asset">${escapeHtml(maskSimMoney(formatSimRp(pt.asset)))}</strong></span>
       </div>
     `;
   }
@@ -4748,7 +4754,12 @@
     if (!elReadout) return;
     const visible = Boolean(state.sim.isInspecting && pt);
     elReadout.classList.toggle('is-visible', visible);
-    if (!visible) return;
+    if (!visible) {
+      if (!elReadout.querySelector('.sim-tooltip-placeholder')) {
+        elReadout.innerHTML = renderSimReadoutPlaceholderHtml();
+      }
+      return;
+    }
     const elYear = elReadout.querySelector('[data-ro="year"]');
     if (!elYear) {
       elReadout.innerHTML = renderSimReadoutHtml(pt);
@@ -7804,7 +7815,7 @@
           </div>
 
           <div id="sim-chart-readout" class="sim-chart-tooltip${state.sim.isInspecting ? ' is-visible' : ''}" aria-live="polite">
-            ${state.sim.isInspecting ? renderSimReadoutHtml(activeSimPt) : ''}
+            ${state.sim.isInspecting ? renderSimReadoutHtml(activeSimPt) : renderSimReadoutPlaceholderHtml()}
           </div>
 
           <div id="sim-chart-wrap" class="chart-wrap is-scrubbable">
