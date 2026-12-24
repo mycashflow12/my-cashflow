@@ -1,4 +1,4 @@
-const CACHE_NAME = 'growflow-pwa-v135';
+const CACHE_NAME = 'growflow-pwa-v136';
 const ASSETS = [
   './',
   './index.html',

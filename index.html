@@ -22,8 +22,9 @@
       try {
         var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
         var isReload = nav ? nav.type === 'reload' : (performance.navigation && performance.navigation.type === 1);
-        var isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
-        if (isStandalone || isReload || sessionStorage.getItem('my_cashflow_splash_shown') === '1') {
+        var isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+        var isMobileStandalone = isMobile && ((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true);
+        if (isMobileStandalone || isReload || sessionStorage.getItem('my_cashflow_splash_shown') === '1') {
           document.documentElement.classList.add('no-splash');
         } else {
           sessionStorage.setItem('my_cashflow_splash_shown', '1');
