@@ -301,6 +301,73 @@
     }
   }
 
+  function updateMobileCardPlacementAndScroll(primary, step) {
+    if (!primary || !cardWrapEl) return;
+    const isMobile = window.innerWidth < 768;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+
+    if (!isMobile) {
+      cardWrapEl.classList.remove('is-top');
+      if (typeof primary.scrollIntoView === 'function') {
+        const block = (step && step.scrollBlock) || 'center';
+        try {
+          primary.scrollIntoView({ behavior: 'smooth', block, inline: 'nearest' });
+        } catch (err) {
+          primary.scrollIntoView();
+        }
+      }
+      return;
+    }
+
+    const cardEl = cardWrapEl.querySelector('.gf-ob-card');
+    const cardH = cardEl ? Math.max(cardEl.getBoundingClientRect().height, 220) : 260;
+    const rect = primary.getBoundingClientRect();
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    const docH = Math.max(
+      document.documentElement.scrollHeight,
+      document.body.scrollHeight
+    );
+    const absTop = rect.top + scrollY;
+    const absBottom = rect.bottom + scrollY;
+    const spaceBelowInDoc = Math.max(0, docH - absBottom);
+    const topSafePad = 18;
+    const bottomSafePad = 18;
+
+    // Flip the mobile guide card to the top when the highlighted target sits
+    // near the bottom of the page so the bottom sheet never covers it.
+    const shouldPlaceTop = spaceBelowInDoc < (cardH + 28) && absTop > (cardH + 24);
+    cardWrapEl.classList.toggle('is-top', shouldPlaceTop);
+
+    let targetScrollY;
+    if (shouldPlaceTop) {
+      const safeTop = cardH + 24;
+      const safeHeight = Math.max(120, vh - safeTop - bottomSafePad);
+      if (rect.height <= safeHeight) {
+        const desiredTopInView = safeTop + Math.max(0, (safeHeight - rect.height) / 2);
+        targetScrollY = absTop - desiredTopInView;
+      } else {
+        targetScrollY = absTop - safeTop;
+      }
+    } else {
+      const safeBottom = vh - cardH - 20;
+      const safeHeight = Math.max(120, safeBottom - topSafePad);
+      if (rect.height <= safeHeight && (!step || step.scrollBlock !== 'start')) {
+        const desiredTopInView = topSafePad + Math.max(0, (safeHeight - rect.height) / 2);
+        targetScrollY = absTop - desiredTopInView;
+      } else {
+        targetScrollY = absTop - topSafePad;
+      }
+    }
+
+    const maxScrollY = Math.max(0, docH - vh);
+    const clampedScrollY = Math.max(0, Math.min(maxScrollY, Math.round(targetScrollY)));
+    try {
+      window.scrollTo({ top: clampedScrollY, behavior: 'smooth' });
+    } catch (err) {
+      window.scrollTo(0, clampedScrollY);
+    }
+  }
+
   function applyHighlight(step) {
     clearHighlight();
     if (!step || !step.highlightSelector) return;
@@ -332,13 +399,8 @@
       });
 
       const primary = matches[0];
-      if (primary && typeof primary.scrollIntoView === 'function') {
-        const block = step.scrollBlock || 'center';
-        try {
-          primary.scrollIntoView({ behavior: 'smooth', block, inline: 'nearest' });
-        } catch (err) {
-          primary.scrollIntoView();
-        }
+      if (primary) {
+        updateMobileCardPlacementAndScroll(primary, step);
       }
     });
   }
@@ -534,7 +596,7 @@
       backdropEl.setAttribute('aria-hidden', 'true');
     }
     if (cardWrapEl) {
-      cardWrapEl.classList.remove('is-open');
+      cardWrapEl.classList.remove('is-open', 'is-top');
       cardWrapEl.setAttribute('aria-hidden', 'true');
       setTimeout(() => {
         if (!state.active && cardWrapEl) {

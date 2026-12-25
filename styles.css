@@ -11915,6 +11915,30 @@ button, input, select {
   opacity: 1;
 }
 
+/* Mobile top placement when highlighted target sits near the bottom of the page */
+@media (max-width: 767px) {
+  .gf-ob-card-wrap.is-top {
+    align-items: flex-start;
+    padding: calc(10px + var(--safe-top)) 12px 0;
+  }
+
+  .gf-ob-card-wrap.is-top .gf-ob-card {
+    border: 1px solid rgba(191, 219, 254, 0.95);
+    border-radius: 20px;
+    padding: 14px 18px 18px;
+    box-shadow: 0 14px 40px rgba(15, 23, 42, 0.22), 0 4px 14px rgba(37, 99, 235, 0.1);
+    transform: translateY(-16px);
+  }
+
+  .gf-ob-card-wrap.is-top.is-open .gf-ob-card {
+    transform: translateY(0);
+  }
+
+  .gf-ob-card-wrap.is-top .gf-ob-sheet-handle {
+    display: none;
+  }
+}
+
 .gf-ob-sheet-handle {
   width: 36px;
   height: 4px;
