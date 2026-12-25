@@ -6478,14 +6478,17 @@
                   </div>
                 </div>
               </div>
-              <form class="initial-cash-form" data-form="initial-cash">
+              <form class="initial-cash-form" data-form="initial-cash" autocomplete="off">
                 <label class="sim-money-field initial-cash-field">
                   <span class="sim-money-prefix">Rp</span>
                   <input
                     type="text"
                     inputmode="numeric"
                     class="sim-money-input tabular initial-cash-input"
-                    name="initialCash"
+                    autocomplete="off"
+                    autocorrect="off"
+                    autocapitalize="off"
+                    spellcheck="false"
                     placeholder="0"
                     value="${escapeHtml(cash ? Math.round(cash).toLocaleString('id-ID') : '')}"
                     aria-label="Nominal Cash Awal (Rupiah)"
@@ -9233,6 +9236,7 @@
     if (state.activeTab === 'ai' && window.ChatAIUI) window.ChatAIUI.render();
     if (state.activeTab === 'analytics') renderAnalytics();
     if (state.activeTab === 'data') renderDataTab();
+    disableNumericInputAutofill(document);
   }
 
   // ==========================================================================
@@ -9748,6 +9752,36 @@
     }
   }
 
+  let numericAutofillSeq = 0;
+
+  function applyNoAutofillToNumericInput(inp) {
+    if (!inp || inp.tagName !== 'INPUT') return;
+    const im = (inp.getAttribute('inputmode') || '').toLowerCase();
+    const tp = (inp.getAttribute('type') || '').toLowerCase();
+    if (im !== 'numeric' && im !== 'decimal' && tp !== 'number') return;
+    if (inp.dataset.gfNoAutofill === '1') return;
+    inp.dataset.gfNoAutofill = '1';
+    inp.setAttribute('autocomplete', 'off');
+    inp.setAttribute('autocorrect', 'off');
+    inp.setAttribute('autocapitalize', 'off');
+    inp.setAttribute('spellcheck', 'false');
+    inp.setAttribute('data-lpignore', 'true');
+    inp.setAttribute('data-form-type', 'other');
+    numericAutofillSeq += 1;
+    inp.setAttribute('name', `gf_num_${Date.now().toString(36)}_${numericAutofillSeq}`);
+    if (inp.form) {
+      inp.form.setAttribute('autocomplete', 'off');
+    }
+  }
+
+  function disableNumericInputAutofill(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+    const inputs = rootEl.querySelectorAll(
+      'input[inputmode="numeric"], input[inputmode="decimal"], input[type="number"]'
+    );
+    inputs.forEach(applyNoAutofillToNumericInput);
+  }
+
   function openModal(html) {
     const backdrop = document.getElementById('modal-backdrop');
     const content = document.getElementById('modal-content');
@@ -9758,24 +9792,7 @@
     }
     content.innerHTML = html;
     content.scrollTop = 0;
-    const numericInputs = content.querySelectorAll('input[inputmode="numeric"], input[inputmode="decimal"]');
-    if (numericInputs.length) {
-      const nonce = Date.now().toString(36);
-      numericInputs.forEach((inp, idx) => {
-        inp.setAttribute('autocomplete', 'off');
-        inp.setAttribute('autocorrect', 'off');
-        inp.setAttribute('autocapitalize', 'off');
-        inp.setAttribute('spellcheck', 'false');
-        inp.setAttribute('data-lpignore', 'true');
-        inp.setAttribute('data-form-type', 'other');
-        if (!inp.getAttribute('name')) {
-          inp.setAttribute('name', `gf_num_${nonce}_${idx}`);
-        }
-        if (inp.form) {
-          inp.form.setAttribute('autocomplete', 'off');
-        }
-      });
-    }
+    disableNumericInputAutofill(content);
     backdrop.classList.add('open');
     document.body.style.overflow = 'hidden';
     if (shell) shell.style.overflow = 'hidden';
@@ -12589,6 +12606,18 @@
           state.deferredPrompt = null;
           renderDataTab();
         });
+      }
+    });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (e.target && e.target.tagName === 'INPUT') {
+        applyNoAutofillToNumericInput(e.target);
+      }
+    }, true);
+
+    document.addEventListener('focusin', (e) => {
+      if (e.target && e.target.tagName === 'INPUT') {
+        applyNoAutofillToNumericInput(e.target);
       }
     });
 
