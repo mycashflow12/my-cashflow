@@ -5894,7 +5894,7 @@
             return `
             <div class="instrument-groups">
               ${visibleCashEmergency.length ? `
-                <div class="instrument-group">
+                <div class="instrument-group" data-onboarding-target="cash-emergency">
                   <div class="instrument-group-head">
                     <span class="instrument-group-title">
                       <span class="instrument-group-badge is-emergency" aria-hidden="true">
@@ -9075,7 +9075,7 @@
                 <div class="trash-menu-title-row">
                   <h4>Putar Ulang Panduan</h4>
                 </div>
-                <p>Buka kembali tur interaktif 6 langkah untuk mengenal fitur utama GrowFlow.</p>
+                <p>Buka kembali tur interaktif 8 langkah untuk mengenal fitur utama GrowFlow.</p>
               </div>
             </div>
             <svg class="trash-menu-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
@@ -9106,7 +9106,7 @@
           ${!isStandalonePwa ? `
             ${state.deferredPrompt ? `
               <button type="button" class="btn-primary" data-action="install-pwa" style="width:100%;margin-bottom:10px">
-                + Install Aplikasi ke Layar Utama HP
+                Install Aplikasi
               </button>
             ` : ''}
             <details class="install-accordion">
@@ -13542,6 +13542,12 @@
             const targetMonthId = (curMonth && curMonth.id)
               || (state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID);
             navigateToTab('cashflow', { focusMonthId: targetMonthId });
+          } else if (stepId === 'cash-emergency') {
+            state.activeTab = 'overview';
+            try {
+              window.history.replaceState(buildHistoryState('home', { depth: 0 }), '');
+            } catch (err) {}
+            renderAll();
           } else if (stepId === 'portfolio-assets') {
             navigateToAssetDetail('Saham ID');
           } else if (stepId === 'financial-goals') {
@@ -13553,6 +13559,8 @@
           } else if (stepId === 'analytics-calendar') {
             state.cashflowPanel = 'calendar';
             navigateToTab('cashflow');
+          } else if (stepId === 'analytics-stats') {
+            navigateToTab('analytics');
           } else if (stepId === 'ai-assistant') {
             navigateToTab('ai');
           }
