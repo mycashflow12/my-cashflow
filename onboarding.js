@@ -1,5 +1,5 @@
 /* ==========================================================================
-   GrowFlow — Interactive Onboarding (8-Step Product Tour)
+   GrowFlow — Interactive Onboarding (14-Step Product Tour)
    Clean, minimal fintech floating card (desktop) & bottom sheet (mobile).
    Backdrop & card wrap are mounted directly on document.body (portal-like)
    with explicit inline z-index layering so highlighted elements never
@@ -18,76 +18,176 @@
 
   const STEPS = [
     {
+      id: 'install-app',
+      badge: 'Install Aplikasi',
+      title: '1. Install Aplikasi GrowFlow',
+      description:
+        'Install GrowFlow ke layar utama HP atau laptopmu agar tampil layar penuh seperti aplikasi asli, lebih cepat dibuka, dan tetap bisa diakses saat offline.',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+      highlightSelector: ['[data-onboarding-target="install-pwa"]'],
+      scrollBlock: 'center'
+    },
+    {
+      id: 'account-cloud',
+      badge: 'Akun & Cloud',
+      title: '2. Login untuk Sinkronisasi & Fitur PRO',
+      description:
+        'Masuk dengan akun Google/emailmu agar seluruh data keuangan otomatis tersinkron ke cloud antar perangkat dan membuka akses fitur PRO.',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>',
+      highlightSelector: ['[data-onboarding-target="account-cloud"]'],
+      scrollBlock: 'center'
+    },
+    {
       id: 'initial-assets',
       badge: 'Aset Awal',
-      title: '1. Mulai dari Aset Awal',
+      title: '3. Catat Aset Awal',
       description:
-        'Catat saldo awal yang kamu miliki saat ini (kas, rekening bank, saham, emas, dll.) agar total kekayaan bersihmu langsung tercatat akurat sejak hari pertama.',
+        'Masukkan saldo awal yang kamu miliki saat ini (kas, rekening, saham, emas, dll.) agar total kekayaan bersihmu langsung tercatat akurat sejak hari pertama.',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg>',
-      highlightSelector: '[data-month-card="__initial_assets__"]'
+      highlightSelector: ['[data-month-card="__initial_assets__"]'],
+      scrollBlock: 'start'
     },
     {
       id: 'monthly-cashflow',
       badge: 'Arus Kas Bulanan',
-      title: '2. Atur Arus Kas Bulanan',
+      title: '4. Atur Arus Kas Bulanan',
       description:
-        'Catat pemasukan bulanan, atur pos alokasi anggaran (termasuk dana investasi), dan pantau pengeluaran harianmu dengan rapi di sini.',
+        'Catat sumber pemasukan bulananmu dan bagi ke dalam pos alokasi dana (investasi, dana darurat, dan target keuangan) dengan rapi di sini.',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>',
-      highlightSelector: '#view-cashflow .month-card:not(.initial-assets-card)'
+      highlightSelector: [
+        '[data-onboarding-target="monthly-cashflow"]',
+        '#view-cashflow .month-card:not(.initial-assets-card)'
+      ],
+      scrollBlock: 'start'
+    },
+    {
+      id: 'daily-expenses',
+      badge: 'Pengeluaran Harian',
+      title: '5. Catat Pengeluaran Harian',
+      description:
+        'Catat setiap transaksi pengeluaran harianmu agar sisa kas tetap terkontrol dan tidak melebihi anggaran bulanan.',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="14" y2="13"/></svg>',
+      highlightSelector: [
+        '[data-onboarding-target="daily-expenses"]',
+        '#view-cashflow .daily-card'
+      ],
+      scrollBlock: 'center'
+    },
+    {
+      id: 'cashflow-calendar',
+      badge: 'Kalender Arus Kas',
+      title: '6. Pantau Kalender Arus Kas',
+      description:
+        'Lihat ringkasan pemasukan, pengeluaran, dan alokasi danamu per tanggal secara visual lewat tampilan kalender interaktif ini.',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+      highlightSelector: ['#cf-calendar-card'],
+      scrollBlock: 'center'
+    },
+    {
+      id: 'home-networth',
+      badge: 'Home • Total Aset',
+      title: '7. Ringkasan Total Aset',
+      description:
+        'Di halaman Home ini kamu bisa langsung memantau total kekayaan bersih dan ringkasan kondisi keuanganmu secara menyeluruh.',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>',
+      highlightSelector: [
+        '[data-onboarding-target="home-networth"]',
+        '#view-overview .hero-card'
+      ],
+      scrollBlock: 'start'
     },
     {
       id: 'cash-emergency',
       badge: 'Kas & Dana Darurat',
-      title: '3. Kelola Kas & Dana Darurat',
+      title: '8. Kelola Kas & Dana Darurat',
       description:
-        'Pantau ketersediaan uang tunai, saldo rekening, dan progres dana daruratmu di sini agar keamanan finansial tetap terjaga sebelum berinvestasi.',
+        'Pantau ketersediaan uang tunai, saldo rekening, dan kesiapan dana daruratmu di sini agar keamanan finansial tetap terjaga.',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>',
-      highlightSelector: '[data-onboarding-target="cash-emergency"]'
+      highlightSelector: [
+        '[data-onboarding-target="cash-emergency"]',
+        '[data-onboarding-target="portfolio-card"]'
+      ],
+      scrollBlock: 'center'
     },
     {
-      id: 'portfolio-assets',
-      badge: 'Portofolio Multi-Aset',
-      title: '4. Pantau Investasi Multi-Aset',
+      id: 'portfolio-overview',
+      badge: 'Portofolio & Investasi',
+      title: '9. Portofolio & Investasi Multi-Aset',
       description:
-        'Kelola detail portofoliomu secara terpisah—mulai dari Saham ID, US ETF, Reksa Dana, Emas, hingga Crypto—lengkap dengan bobot alokasi asetmu.',
+        'Pantau seluruh aset investasimu secara terpadu di sini—mulai dari Saham ID, US Stock/ETF, RDPU, Emas, hingga Crypto. Ketuk masing-masing aset kapan saja untuk melihat atau mencatat detail transaksinya.',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>',
-      highlightSelector: '#view-asset-detail .ad-summary-card'
+      highlightSelector: [
+        '[data-onboarding-target="portfolio-overview"]',
+        '[data-onboarding-target="portfolio-card"]'
+      ],
+      scrollBlock: 'center'
     },
     {
       id: 'financial-goals',
       badge: 'Target Keuangan',
-      title: '5. Pasang Target Keuangan',
+      title: '10. Pasang Target Keuangan',
       description:
-        'Tentukan tujuan finansialmu (dana darurat, properti, dana pensiun, dll.) dan pantau progres serta simulasi pertumbuhannya dari waktu ke waktu.',
+        'Tentukan tujuan finansialmu (gadget, properti, dana pensiun, dll.) dan pantau progres pencapaiannya dari waktu ke waktu.',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
-      highlightSelector: '[data-onboarding-target="goals"]'
+      highlightSelector: [
+        '[data-onboarding-target="goals"]',
+        '[data-onboarding-target="portfolio-card"]'
+      ],
+      scrollBlock: 'center'
     },
     {
-      id: 'analytics-calendar',
-      badge: 'Kalender Arus Kas',
-      title: '6. Pantau Kalender Arus Kas',
+      id: 'networth-chart',
+      badge: 'Grafik Kekayaan',
+      title: '11. Grafik Pertumbuhan Kekayaan',
       description:
-        'Lihat riwayat pemasukan, pengeluaran, dan alokasi danamu per tanggal secara visual lewat tampilan kalender interaktif ini.',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
-      highlightSelector: '#cf-calendar-card'
+        'Lihat tren pertumbuhan total kekayaanmu dari bulan ke bulan secara visual untuk memantau progres keuangan jangka panjang.',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>',
+      highlightSelector: [
+        '[data-onboarding-target="networth-chart"]',
+        '#view-overview .chart-card'
+      ],
+      scrollBlock: 'center'
     },
     {
-      id: 'analytics-stats',
-      badge: 'Statistik',
-      title: '7. Analisis Lewat Menu Statistik',
+      id: 'stats-cashflow',
+      badge: 'Statistik • Arus Kas',
+      title: '12. Statistik Arus Kas',
       description:
-        'Evaluasi kesehatan keuanganmu secara menyeluruh lewat grafik tren pengeluaran, rasio tabungan, dan ringkasan performa keuangan di tab Statistik.',
+        'Analisis kesehatan arus kasmu secara mendalam: atur periode grafik & rasio, cek ketahanan finansial, perbandingan income vs pengeluaran & alokasi, rasio surplus/saving rate per bulan, hingga top kategori pengeluaran.',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
-      highlightSelector: '[data-tab="analytics"]'
+      highlightSelector: [
+        '[data-onboarding-target="stats-cashflow"]',
+        '#view-analytics .analytics-view-wrap',
+        '#view-analytics .pro-paywall-card'
+      ],
+      highlightSurface: 'slate',
+      scrollBlock: 'start'
+    },
+    {
+      id: 'stats-portfolio',
+      badge: 'Statistik • Portofolio',
+      title: '13. Statistik Portofolio Investasi',
+      description:
+        'Evaluasi investasimu lewat Alokasi Aset & Profil Risiko, Eksposur Mata Uang (IDR vs USD/Global), Performa Aset (Best & Worst), Grafik Perkembangan Portofolio, Realized P/L & Dividen, serta Simulasi Pertumbuhan Aset.',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>',
+      highlightSelector: [
+        '[data-onboarding-target="stats-portfolio"]',
+        '#view-analytics .analytics-view-wrap',
+        '#view-analytics .pro-paywall-card'
+      ],
+      highlightSurface: 'slate',
+      scrollBlock: 'start'
     },
     {
       id: 'ai-assistant',
-      badge: 'Asisten AI (PRO)',
-      title: '8. Tanya Asisten AI GrowFlow',
+      badge: 'GrowFlow AI',
+      title: '14. Tanya GrowFlow AI',
       description:
-        'Butuh evaluasi portofolio atau saran pengelolaan kas? Tanyakan langsung ke Asisten AI GrowFlow yang terhubung dengan data keuanganmu. Semua sudah siap!',
+        'Butuh evaluasi portofolio atau saran pengelolaan keuangan? Tanyakan langsung ke GrowFlow AI yang sudah terhubung dengan data keuanganmu. Semua sudah siap!',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>',
-      highlightSelector: '[data-tab="ai"]'
+      highlightSelector: ['#view-ai .ai-chat-shell', '#view-ai'],
+      highlightSurface: 'slate',
+      scrollBlock: 'start'
     }
   ];
 
@@ -109,6 +209,7 @@
   let backdropEl = null;
   let cardWrapEl = null;
   let keydownBound = false;
+  let highlightTimer = null;
 
   function getStorageKey(userId) {
     return `${STORAGE_PREFIX}${userId || 'guest'}`;
@@ -133,12 +234,65 @@
     }
   }
 
+  function resetCompletion() {
+    try {
+      const keysToRemove = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (key && key.indexOf(STORAGE_PREFIX) === 0) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+    } catch (err) {
+      // ignore storage errors
+    }
+  }
+
+  // Reset onboarding status whenever the PWA is newly installed / reinstalled
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('appinstalled', () => {
+      resetCompletion();
+    });
+  }
+
+  function isTransparentBackground(el) {
+    if (!el || !window.getComputedStyle) return false;
+    const bg = String(window.getComputedStyle(el).backgroundColor || '').trim().toLowerCase();
+    if (!bg || bg === 'transparent') return true;
+    const rgbaMatch = bg.match(/^rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)$/);
+    if (rgbaMatch && parseFloat(rgbaMatch[1]) < 0.05) return true;
+    return false;
+  }
+
+  function resolveHighlightMatches(step) {
+    if (!step || !step.highlightSelector) return [];
+    const selectors = Array.isArray(step.highlightSelector)
+      ? step.highlightSelector
+      : [step.highlightSelector];
+    for (let i = 0; i < selectors.length; i += 1) {
+      const sel = selectors[i];
+      if (!sel) continue;
+      const found = Array.from(document.querySelectorAll(sel));
+      if (found.length) return found;
+    }
+    return [];
+  }
+
   function clearHighlight() {
+    if (highlightTimer) {
+      clearTimeout(highlightTimer);
+      highlightTimer = null;
+    }
     if (state.activeHighlightEntries.length) {
       state.activeHighlightEntries.forEach(({ el, prevZIndex, prevPosition }) => {
         if (!el) return;
         if (el.classList) {
-          el.classList.remove('gf-ob-highlight');
+          el.classList.remove(
+            'gf-ob-highlight',
+            'gf-ob-highlight-surface',
+            'gf-ob-highlight-surface-slate'
+          );
         }
         el.style.zIndex = prevZIndex;
         el.style.position = prevPosition;
@@ -151,7 +305,8 @@
     clearHighlight();
     if (!step || !step.highlightSelector) return;
     requestAnimationFrame(() => {
-      const matches = Array.from(document.querySelectorAll(step.highlightSelector));
+      if (!state.active) return;
+      const matches = resolveHighlightMatches(step);
       if (!matches.length) return;
       state.activeHighlightEntries = matches.map((el) => {
         const entry = {
@@ -159,7 +314,15 @@
           prevZIndex: el.style.zIndex,
           prevPosition: el.style.position
         };
+        const transparentBg = isTransparentBackground(el);
         el.classList.add('gf-ob-highlight');
+        if (transparentBg) {
+          el.classList.add(
+            step.highlightSurface === 'slate'
+              ? 'gf-ob-highlight-surface-slate'
+              : 'gf-ob-highlight-surface'
+          );
+        }
         el.style.zIndex = Z_INDEX.highlight;
         const computedPos = window.getComputedStyle ? window.getComputedStyle(el).position : '';
         if (!computedPos || computedPos === 'static') {
@@ -167,11 +330,14 @@
         }
         return entry;
       });
-      if ((step.id === 'financial-goals' || step.id === 'cash-emergency') && matches[0]) {
+
+      const primary = matches[0];
+      if (primary && typeof primary.scrollIntoView === 'function') {
+        const block = step.scrollBlock || 'center';
         try {
-          matches[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+          primary.scrollIntoView({ behavior: 'smooth', block, inline: 'nearest' });
         } catch (err) {
-          matches[0].scrollIntoView();
+          primary.scrollIntoView();
         }
       }
     });
@@ -212,11 +378,6 @@
             finish({ goHome: true });
           } else {
             goTo(state.stepIndex + 1);
-          }
-        } else if (action === 'jump') {
-          const idx = Number(btn.dataset.stepIndex);
-          if (Number.isInteger(idx) && idx >= 0 && idx < STEPS.length) {
-            goTo(idx);
           }
         }
       });
@@ -271,29 +432,19 @@
     const isLast = state.stepIndex === total - 1;
     const progressPct = Math.round(((state.stepIndex + 1) / total) * 100);
 
-    const dotsHtml = STEPS.map((s, idx) => {
-      const statusCls = idx === state.stepIndex ? 'is-current' : (idx < state.stepIndex ? 'is-done' : '');
-      return `
-        <button
-          type="button"
-          class="gf-ob-dot ${statusCls}"
-          data-ob-action="jump"
-          data-step-index="${idx}"
-          aria-label="Langkah ${idx + 1}: ${ctx.escapeHtml(s.badge)}"
-          ${idx === state.stepIndex ? 'aria-current="step"' : ''}
-        ></button>
-      `;
-    }).join('');
-
     wrap.innerHTML = `
       <div class="gf-ob-card" role="dialog" aria-modal="true" aria-labelledby="gf-ob-title" aria-describedby="gf-ob-desc" style="z-index:${Z_INDEX.cardWrap}">
         <div class="gf-ob-sheet-handle" aria-hidden="true"></div>
+
+        <div class="gf-ob-progress-track" role="progressbar" aria-label="Progres panduan" aria-valuenow="${state.stepIndex + 1}" aria-valuemin="1" aria-valuemax="${total}">
+          <div class="gf-ob-progress-fill" style="width:${progressPct}%"></div>
+        </div>
 
         <div class="gf-ob-top">
           <div class="gf-ob-step-meta">
             <span class="gf-ob-icon" aria-hidden="true">${step.icon}</span>
             <div class="gf-ob-step-labels">
-              <span class="gf-ob-counter tabular">${state.stepIndex + 1} dari ${total}</span>
+              <span class="gf-ob-counter tabular">${state.stepIndex + 1} / ${total}</span>
               <span class="gf-ob-badge">${ctx.escapeHtml(step.badge)}</span>
             </div>
           </div>
@@ -302,19 +453,15 @@
           </button>
         </div>
 
-        <div class="gf-ob-progress-track" role="progressbar" aria-valuenow="${state.stepIndex + 1}" aria-valuemin="1" aria-valuemax="${total}">
-          <div class="gf-ob-progress-fill" style="width:${progressPct}%"></div>
-        </div>
-
-        <div class="gf-ob-body" key="${step.id}">
+        <div class="gf-ob-body" data-step-id="${step.id}">
           <h2 id="gf-ob-title" class="gf-ob-title">${ctx.escapeHtml(step.title)}</h2>
           <p id="gf-ob-desc" class="gf-ob-desc">${ctx.escapeHtml(step.description)}</p>
         </div>
 
         <div class="gf-ob-footer">
-          <div class="gf-ob-dots" aria-label="Progres panduan">
-            ${dotsHtml}
-          </div>
+          <span class="gf-ob-step-pill tabular" aria-live="polite">
+            ${state.stepIndex + 1} / ${total}
+          </span>
 
           <div class="gf-ob-actions">
             ${!isFirst ? `
@@ -345,17 +492,18 @@
   function navigateForStep(index) {
     const step = STEPS[index];
     if (!step) return;
+    clearHighlight();
     if (typeof ctx.closeActiveModal === 'function') {
       ctx.closeActiveModal();
     }
     if (typeof ctx.goToStep === 'function') {
       ctx.goToStep(step.id, index);
     }
-    setTimeout(() => {
+    highlightTimer = setTimeout(() => {
       if (state.active && state.stepIndex === index) {
         applyHighlight(step);
       }
-    }, 80);
+    }, 90);
   }
 
   function goTo(index) {
@@ -434,6 +582,7 @@
     start,
     finish,
     maybeStartForUser,
+    resetCompletion,
     isActive,
     hasCompletedForUser
   };

@@ -12001,11 +12001,11 @@ button, input, select {
 
 .gf-ob-progress-track {
   width: 100%;
-  height: 4px;
+  height: 3.5px;
   border-radius: 999px;
   background: #E2E8F0;
   overflow: hidden;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .gf-ob-progress-fill {
@@ -12053,32 +12053,20 @@ button, input, select {
   gap: 12px;
 }
 
-.gf-ob-dots {
+.gf-ob-step-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-}
-
-.gf-ob-dot {
-  appearance: none;
-  border: none;
-  padding: 0;
-  width: 6px;
-  height: 6px;
+  justify-content: center;
+  padding: 5px 10px;
   border-radius: 999px;
-  background: #CBD5E1;
-  cursor: pointer;
-  transition: width 0.22s ease, background 0.22s ease;
-}
-
-.gf-ob-dot.is-done {
-  background: var(--blue-soft);
-}
-
-.gf-ob-dot.is-current {
-  width: 18px;
-  background: var(--blue-primary);
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .gf-ob-actions {
@@ -12146,13 +12134,32 @@ button, input, select {
   line-height: 1;
 }
 
-/* Subtle spotlight ring on highlighted target during onboarding */
+/* Clean spotlight ring on highlighted target during onboarding (zero layout shift) */
 .gf-ob-highlight {
   position: relative;
   z-index: 9995 !important;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.48), 0 12px 28px rgba(37, 99, 235, 0.2) !important;
   border-radius: 16px;
-  transition: box-shadow 0.25s ease;
+  outline: 2.5px solid rgba(37, 99, 235, 0.72) !important;
+  outline-offset: 6px !important;
+  box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.92), 0 12px 32px rgba(37, 99, 235, 0.22) !important;
+  scroll-margin-top: 84px;
+  scroll-margin-bottom: 240px;
+  transition: box-shadow 0.25s ease, outline-color 0.25s ease, background-color 0.25s ease;
+}
+
+/* Solid light backdrop + breathing cushion for transparent sections (e.g. Kas & Dana Darurat) */
+.gf-ob-highlight.gf-ob-highlight-surface {
+  background-color: #FFFFFF !important;
+  border-top-color: transparent !important;
+  outline-offset: 8px !important;
+  box-shadow: 0 0 0 8px #FFFFFF, 0 14px 34px rgba(37, 99, 235, 0.22) !important;
+}
+
+/* Solid slate surface for transparent page-level wrappers containing white cards (Statistik, AI) */
+.gf-ob-highlight.gf-ob-highlight-surface-slate {
+  background-color: #F8FAFC !important;
+  outline-offset: 6px !important;
+  box-shadow: 0 0 0 6px #F8FAFC, 0 14px 34px rgba(37, 99, 235, 0.22) !important;
 }
 
 @media (min-width: 768px) {

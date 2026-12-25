@@ -5643,7 +5643,7 @@
     root.innerHTML = `
       <div class="stack-md">
         <!-- Clean White Hero Fintech Card (Gotrade Style) -->
-        <section class="hero-card">
+        <section class="hero-card" data-onboarding-target="home-networth">
           <div class="hero-top">
             <div class="hero-title-row">
               <span class="hero-icon-box" aria-hidden="true">
@@ -5692,7 +5692,7 @@
         </section>
 
         <!-- Portfolio Instruments Breakdown -->
-        <section class="card">
+        <section class="card" data-onboarding-target="portfolio-card">
           <div class="section-head section-head-wrap">
             <h2 class="section-title">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#64748B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
@@ -5910,7 +5910,7 @@
                 </div>
               ` : ''}
               ${visibleInvestments.length ? `
-                <div class="instrument-group">
+                <div class="instrument-group" data-onboarding-target="portfolio-overview">
                   <div class="instrument-group-head">
                     <span class="instrument-group-title">
                       <span class="instrument-group-badge is-investment" aria-hidden="true">
@@ -5961,7 +5961,7 @@
         </section>
 
         <!-- Minimalist Net Worth Growth Chart (Total Aset) -->
-        <section class="card chart-card" aria-label="Grafik Pertumbuhan Kekayaan Bersih">
+        <section class="card chart-card" data-onboarding-target="networth-chart" aria-label="Grafik Pertumbuhan Kekayaan Bersih">
           <div class="chart-header">
             <h2 class="section-title">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
@@ -6056,7 +6056,7 @@
     const todayParts = showTodayEmpty ? formatDailyDateParts(todayStr) : null;
 
     return `
-      <section class="daily-card" aria-label="Pengeluaran Harian ${escapeHtml(month.label)}">
+      <section class="daily-card" ${month.id === state.selectedMonthId ? 'data-onboarding-target="daily-expenses"' : ''} aria-label="Pengeluaran Harian ${escapeHtml(month.label)}">
         <div class="daily-card-head">
           <div class="daily-head-left">
             <span class="daily-head-title">
@@ -6201,7 +6201,7 @@
 
     return `
       <div class="month-column-wrap">
-        <article class="month-card" data-month-card="${escapeHtml(month.id)}">
+        <article class="month-card" data-month-card="${escapeHtml(month.id)}" ${month.id === state.selectedMonthId ? 'data-onboarding-target="monthly-cashflow"' : ''}>
           <div class="month-card-head">
             <div>
               <p class="mc-eyebrow">MONTHLY CASH FLOW</p>
@@ -8156,15 +8156,18 @@
           <div class="pro-paywall-blur-layer pro-paywall-blur-layer--analytics" aria-hidden="true">
             <div class="stack-md analytics-view-wrap">
               <div class="analytics-subtab-bar">
-                <span class="analytics-subtab-btn active">Arus Kas</span>
-                <span class="analytics-subtab-btn">Portofolio</span>
+                <span class="analytics-subtab-btn ${activeSubTab === 'cashflow' ? 'active' : ''}">Arus Kas</span>
+                <span class="analytics-subtab-btn ${activeSubTab === 'portfolio' ? 'active' : ''}">Portofolio</span>
               </div>
-              ${renderAnalyticsCashflowSubtab(summary)}
+              ${activeSubTab === 'portfolio'
+                ? renderAnalyticsPortfolioSubtab(summary)
+                : renderAnalyticsCashflowSubtab(summary)
+              }
             </div>
           </div>
 
           <div class="pro-paywall-overlay">
-            <div class="pro-paywall-card" role="region" aria-label="Fitur GrowFlow PRO">
+            <div class="pro-paywall-card" data-onboarding-target="stats-${activeSubTab}" role="region" aria-label="Fitur GrowFlow PRO">
               <div class="pro-paywall-badge-row">
                 <span class="pro-paywall-lock-icon" aria-hidden="true">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -8197,7 +8200,7 @@
     }
 
     root.innerHTML = `
-      <div class="stack-md analytics-view-wrap">
+      <div class="stack-md analytics-view-wrap" data-onboarding-target="stats-${activeSubTab}">
         <div class="analytics-subtab-bar" role="tablist" aria-label="Sub-menu Statistik">
           <button
             type="button"
@@ -8336,7 +8339,7 @@
       }
 
       return `
-        <section class="card">
+        <section class="card" data-onboarding-target="account-cloud">
           <div class="section-head">
             <div class="auth-brand-head">
               <span class="auth-brand-logo" aria-hidden="true">
@@ -8374,7 +8377,7 @@
     }
 
     return `
-      <section class="card">
+      <section class="card" data-onboarding-target="account-cloud">
         <div class="section-head">
           <div class="auth-brand-head">
             <span class="auth-brand-logo" aria-hidden="true">
@@ -9075,14 +9078,14 @@
                 <div class="trash-menu-title-row">
                   <h4>Putar Ulang Panduan</h4>
                 </div>
-                <p>Buka kembali tur interaktif 8 langkah untuk mengenal fitur utama GrowFlow.</p>
+                <p>Buka kembali tur interaktif 14 langkah untuk mengenal fitur utama GrowFlow.</p>
               </div>
             </div>
             <svg class="trash-menu-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
         </section>
 
-        <section class="card">
+        <section class="card" data-onboarding-target="install-pwa">
           <div class="section-head">
             <h2 class="section-title">Penyimpanan Lokal &amp; PWA Offline</h2>
             <span class="status-badge-offline">
@@ -12623,6 +12626,14 @@
       state.deferredPrompt = e;
       if (state.activeTab === 'data') renderDataTab();
     });
+
+    window.addEventListener('appinstalled', () => {
+      state.deferredPrompt = null;
+      if (window.GrowFlowOnboarding && typeof window.GrowFlowOnboarding.resetCompletion === 'function') {
+        window.GrowFlowOnboarding.resetCompletion();
+      }
+      if (state.activeTab === 'data') renderDataTab();
+    });
   }
 
   function registerSW() {
@@ -13533,33 +13544,60 @@
           }
         },
         goToStep: (stepId) => {
-          if (stepId === 'initial-assets') {
+          const ensureHomeTab = () => {
+            if (state.activeTab !== 'overview') {
+              state.activeTab = 'overview';
+              try {
+                window.history.replaceState(buildHistoryState('home', { depth: 0 }), '');
+              } catch (err) {}
+              renderAll();
+            }
+          };
+
+          const getCurrentMonthTargetId = () => {
+            const curMonth = findCurrentCalendarMonth();
+            return (curMonth && curMonth.id)
+              || (state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID);
+          };
+
+          if (stepId === 'install-app' || stepId === 'account-cloud') {
+            const needRender = state.activeTab !== 'data' || state.accountSubView !== 'main';
+            state.accountSubView = 'main';
+            if (needRender) {
+              navigateToTab('data');
+            }
+          } else if (stepId === 'initial-assets') {
             state.cashflowPanel = 'list';
             navigateToTab('cashflow', { focusMonthId: INITIAL_ASSETS_TAB_ID });
-          } else if (stepId === 'monthly-cashflow') {
+          } else if (stepId === 'monthly-cashflow' || stepId === 'daily-expenses') {
+            const targetMonthId = getCurrentMonthTargetId();
+            const alreadyShowingMonth = (
+              state.activeTab === 'cashflow'
+              && state.cashflowPanel === 'list'
+              && state.selectedMonthId === targetMonthId
+            );
             state.cashflowPanel = 'list';
-            const curMonth = findCurrentCalendarMonth();
-            const targetMonthId = (curMonth && curMonth.id)
-              || (state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID);
-            navigateToTab('cashflow', { focusMonthId: targetMonthId });
-          } else if (stepId === 'cash-emergency') {
-            state.activeTab = 'overview';
-            try {
-              window.history.replaceState(buildHistoryState('home', { depth: 0 }), '');
-            } catch (err) {}
-            renderAll();
-          } else if (stepId === 'portfolio-assets') {
-            navigateToAssetDetail('Saham ID');
-          } else if (stepId === 'financial-goals') {
-            state.activeTab = 'overview';
-            try {
-              window.history.replaceState(buildHistoryState('home', { depth: 0 }), '');
-            } catch (err) {}
-            renderAll();
-          } else if (stepId === 'analytics-calendar') {
+            if (!alreadyShowingMonth) {
+              navigateToTab('cashflow', { focusMonthId: targetMonthId });
+            }
+          } else if (stepId === 'cashflow-calendar') {
             state.cashflowPanel = 'calendar';
             navigateToTab('cashflow');
-          } else if (stepId === 'analytics-stats') {
+          } else if (
+            stepId === 'home-networth'
+            || stepId === 'cash-emergency'
+            || stepId === 'portfolio-overview'
+            || stepId === 'financial-goals'
+            || stepId === 'networth-chart'
+          ) {
+            ensureHomeTab();
+          } else if (stepId === 'stats-cashflow') {
+            if (!state.analytics) state.analytics = {};
+            state.analytics.subTab = 'cashflow';
+            navigateToTab('analytics');
+          } else if (stepId === 'stats-portfolio') {
+            if (!state.analytics) state.analytics = {};
+            state.analytics.subTab = 'portfolio';
             navigateToTab('analytics');
           } else if (stepId === 'ai-assistant') {
             navigateToTab('ai');
