@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=137" />
+  <link rel="stylesheet" href="./styles.css?v=138" />
   <script>
     (function () {
       try {
@@ -97,6 +97,22 @@
       <section id="view-data" class="view-section" aria-label="Pengaturan Data dan PWA"></section>
     </main>
 
+    <!-- Home Quick Daily Expense Floating Action Button -->
+    <button
+      type="button"
+      id="home-quick-expense-fab"
+      class="home-quick-expense-fab"
+      data-action="quick-add-daily"
+      data-onboarding-target="quick-expense-fab"
+      aria-label="Catat Pengeluaran Harian Cepat"
+      title="Tambah Pengeluaran Harian"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+    </button>
+
     <!-- Mobile Bottom Navigation -->
     <nav class="bottom-nav" aria-label="Navigasi mobile">
       <button class="nav-item active" data-tab="overview" aria-label="Home">
@@ -133,7 +149,7 @@
   <script src="./asset-journal-store.js?v=129"></script>
   <script src="./asset-detail-ui.js?v=130"></script>
   <script src="./chat-ai.js?v=130"></script>
-  <script src="./onboarding.js?v=6"></script>
-  <script src="./app.js?v=135"></script>
+  <script src="./onboarding.js?v=7"></script>
+  <script src="./app.js?v=136"></script>
 </body>
 </html>

@@ -9078,7 +9078,7 @@
                 <div class="trash-menu-title-row">
                   <h4>Putar Ulang Panduan</h4>
                 </div>
-                <p>Buka kembali tur interaktif 14 langkah untuk mengenal fitur utama GrowFlow.</p>
+                <p>Buka kembali tur interaktif 15 langkah untuk mengenal fitur utama GrowFlow.</p>
               </div>
             </div>
             <svg class="trash-menu-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
@@ -11448,13 +11448,65 @@
     };
   }
 
-  function openDailyExpenseEditor(monthId, dailyId = null) {
-    const month = state.months.find((m) => m.id === monthId);
-    if (!month) return;
-    if (!Array.isArray(month.dailyExpenses)) month.dailyExpenses = [];
-    const existing = dailyId ? month.dailyExpenses.find((d) => d.id === dailyId) : null;
+  function resolveOrCreateMonthForDate(dateStr) {
+    const now = new Date();
+    const parts = typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+      ? dateStr.split('-')
+      : null;
+    const year = parts ? (parseInt(parts[0], 10) || now.getFullYear()) : now.getFullYear();
+    const monthNum = parts ? (parseInt(parts[1], 10) || (now.getMonth() + 1)) : (now.getMonth() + 1);
 
-    const initialDate = existing ? existing.date : getDefaultDailyDate(month);
+    let targetMonth = state.months.find((m) => {
+      const r = resolveMonthYear(m);
+      return r.year === year && r.month === monthNum;
+    });
+
+    if (!targetMonth) {
+      const label = `${MONTH_NAMES[Math.max(0, Math.min(11, monthNum - 1))]} ${year}`;
+      targetMonth = {
+        id: uid(),
+        label,
+        year,
+        month: monthNum,
+        income: createDefaultIncomeItems(false),
+        allocations: createDefaultAllocationItems(false),
+        dailyExpenses: []
+      };
+      state.months.push(targetMonth);
+      sortMonthsChronologically();
+    }
+
+    if (!Array.isArray(targetMonth.dailyExpenses)) targetMonth.dailyExpenses = [];
+    return targetMonth;
+  }
+
+  function openQuickDailyExpenseFromHome() {
+    const now = new Date();
+    const curYear = now.getFullYear();
+    const curMonth = now.getMonth() + 1;
+    const todayIso = toIsoDateString(curYear, curMonth, now.getDate());
+    const exactMonth = state.months.find((m) => {
+      const r = resolveMonthYear(m);
+      return r.year === curYear && r.month === curMonth;
+    });
+    openDailyExpenseEditor(exactMonth ? exactMonth.id : null, null, {
+      initialDate: todayIso,
+      resolveMonthByDate: true
+    });
+  }
+
+  function openDailyExpenseEditor(monthId, dailyId = null, opts = {}) {
+    const resolveMonthByDate = Boolean(opts && opts.resolveMonthByDate);
+    const month = monthId ? state.months.find((m) => m.id === monthId) : null;
+    if (!month && !resolveMonthByDate) return;
+    if (month && !Array.isArray(month.dailyExpenses)) month.dailyExpenses = [];
+    const existing = (month && dailyId) ? month.dailyExpenses.find((d) => d.id === dailyId) : null;
+
+    const now = new Date();
+    const todayIso = toIsoDateString(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    const initialDate = existing
+      ? existing.date
+      : ((opts && opts.initialDate) || (month ? getDefaultDailyDate(month) : todayIso));
     const initialCategory = existing ? (existing.category || 'Makanan') : 'Makanan';
     const initialAmount = existing ? String(existing.amount) : '';
     const initialNote = existing ? (existing.note || '') : '';
@@ -11571,7 +11623,7 @@
     });
 
     const delBtn = document.getElementById('btn-delete-daily');
-    if (delBtn) {
+    if (delBtn && month) {
       delBtn.addEventListener('click', () => {
         const origIdx = month.dailyExpenses.findIndex((d) => d.id === dailyId);
         const targetDaily = origIdx !== -1 ? month.dailyExpenses[origIdx] : null;
@@ -11629,7 +11681,12 @@
         existing.note = note;
         showToast('Pengeluaran harian diperbarui');
       } else {
-        month.dailyExpenses.push({
+        const targetMonth = resolveMonthByDate
+          ? resolveOrCreateMonthForDate(date)
+          : month;
+        if (!targetMonth) return;
+        if (!Array.isArray(targetMonth.dailyExpenses)) targetMonth.dailyExpenses = [];
+        targetMonth.dailyExpenses.push({
           id: uid(),
           date,
           category,
@@ -12046,6 +12103,8 @@
         openItemEditor(INITIAL_ASSETS_TAB_ID, 'assets', null);
       } else if (action === 'edit-initial-asset') {
         openItemEditor(INITIAL_ASSETS_TAB_ID, 'assets', actionEl.dataset.itemId);
+      } else if (action === 'quick-add-daily') {
+        openQuickDailyExpenseFromHome();
       } else if (action === 'add-daily') {
         openDailyExpenseEditor(actionEl.dataset.monthId, null);
       } else if (action === 'edit-daily') {
@@ -13589,6 +13648,7 @@
             || stepId === 'portfolio-overview'
             || stepId === 'financial-goals'
             || stepId === 'networth-chart'
+            || stepId === 'quick-expense-fab'
           ) {
             ensureHomeTab();
           } else if (stepId === 'stats-cashflow') {

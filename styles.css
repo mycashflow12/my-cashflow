@@ -12293,14 +12293,105 @@ button, input, select {
   color: #0F172A;
 }
 
+/* ==========================================================================
+   Home Quick Daily Expense Floating Action Button (FAB)
+   ========================================================================== */
+
+#view-overview {
+  padding-bottom: 76px;
+}
+
+.home-quick-expense-fab {
+  display: none;
+  position: fixed;
+  right: 20px;
+  bottom: calc(84px + var(--safe-bottom));
+  z-index: 35;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-color: #0f172a;
+  color: #ffffff;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.24), 0 4px 10px rgba(15, 23, 42, 0.14);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.app-shell[data-active-tab="overview"] .home-quick-expense-fab {
+  display: inline-flex;
+}
+
+.home-quick-expense-fab svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+
+.home-quick-expense-fab:hover {
+  background-color: #1e293b;
+  transform: translateY(-2px);
+  box-shadow: 0 14px 28px rgba(15, 23, 42, 0.3), 0 6px 12px rgba(15, 23, 42, 0.16);
+}
+
+.home-quick-expense-fab:active {
+  transform: scale(0.94);
+  background-color: #020617;
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.24);
+}
+
+.home-quick-expense-fab:focus-visible {
+  outline: 2.5px solid #38bdf8;
+  outline-offset: 3px;
+}
+
+/* Keep FAB fixed, circular, and crisp above backdrop during Onboarding Step 12 */
+.home-quick-expense-fab.gf-ob-highlight {
+  position: fixed !important;
+  z-index: 9995 !important;
+  border-radius: 9999px !important;
+  outline: 2.5px solid rgba(37, 99, 235, 0.85) !important;
+  outline-offset: 6px !important;
+  box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.96), 0 14px 34px rgba(37, 99, 235, 0.28) !important;
+}
+
+.gf-onboarding-active .home-quick-expense-fab {
+  pointer-events: none;
+}
+
+@media (min-width: 768px) {
+  .gf-ob-card-wrap.is-above-fab {
+    padding-bottom: 160px;
+  }
+}
+
+@media (min-width: 900px) {
+  .home-quick-expense-fab {
+    right: 28px;
+    bottom: 28px;
+    width: 56px;
+    height: 56px;
+  }
+
+  .gf-ob-card-wrap.is-above-fab {
+    padding-bottom: 108px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gf-ob-root,
   .gf-ob-card,
   .gf-ob-progress-fill,
   .gf-ob-body,
-  .gf-ob-dot {
+  .gf-ob-dot,
+  .home-quick-expense-fab {
     transition: none !important;
     animation: none !important;
   }
 }
-

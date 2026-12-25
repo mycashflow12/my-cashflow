@@ -1,5 +1,5 @@
 /* ==========================================================================
-   GrowFlow — Interactive Onboarding (14-Step Product Tour)
+   GrowFlow — Interactive Onboarding (15-Step Product Tour)
    Clean, minimal fintech floating card (desktop) & bottom sheet (mobile).
    Backdrop & card wrap are mounted directly on document.body (portal-like)
    with explicit inline z-index layering so highlighted elements never
@@ -149,9 +149,22 @@
       scrollBlock: 'center'
     },
     {
+      id: 'quick-expense-fab',
+      badge: 'Pengeluaran Cepat',
+      title: '12. Catat Pengeluaran Cepat',
+      description:
+        "Ketuk tombol '+' melayang ini kapan saja untuk langsung mencatat pengeluaran harianmu dari halaman Home hanya dalam satu klik, tanpa perlu berpindah menu.",
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+      highlightSelector: [
+        '[data-onboarding-target="quick-expense-fab"]',
+        '#home-quick-expense-fab'
+      ],
+      isFixedTarget: true
+    },
+    {
       id: 'stats-cashflow',
       badge: 'Statistik • Arus Kas',
-      title: '12. Statistik Arus Kas',
+      title: '13. Statistik Arus Kas',
       description:
         'Analisis kesehatan arus kasmu secara mendalam: atur periode grafik & rasio, cek ketahanan finansial, perbandingan income vs pengeluaran & alokasi, rasio surplus/saving rate per bulan, hingga top kategori pengeluaran.',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
@@ -166,7 +179,7 @@
     {
       id: 'stats-portfolio',
       badge: 'Statistik • Portofolio',
-      title: '13. Statistik Portofolio Investasi',
+      title: '14. Statistik Portofolio Investasi',
       description:
         'Evaluasi investasimu lewat Alokasi Aset & Profil Risiko, Eksposur Mata Uang (IDR vs USD/Global), Performa Aset (Best & Worst), Grafik Perkembangan Portofolio, Realized P/L & Dividen, serta Simulasi Pertumbuhan Aset.',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>',
@@ -181,7 +194,7 @@
     {
       id: 'ai-assistant',
       badge: 'GrowFlow AI',
-      title: '14. Tanya GrowFlow AI',
+      title: '15. Tanya GrowFlow AI',
       description:
         'Butuh evaluasi portofolio atau saran pengelolaan keuangan? Tanyakan langsung ke GrowFlow AI yang sudah terhubung dengan data keuanganmu. Semua sudah siap!',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>',
@@ -339,6 +352,14 @@
     if (!primary || !cardWrapEl) return;
     const isMobile = window.innerWidth < 768;
     const headerH = getVisibleHeaderHeight();
+
+    if (step && step.isFixedTarget) {
+      cardWrapEl.classList.toggle('is-top', isMobile);
+      cardWrapEl.classList.toggle('is-above-fab', !isMobile);
+      return;
+    }
+
+    cardWrapEl.classList.remove('is-above-fab');
 
     if (!isMobile) {
       cardWrapEl.classList.remove('is-top');
@@ -622,7 +643,7 @@
       backdropEl.setAttribute('aria-hidden', 'true');
     }
     if (cardWrapEl) {
-      cardWrapEl.classList.remove('is-open', 'is-top');
+      cardWrapEl.classList.remove('is-open', 'is-top', 'is-above-fab');
       cardWrapEl.setAttribute('aria-hidden', 'true');
       setTimeout(() => {
         if (!state.active && cardWrapEl) {
