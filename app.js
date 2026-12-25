@@ -9028,6 +9028,11 @@
     const isMaster = isMasterAccount();
     const isStandalonePwa = isRunningStandalonePwa();
     const fxUpdatedTime = formatSyncTime(state.fx.updatedAt);
+    const supportEmail = (state.auth.user && state.auth.user.email && String(state.auth.user.email).trim())
+      ? String(state.auth.user.email).trim()
+      : 'Belum login';
+    const supportWaText = `Halo Admin GrowFlow, saya mengalami kendala pada aplikasi GrowFlow v1.0.\nEmail akun: ${supportEmail}\nKendala: `;
+    const supportWaUrl = `https://wa.me/628815374228?text=${encodeURIComponent(supportWaText)}`;
 
     root.innerHTML = `
       <div class="stack-md">
@@ -9086,6 +9091,28 @@
             </div>
             <svg class="trash-menu-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
+        </section>
+
+        <section class="card trash-menu-card">
+          <a
+            href="${escapeHtml(supportWaUrl)}"
+            class="trash-menu-trigger support-menu-trigger"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <div class="trash-menu-left">
+              <span class="support-menu-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+              </span>
+              <div class="trash-menu-copy">
+                <div class="trash-menu-title-row">
+                  <h4>Bantuan &amp; Hubungi Admin</h4>
+                </div>
+                <p>Jika ada kendala, hubungi admin di WA: 08815374228</p>
+              </div>
+            </div>
+            <svg class="trash-menu-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </a>
         </section>
 
         <section class="card" data-onboarding-target="install-pwa">
