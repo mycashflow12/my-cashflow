@@ -9758,6 +9758,24 @@
     }
     content.innerHTML = html;
     content.scrollTop = 0;
+    const numericInputs = content.querySelectorAll('input[inputmode="numeric"], input[inputmode="decimal"]');
+    if (numericInputs.length) {
+      const nonce = Date.now().toString(36);
+      numericInputs.forEach((inp, idx) => {
+        inp.setAttribute('autocomplete', 'off');
+        inp.setAttribute('autocorrect', 'off');
+        inp.setAttribute('autocapitalize', 'off');
+        inp.setAttribute('spellcheck', 'false');
+        inp.setAttribute('data-lpignore', 'true');
+        inp.setAttribute('data-form-type', 'other');
+        if (!inp.getAttribute('name')) {
+          inp.setAttribute('name', `gf_num_${nonce}_${idx}`);
+        }
+        if (inp.form) {
+          inp.form.setAttribute('autocomplete', 'off');
+        }
+      });
+    }
     backdrop.classList.add('open');
     document.body.style.overflow = 'hidden';
     if (shell) shell.style.overflow = 'hidden';
@@ -11522,7 +11540,7 @@
         <h3 class="sheet-title">${existing ? 'Edit Pengeluaran Harian' : 'Tambah Pengeluaran Harian'}</h3>
         <button class="icon-btn" data-action="close-modal" aria-label="Tutup">&times;</button>
       </div>
-      <form id="daily-editor-form" class="form-stack">
+      <form id="daily-editor-form" class="form-stack" autocomplete="off">
         <div class="field">
           <label for="d-date">Tanggal</label>
           <input id="d-date" class="input-control tabular" type="date" required value="${escapeHtml(initialDate)}" />
@@ -11535,7 +11553,7 @@
               <button type="button" class="cat-chip ${cat.toLowerCase() === initialCategory.toLowerCase() ? 'active' : ''}" data-cat-pick="${escapeHtml(cat)}">${escapeHtml(cat)}</button>
             `).join('')}
           </div>
-          <input id="d-category" class="input-control" type="text" required
+          <input id="d-category" class="input-control" type="text" required autocomplete="off"
             placeholder="Pilih di atas atau ketik kategori sendiri"
             value="${escapeHtml(initialCategory)}" />
         </div>
@@ -11544,6 +11562,7 @@
           <label for="d-amount">Nominal (Rp) — otomatis memotong Sisa Kas</label>
           <div class="amount-input-row">
             <input id="d-amount" class="input-control tabular" type="text" inputmode="numeric" required
+              autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
               placeholder="Contoh: 25000 atau 15000+10000"
               value="${escapeHtml(initialAmount)}" />
             <div class="math-op-group">
