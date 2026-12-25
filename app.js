@@ -5578,51 +5578,75 @@
     }
   }
 
-  function computeCurrentMonthDailyExpenses() {
+  function computeHomeHeroCashflowSummary() {
+    const months = Array.isArray(state.months) ? state.months : [];
+    if (months.length === 0) {
+      return {
+        hasMonth: false,
+        monthShort: '',
+        income: 0,
+        allocated: 0,
+        allocatedRate: 0,
+        dailyExpenses: 0
+      };
+    }
+
     const now = new Date();
     const curYear = now.getFullYear();
     const curMonth = now.getMonth() + 1;
-    const curPrefix = `${curYear}-${String(curMonth).padStart(2, '0')}-`;
-    const rawMonthFull = MONTH_NAMES[curMonth - 1] || '';
-    const monthLabelFull = rawMonthFull ? rawMonthFull.charAt(0) + rawMonthFull.slice(1).toLowerCase() : '';
-    const monthLabelShort = MONTH_SHORT_NAMES[curMonth - 1] || '';
-
-    let total = 0;
-    let count = 0;
-    state.months.forEach((m) => {
-      const list = Array.isArray(m.dailyExpenses) ? m.dailyExpenses : [];
-      list.forEach((d) => {
-        const matchesDate = typeof d.date === 'string' && d.date.startsWith(curPrefix);
-        const fallbackMatch = !d.date && Number(m.year) === curYear && Number(m.month) === curMonth;
-        if (matchesDate || fallbackMatch) {
-          total += Number(d.amount) || 0;
-          count += 1;
-        }
-      });
+    const currentMonthObj = months.find((m) => {
+      const rmy = resolveMonthYear(m);
+      return rmy.year === curYear && rmy.month === curMonth;
     });
+    const targetMonthObj = currentMonthObj || months[months.length - 1];
+    const rmy = resolveMonthYear(targetMonthObj);
+    const monthShort = MONTH_SHORT_NAMES[rmy.month - 1] || '';
+    const met = computeMonthMetrics(targetMonthObj);
 
-    return { total, count, curYear, curMonth, monthLabelShort, monthLabelFull };
+    const income = Math.max(0, Math.round(Number(met.totalIncome) || 0));
+    const allocated = Math.max(0, Math.round(Number(met.totalInvested) || 0));
+    const allocatedRate = income > 0 && Number.isFinite(allocated / income)
+      ? allocated / income
+      : 0;
+    const dailyExpenses = Math.max(0, Math.round(Number(met.totalDailyExpenses) || 0));
+
+    return {
+      hasMonth: true,
+      monthShort,
+      income,
+      allocated,
+      allocatedRate,
+      dailyExpenses
+    };
   }
 
   function renderOverview() {
     const root = document.getElementById('view-overview');
     const summary = computePortfolioSummary();
-    const currentDaily = computeCurrentMonthDailyExpenses();
+    const heroCashflow = computeHomeHeroCashflowSummary();
     const series = summary.monthlySeries;
     if (state.selectedNetWorthChartIdx == null || state.selectedNetWorthChartIdx >= series.length) {
       state.selectedNetWorthChartIdx = Math.max(0, series.length - 1);
     }
     const activeNetWorthPoint = series[state.selectedNetWorthChartIdx];
-    const lastSeries = series[series.length - 1];
 
     const fxPillText = state.fx.rate
       ? `1 USD ≈ ${formatRp(state.fx.rate)}`
       : (state.fx.loading ? '1 USD ≈ Memuat...' : '1 USD • Offline');
 
-    const lastDepositVal = Math.max(0, Math.round(Number(lastSeries && lastSeries.investedOnly) || 0));
-    const lastDepositText = maskOverviewMoney((lastDepositVal > 0 ? '+' : '') + formatRp(lastDepositVal));
-    const lastDepositClass = lastDepositVal > 0 ? 'is-emerald' : 'is-dark';
-    const dailyText = maskOverviewMoney(formatRp(currentDaily.total));
+    const monthSuffix = heroCashflow.hasMonth && heroCashflow.monthShort
+      ? ` (${heroCashflow.monthShort})`
+      : '';
+    const incomeText = maskOverviewMoney(formatRp(heroCashflow.income));
+    const allocatedText = maskOverviewMoney(formatRp(heroCashflow.allocated));
+    const allocatedPctText = formatPct(heroCashflow.allocatedRate);
+    const dailyText = maskOverviewMoney(formatRp(heroCashflow.dailyExpenses));
+    const getHeroMetaSizeClass = (text) => {
+      const len = String(text || '').length;
+      if (len >= 15) return 'is-xlong';
+      if (len >= 13) return 'is-long';
+      return '';
+    };
     const heroAmountText = maskOverviewMoney(formatRp(summary.totalPortfolio));
 
     const totalPnl = summary.totalAssetPnl || computeTotalAssetPnl(
@@ -5677,16 +5701,19 @@
 
           <div class="hero-meta-row">
             <div class="hero-meta-item">
-              <span class="hero-meta-label">Setoran Bulan Terakhir</span>
-              <span class="hero-meta-value ${lastDepositClass} ${lastDepositText.length >= 14 ? 'is-long' : ''} tabular">${escapeHtml(lastDepositText)}</span>
+              <span class="hero-meta-label">Pemasukan${escapeHtml(monthSuffix)}</span>
+              <span class="hero-meta-value is-income ${getHeroMetaSizeClass(incomeText)} tabular" title="${escapeHtml(incomeText)}">${escapeHtml(incomeText)}</span>
             </div>
             <div class="hero-meta-item">
-              <span class="hero-meta-label">Rata-rata Alokasi / Disisihkan</span>
-              <span class="hero-meta-value is-dark tabular">${escapeHtml(formatPct(summary.avgInvestRate))}</span>
+              <span class="hero-meta-label">Alokasi Dana${escapeHtml(monthSuffix)}</span>
+              <div class="hero-meta-value-group">
+                <span class="hero-meta-value is-blue ${getHeroMetaSizeClass(allocatedText)} tabular" title="${escapeHtml(allocatedText)}">${escapeHtml(allocatedText)}</span>
+                <span class="hero-meta-pct-pill tabular" title="Rasio alokasi dana terhadap pemasukan">${escapeHtml(allocatedPctText)}</span>
+              </div>
             </div>
             <div class="hero-meta-item">
-              <span class="hero-meta-label">Pengeluaran Harian (${escapeHtml(currentDaily.monthLabelFull)})</span>
-              <span class="hero-meta-value is-coral ${dailyText.length >= 14 ? 'is-long' : ''} tabular">${escapeHtml(dailyText)}</span>
+              <span class="hero-meta-label">Pengeluaran${escapeHtml(monthSuffix)}</span>
+              <span class="hero-meta-value is-expense ${getHeroMetaSizeClass(dailyText)} tabular" title="${escapeHtml(dailyText)}">${escapeHtml(dailyText)}</span>
             </div>
           </div>
         </section>
