@@ -1,5 +1,5 @@
 /* ==========================================================================
-   GrowFlow — Interactive Onboarding (15-Step Product Tour)
+   GrowFlow — Interactive Onboarding (16-Step Product Tour)
    Clean, minimal fintech floating card (desktop) & bottom sheet (mobile).
    Backdrop & card wrap are mounted directly on document.body (portal-like)
    with explicit inline z-index layering so highlighted elements never
@@ -192,9 +192,19 @@
       scrollBlock: 'start'
     },
     {
+      id: 'trash-history',
+      badge: 'Sampah & Pemulihan',
+      title: '15. Sampah (Riwayat Hapus)',
+      description:
+        'Tidak sengaja menghapus transaksi atau bulan Cashflow? Tenang, kamu bisa memulihkannya kembali di sini (menyimpan hingga 30 riwayat hapus terakhir).',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>',
+      highlightSelector: ['[data-onboarding-target="trash-history"]'],
+      scrollBlock: 'center'
+    },
+    {
       id: 'ai-assistant',
       badge: 'GrowFlow AI',
-      title: '15. Tanya GrowFlow AI',
+      title: '16. Tanya GrowFlow AI',
       description:
         'Butuh evaluasi portofolio atau saran pengelolaan keuangan? Tanyakan langsung ke GrowFlow AI yang sudah terhubung dengan data keuanganmu. Semua sudah siap!',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9L19 16z"/></svg>',

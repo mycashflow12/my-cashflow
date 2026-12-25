@@ -9053,7 +9053,7 @@
           </section>
         ` : ''}
 
-        <section class="card trash-menu-card">
+        <section class="card trash-menu-card" data-onboarding-target="trash-history">
           <button type="button" class="trash-menu-trigger" data-action="open-trash-view">
             <div class="trash-menu-left">
               <span class="trash-menu-icon" aria-hidden="true">
@@ -9081,7 +9081,7 @@
                 <div class="trash-menu-title-row">
                   <h4>Putar Ulang Panduan</h4>
                 </div>
-                <p>Buka kembali tur interaktif 15 langkah untuk mengenal fitur utama GrowFlow.</p>
+                <p>Buka kembali tur interaktif 16 langkah untuk mengenal fitur utama GrowFlow.</p>
               </div>
             </div>
             <svg class="trash-menu-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
@@ -13667,7 +13667,7 @@
               || (state.months.length ? state.months[state.months.length - 1].id : INITIAL_ASSETS_TAB_ID);
           };
 
-          if (stepId === 'install-app' || stepId === 'account-cloud') {
+          if (stepId === 'install-app' || stepId === 'account-cloud' || stepId === 'trash-history') {
             const needRender = state.activeTab !== 'data' || state.accountSubView !== 'main';
             state.accountSubView = 'main';
             if (needRender) {
