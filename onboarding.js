@@ -285,7 +285,13 @@
       highlightTimer = null;
     }
     if (state.activeHighlightEntries.length) {
-      state.activeHighlightEntries.forEach(({ el, prevZIndex, prevPosition }) => {
+      state.activeHighlightEntries.forEach(({
+        el,
+        prevZIndex,
+        prevPosition,
+        prevScrollMarginTop,
+        prevScrollMarginBottom
+      }) => {
         if (!el) return;
         if (el.classList) {
           el.classList.remove(
@@ -296,18 +302,47 @@
         }
         el.style.zIndex = prevZIndex;
         el.style.position = prevPosition;
+        el.style.scrollMarginTop = prevScrollMarginTop;
+        el.style.scrollMarginBottom = prevScrollMarginBottom;
       });
       state.activeHighlightEntries = [];
     }
   }
 
+  function getScrollMetrics() {
+    const se = document.scrollingElement || document.documentElement;
+    const body = document.body;
+    const scrollY = Math.max(
+      window.scrollY || 0,
+      window.pageYOffset || 0,
+      se ? se.scrollTop : 0,
+      body ? body.scrollTop : 0
+    );
+    const docH = Math.max(
+      se ? se.scrollHeight : 0,
+      document.documentElement ? document.documentElement.scrollHeight : 0,
+      body ? body.scrollHeight : 0
+    );
+    const vh = window.innerHeight || (se ? se.clientHeight : 800) || 800;
+    return { scrollY, docH, vh };
+  }
+
+  function getVisibleHeaderHeight() {
+    const header = document.querySelector('.app-header');
+    if (!header) return 0;
+    const style = window.getComputedStyle ? window.getComputedStyle(header) : null;
+    if (style && (style.display === 'none' || style.visibility === 'hidden')) return 0;
+    return Math.round(header.getBoundingClientRect().height || 0);
+  }
+
   function updateMobileCardPlacementAndScroll(primary, step) {
     if (!primary || !cardWrapEl) return;
     const isMobile = window.innerWidth < 768;
-    const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    const headerH = getVisibleHeaderHeight();
 
     if (!isMobile) {
       cardWrapEl.classList.remove('is-top');
+      primary.style.scrollMarginTop = `${headerH + 20}px`;
       if (typeof primary.scrollIntoView === 'function') {
         const block = (step && step.scrollBlock) || 'center';
         try {
@@ -319,52 +354,41 @@
       return;
     }
 
+    const { scrollY, docH, vh } = getScrollMetrics();
     const cardEl = cardWrapEl.querySelector('.gf-ob-card');
     const cardH = cardEl ? Math.max(cardEl.getBoundingClientRect().height, 220) : 260;
     const rect = primary.getBoundingClientRect();
-    const scrollY = window.scrollY || window.pageYOffset || 0;
-    const docH = Math.max(
-      document.documentElement.scrollHeight,
-      document.body.scrollHeight
-    );
     const absTop = rect.top + scrollY;
     const absBottom = rect.bottom + scrollY;
     const spaceBelowInDoc = Math.max(0, docH - absBottom);
-    const topSafePad = 18;
-    const bottomSafePad = 18;
 
     // Flip the mobile guide card to the top when the highlighted target sits
     // near the bottom of the page so the bottom sheet never covers it.
-    const shouldPlaceTop = spaceBelowInDoc < (cardH + 28) && absTop > (cardH + 24);
+    const shouldPlaceTop = spaceBelowInDoc < (cardH + 40) && absTop > (cardH + 24);
     cardWrapEl.classList.toggle('is-top', shouldPlaceTop);
 
-    let targetScrollY;
+    let block = 'start';
     if (shouldPlaceTop) {
-      const safeTop = cardH + 24;
-      const safeHeight = Math.max(120, vh - safeTop - bottomSafePad);
-      if (rect.height <= safeHeight) {
-        const desiredTopInView = safeTop + Math.max(0, (safeHeight - rect.height) / 2);
-        targetScrollY = absTop - desiredTopInView;
-      } else {
-        targetScrollY = absTop - safeTop;
-      }
+      const safeTop = cardH + 28;
+      const safeBottom = 96;
+      primary.style.scrollMarginTop = `${safeTop}px`;
+      primary.style.scrollMarginBottom = `${safeBottom}px`;
+      const availableH = Math.max(120, vh - safeTop - safeBottom);
+      block = rect.height <= availableH ? 'end' : 'start';
     } else {
-      const safeBottom = vh - cardH - 20;
-      const safeHeight = Math.max(120, safeBottom - topSafePad);
-      if (rect.height <= safeHeight && (!step || step.scrollBlock !== 'start')) {
-        const desiredTopInView = topSafePad + Math.max(0, (safeHeight - rect.height) / 2);
-        targetScrollY = absTop - desiredTopInView;
-      } else {
-        targetScrollY = absTop - topSafePad;
-      }
+      primary.style.scrollMarginTop = `${headerH + 18}px`;
+      primary.style.scrollMarginBottom = `${cardH + 28}px`;
+      block = 'start';
     }
 
-    const maxScrollY = Math.max(0, docH - vh);
-    const clampedScrollY = Math.max(0, Math.min(maxScrollY, Math.round(targetScrollY)));
-    try {
-      window.scrollTo({ top: clampedScrollY, behavior: 'smooth' });
-    } catch (err) {
-      window.scrollTo(0, clampedScrollY);
+    // Use native scrollIntoView so Samsung Internet, Android Chrome, and iOS Safari
+    // always scroll whichever element is the active scroll container.
+    if (typeof primary.scrollIntoView === 'function') {
+      try {
+        primary.scrollIntoView({ behavior: 'smooth', block, inline: 'nearest' });
+      } catch (err) {
+        primary.scrollIntoView();
+      }
     }
   }
 
@@ -379,7 +403,9 @@
         const entry = {
           el,
           prevZIndex: el.style.zIndex,
-          prevPosition: el.style.position
+          prevPosition: el.style.position,
+          prevScrollMarginTop: el.style.scrollMarginTop,
+          prevScrollMarginBottom: el.style.scrollMarginBottom
         };
         const transparentBg = isTransparentBackground(el);
         el.classList.add('gf-ob-highlight');
