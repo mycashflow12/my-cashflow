@@ -9897,7 +9897,7 @@
         <div class="field">
           <label for="g-name">Nama Target</label>
           <input id="g-name" class="input-control" type="text" maxlength="60"
-            placeholder="Contoh: Nikah, Beli Motor, Naik Gunung"
+            placeholder="Contoh: Nikah, Beli Motor, Liburan"
             value="${escapeHtml(initName)}" />
         </div>
 
