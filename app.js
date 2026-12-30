@@ -548,10 +548,17 @@
       || /^dana\s+darurat(\s+rupiah)?$/i.test(raw);
   }
 
+  const CANONICAL_INSTRUMENT_NAMES = [
+    'Dana Darurat', 'USD Cash', 'Saham ID', 'US Stock', 'US ETF', 'RDPU', 'Gold', 'Bonds', 'BTC'
+  ];
+
   function canonicalInstrumentKey(name) {
     const normalized = normalizeLegacyLabel(name);
     if (isEmergencyIdrName(normalized)) return 'Dana Darurat';
-    return normalized;
+    if (isUsdCashName(normalized)) return 'USD Cash';
+    const low = normalized.toLowerCase();
+    const matched = CANONICAL_INSTRUMENT_NAMES.find((c) => c.toLowerCase() === low);
+    return matched || normalized;
   }
 
   function cleanLegacySeedNotes(months) {
@@ -615,7 +622,7 @@
       ? raw.assets.filter(Boolean).map((it) => ({
           id: it.id || uid(),
           name: normalizeLegacyLabel(it.name || ''),
-          amount: Number(it.amount) || 0,
+          amount: Math.max(0, Number(it.amount) || 0),
           type: it.type === 'emergency' ? 'emergency' : 'investment',
           note: typeof it.note === 'string' ? it.note : ''
         }))
@@ -623,7 +630,7 @@
     const cashVal = Number(raw && raw.cash);
     return {
       assets,
-      cash: isFinite(cashVal) ? cashVal : 0,
+      cash: isFinite(cashVal) ? Math.max(0, cashVal) : 0,
       skipped: Boolean(raw && raw.skipped)
     };
   }
@@ -2476,7 +2483,7 @@
     const totalIncome = month.income.reduce((s, it) => s + (Number(it.amount) || 0), 0);
     const totalAllocation = month.allocations.reduce((s, it) => s + (Number(it.amount) || 0), 0);
     const totalInvested = month.allocations
-      .filter((it) => isInvestmentType(it.type) || isGoalType(it.type))
+      .filter((it) => isInvestmentType(it.type) || isGoalType(it.type) || isUsdCashName(it.name))
       .reduce((s, it) => s + (Number(it.amount) || 0), 0);
     const dailyList = Array.isArray(month.dailyExpenses) ? month.dailyExpenses : [];
     const totalDailyExpenses = dailyList.reduce((s, it) => s + (Number(it.amount) || 0), 0);
@@ -2509,18 +2516,39 @@
     return String(alloc.name || '').trim().toLowerCase() === String(goal.name || '').trim().toLowerCase();
   }
 
-  function getGoalCashflowContributions(goal) {
-    let principalTotal = 0;
-    const history = [];
+  function buildExclusiveGoalContributionsMap(goalsList) {
+    const validGoals = (Array.isArray(goalsList) ? goalsList : []).filter(Boolean);
+    const map = new Map();
+    validGoals.forEach((g) => {
+      map.set(g.id, { principalTotal: 0, history: [] });
+    });
+
     (Array.isArray(state.months) ? state.months : []).forEach((m) => {
       if (!m || !Array.isArray(m.allocations)) return;
       const rmy = resolveMonthYear(m);
       m.allocations.forEach((alloc) => {
-        if (!matchAllocationToGoal(alloc, goal)) return;
+        if (!alloc || !isGoalType(alloc.type)) return;
         const amt = Math.round(Number(alloc.amount) || 0);
         if (amt <= 0) return;
-        principalTotal += amt;
-        history.push({
+
+        let matched = null;
+        if (alloc.goalId) {
+          matched = validGoals.find((g) => g.id && String(alloc.goalId) === String(g.id)) || null;
+        }
+        if (!matched && !alloc.goalId) {
+          const allocLow = String(alloc.name || '').trim().toLowerCase();
+          if (allocLow) {
+            matched = validGoals.find((g) => g.status === 'active' && String(g.name || '').trim().toLowerCase() === allocLow)
+              || validGoals.find((g) => g.status !== 'active' && String(g.name || '').trim().toLowerCase() === allocLow)
+              || null;
+          }
+        }
+        if (!matched) return;
+
+        const bucket = map.get(matched.id);
+        if (!bucket) return;
+        bucket.principalTotal += amt;
+        bucket.history.push({
           monthId: m.id,
           monthLabel: m.label || `${MONTH_NAMES[rmy.month - 1]} ${rmy.year}`,
           year: rmy.year,
@@ -2531,8 +2559,89 @@
         });
       });
     });
-    history.sort((a, b) => (b.year * 100 + b.month) - (a.year * 100 + a.month));
-    return { principalTotal, history };
+
+    map.forEach((bucket) => {
+      bucket.history.sort((a, b) => (b.year * 100 + b.month) - (a.year * 100 + a.month));
+    });
+    return map;
+  }
+
+  function getGoalCashflowContributions(goal) {
+    const map = buildExclusiveGoalContributionsMap(state.financialGoals);
+    if (goal && goal.id && map.has(goal.id)) {
+      return map.get(goal.id);
+    }
+    return { principalTotal: 0, history: [] };
+  }
+
+  function cleanupGoalCashflowAllocations(goal, mode = 'remove') {
+    if (!goal || !goal.id) return;
+    const contribMap = buildExclusiveGoalContributionsMap(state.financialGoals);
+    const bucket = contribMap.get(goal.id);
+    const matchedIdsByMonth = new Map();
+    if (bucket && Array.isArray(bucket.history)) {
+      bucket.history.forEach((h) => {
+        if (!matchedIdsByMonth.has(h.monthId)) matchedIdsByMonth.set(h.monthId, new Set());
+        matchedIdsByMonth.get(h.monthId).add(h.itemId);
+      });
+    }
+
+    (state.months || []).forEach((m) => {
+      if (!m || !Array.isArray(m.allocations)) return;
+      const matchedSet = matchedIdsByMonth.get(m.id);
+      if (mode === 'convert_expense') {
+        m.allocations.forEach((alloc) => {
+          if (!alloc || !isGoalType(alloc.type)) return;
+          const isMatch = (matchedSet && matchedSet.has(alloc.id)) || (alloc.goalId && String(alloc.goalId) === String(goal.id));
+          if (isMatch) {
+            alloc.type = 'expense';
+            delete alloc.goalId;
+          }
+        });
+      } else {
+        m.allocations = m.allocations.filter((alloc) => {
+          if (!alloc || !isGoalType(alloc.type)) return true;
+          const isMatch = (matchedSet && matchedSet.has(alloc.id)) || (alloc.goalId && String(alloc.goalId) === String(goal.id));
+          return !isMatch;
+        });
+      }
+    });
+
+    // Preserve Sisa Kas / Total Aset if a returned yield goal had settledAmount !== principal
+    if (mode === 'return_cash_history') {
+      const principal = bucket ? Math.round(Number(bucket.principalTotal) || 0) : 0;
+      const hasYield = isYieldGoalInstrument(goal.instrument);
+      const yieldDelta = hasYield ? Math.round(Number(goal.manualYieldDelta) || 0) : 0;
+      const fallbackVal = Math.max(0, Math.round(principal + yieldDelta));
+      const retAmt = Math.max(0, Math.round(Number(goal.settledAmount) || fallbackVal));
+      const netDelta = retAmt - principal;
+      if (netDelta !== 0) {
+        const settledIso = goal.settledAt ? String(goal.settledAt).slice(0, 10) : '';
+        const targetMonth = (/^\d{4}-\d{2}-\d{2}$/.test(settledIso)
+          ? resolveOrCreateMonthForDate(settledIso)
+          : (findCurrentCalendarMonth() || (state.months.length ? state.months[state.months.length - 1] : null)));
+        if (targetMonth) {
+          if (netDelta > 0) {
+            if (!Array.isArray(targetMonth.income)) targetMonth.income = [];
+            targetMonth.income.push({
+              id: uid(),
+              name: `Imbal Hasil Target (${goal.name})`,
+              amount: netDelta,
+              note: 'Imbal hasil target yang dikembalikan ke Sisa Kas'
+            });
+          } else {
+            if (!Array.isArray(targetMonth.allocations)) targetMonth.allocations = [];
+            targetMonth.allocations.push({
+              id: uid(),
+              name: `Selisih Target (${goal.name})`,
+              type: 'expense',
+              amount: Math.abs(netDelta),
+              note: 'Selisih nilai target saat dicairkan ke Sisa Kas'
+            });
+          }
+        }
+      }
+    }
   }
 
   function formatGoalRemainingTime(monthsRemaining, isPast) {
@@ -2665,6 +2774,7 @@
 
   function computeFinancialGoalsSummary() {
     const rawGoals = Array.isArray(state.financialGoals) ? state.financialGoals : [];
+    const contribMap = buildExclusiveGoalContributionsMap(rawGoals);
     const nowDate = new Date();
     const all = [];
     const active = [];
@@ -2680,7 +2790,7 @@
 
     rawGoals.forEach((goal) => {
       if (!goal) return;
-      const contrib = getGoalCashflowContributions(goal);
+      const contrib = contribMap.get(goal.id) || { principalTotal: 0, history: [] };
       const principal = contrib.principalTotal;
       const hasYield = isYieldGoalInstrument(goal.instrument);
       const yieldDelta = hasYield ? (Math.round(Number(goal.manualYieldDelta) || 0)) : 0;
@@ -3003,7 +3113,7 @@
       }
       const prev = byInstrument.get(key) || {
         name: key,
-        type: item.type,
+        type: isUsd ? 'emergency' : item.type,
         amount: 0,
         color: getCategoryColor({ ...item, name: key }),
         isUsdCash: isUsd
@@ -3048,7 +3158,7 @@
         }
         const prev = byInstrument.get(key) || {
           name: key,
-          type: item.type,
+          type: isUsd ? 'emergency' : item.type,
           amount: 0,
           color: getCategoryColor({ ...item, name: key }),
           isUsdCash: isUsd
@@ -3093,29 +3203,45 @@
 
     const syncJournalAsset = (assetName, trackLivePrice = true) => {
       if (!window.AssetJournalStore) return;
-      const entry = byInstrument.get(assetName);
+      let entry = byInstrument.get(assetName);
       const aData = window.AssetJournalStore.computeAssetPortfolio(assetName, state.fx.rate, {
         allocatedIdr: entry ? entry.amount : 0
       });
       if (aData.transactions.length > 0) {
-        const realPl = Math.round(Number(aData.realizedPlIdr) || 0);
-        const divIdr = Math.round(Number(aData.dividendIdr) || 0);
-        portfolioRealizedPlIdr += realPl;
-        portfolioDividendIdr += divIdr;
-        if (realPl !== 0 || divIdr !== 0) {
-          portfolioIncomeBreakdown.push({
-            name: assetName,
-            color: entry ? entry.color : getCategoryColor({ name: assetName, type: 'investment' }),
-            realizedPlIdr: realPl,
-            dividendIdr: divIdr,
-            totalIdr: realPl + divIdr
-          });
+        const isUsd = isUsdCashName(assetName);
+        const isInvestPortfolio = isPortfolioInvestmentAsset({
+          name: assetName,
+          type: isUsd ? 'emergency' : 'investment',
+          isUsdCash: isUsd
+        });
+        if (isInvestPortfolio) {
+          const realPl = Math.round(Number(aData.realizedPlIdr) || 0);
+          const divIdr = Math.round(Number(aData.dividendIdr) || 0);
+          portfolioRealizedPlIdr += realPl;
+          portfolioDividendIdr += divIdr;
+          if (realPl !== 0 || divIdr !== 0) {
+            portfolioIncomeBreakdown.push({
+              name: assetName,
+              color: entry ? entry.color : getCategoryColor({ name: assetName, type: 'investment' }),
+              realizedPlIdr: realPl,
+              dividendIdr: divIdr,
+              totalIdr: realPl + divIdr
+            });
+          }
         }
-      }
-      if (!entry) return;
-      if (aData.transactions.length > 0) {
+        if (!entry) {
+          const fallbackType = isUsd ? 'emergency' : 'investment';
+          entry = {
+            name: assetName,
+            type: fallbackType,
+            amount: 0,
+            color: getCategoryColor({ name: assetName, type: fallbackType }),
+            isUsdCash: isUsd
+          };
+          byInstrument.set(assetName, entry);
+        }
         const allocated = entry.amount;
-        const displayValue = aData.totalCombinedValueIdr;
+        const displayValue = Math.max(0, Math.round(Number(aData.totalCombinedValueIdr) || 0));
         const delta = displayValue - allocated;
         const allocBase = (aData.totalModalIdr || 0) + (aData.availableBalanceIdr || 0);
         const allocPlPct = allocBase > 0 ? (aData.unrealizedPlIdr || 0) / allocBase : 0;
@@ -3124,7 +3250,10 @@
         const extOutIdr = aData.withdrawToExternalIdr || 0;
 
         entry.amount = displayValue;
-        entry.netModalIdr = Math.max(0, Math.round(allocated - cashOutIdr - emOutIdr - extOutIdr));
+        entry.netModalIdr = Math.max(
+          Math.round(Number(aData.totalModalIdr) || 0),
+          Math.max(0, Math.round(allocated - cashOutIdr - emOutIdr - extOutIdr))
+        );
         entry.btcLiveMeta = {
           hasActivePosition: aData.holdings.length > 0,
           unrealizedPlPct: allocPlPct,
@@ -3159,36 +3288,43 @@
     syncJournalAsset('USD Cash', true);
     syncJournalAsset('Gold', true);
 
-    // Sync Dana Darurat (Kas Siaga): Saldo = (Alokasi Masuk + Transfer Withdraw) - Total Digunakan
+    // Sync Dana Darurat (Kas Siaga): Saldo = max(0, (Alokasi Masuk + Transfer Withdraw) - Total Digunakan)
     // Tetap masuk dalam Total Aset di Home, tetapi dikecualikan dari Total PnL & totalLiveDelta
-    if (totalWithdrawToEmergency > 0 && !byInstrument.has('Dana Darurat')) {
-      byInstrument.set('Dana Darurat', {
-        name: 'Dana Darurat',
-        type: 'emergency',
-        amount: 0,
-        color: getCategoryColor({ name: 'Dana Darurat', type: 'emergency' }),
-        isUsdCash: false
-      });
-    }
     let totalEmergencyUsed = 0;
-    const emergencyEntry = byInstrument.get('Dana Darurat');
-    if (emergencyEntry && window.AssetJournalStore) {
+    if (window.AssetJournalStore) {
+      const existingEm = byInstrument.get('Dana Darurat');
       const emData = window.AssetJournalStore.computeAssetPortfolio('Dana Darurat', state.fx.rate, {
-        allocatedIdr: emergencyEntry.amount
+        allocatedIdr: existingEm ? existingEm.amount : 0
       });
       const usedIdr = emData.totalUsedIdr || 0;
       const incomingWithdrawIdr = emData.incomingWithdrawTotalIdr || 0;
-      if (emData.allocatedIdr > 0 || usedIdr > 0 || incomingWithdrawIdr > 0) {
-        emergencyEntry.hasEmergencyHistory = true;
+      let emergencyEntry = existingEm;
+      if (!emergencyEntry && (totalWithdrawToEmergency > 0 || incomingWithdrawIdr > 0 || usedIdr > 0)) {
+        emergencyEntry = {
+          name: 'Dana Darurat',
+          type: 'emergency',
+          amount: 0,
+          color: getCategoryColor({ name: 'Dana Darurat', type: 'emergency' }),
+          isUsdCash: false
+        };
+        byInstrument.set('Dana Darurat', emergencyEntry);
       }
-      if (usedIdr > 0 || incomingWithdrawIdr > 0) {
-        const nextBal = Math.round(emData.currentBalanceIdr);
-        const delta = nextBal - emergencyEntry.amount;
-        emergencyEntry.amount = nextBal;
-        cumulative += delta;
-        if (usedIdr > 0) {
-          totalEmergencyUsed = usedIdr;
-          pureModalTotal -= usedIdr;
+      if (emergencyEntry) {
+        if (emData.allocatedIdr > 0 || usedIdr > 0 || incomingWithdrawIdr > 0) {
+          emergencyEntry.hasEmergencyHistory = true;
+        }
+        if (usedIdr > 0 || incomingWithdrawIdr > 0) {
+          const nextBal = Math.max(0, Math.round(emData.currentBalanceIdr));
+          const delta = nextBal - emergencyEntry.amount;
+          emergencyEntry.amount = nextBal;
+          cumulative += delta;
+          if (usedIdr > 0) {
+            const effectiveUsed = Math.min(usedIdr, Math.max(0, Math.round(emData.allocatedIdr || 0)));
+            totalEmergencyUsed = effectiveUsed;
+            pureModalTotal -= effectiveUsed;
+          }
+        } else if (emergencyEntry.amount < 0) {
+          emergencyEntry.amount = 0;
         }
       }
     }
@@ -3229,132 +3365,6 @@
         totalPortfolioUnrealizedPlIdr += Math.round(Number(inst.btcLiveMeta.unrealizedPlIdr) || 0);
       }
     });
-
-    // Nominal Total PnL murni dari instrumen investasi (Unrealized P/L + Realized P/L + Dividen/Yield):
-    // 100% sinkron dengan (Statistik -> Performa Aset) + (Total Realized P/L & Dividen/Yield).
-    // Perubahan Saldo Kas / Rekening Awal, Sisa Kas, atau Dana Darurat IDR tidak pernah terhitung sebagai PnL.
-    const pureInvestmentPnlIdr = Math.round(
-      totalPortfolioUnrealizedPlIdr +
-      Math.round(portfolioRealizedPlIdr) +
-      Math.round(portfolioDividendIdr)
-    );
-
-    // Single Source of Truth untuk Total Equity, Akumulasi Modal, Total PnL (Rp & % terhadap Total Modal Investasi)
-    const totalEquityCurrent = Math.round(cumulative);
-    const totalModalCurrent = Math.max(0, Math.round(pureModalTotal));
-    const totalAssetPnl = computeTotalAssetPnl(
-      totalEquityCurrent,
-      totalModalCurrent,
-      totalInvestmentModalIdr,
-      pureInvestmentPnlIdr
-    );
-
-    // Enrich monthlySeries with Total Equity (live for current month, frozen snapshot or Modal fallback for past months)
-    const totalLiveDelta = pureInvestmentPnlIdr;
-    const externalWithdrawEntries = (window.AssetJournalStore && window.AssetJournalStore.getWithdrawExternalEntries)
-      ? window.AssetJournalStore.getWithdrawExternalEntries()
-      : [];
-    const nowDate = new Date();
-    const curYM = nowDate.getFullYear() * 100 + (nowDate.getMonth() + 1);
-    const calIdx = monthlySeries.findIndex((s) => (s.year * 100 + s.month) === curYM);
-    const lastSeriesItem = monthlySeries.length ? monthlySeries[monthlySeries.length - 1] : null;
-    const lastYM = lastSeriesItem ? (lastSeriesItem.year * 100 + lastSeriesItem.month) : 0;
-    const liveIdx = calIdx >= 0
-      ? calIdx
-      : (lastSeriesItem && lastYM >= curYM ? monthlySeries.length - 1 : -1);
-
-    monthlySeries.forEach((s, idx) => {
-      const monthKey = `${s.year}-${String(s.month).padStart(2, '0')}`;
-      const itemYM = s.year * 100 + s.month;
-      let extWithdrawDeduction = 0;
-      if (externalWithdrawEntries.length > 0) {
-        if (idx === liveIdx) {
-          extWithdrawDeduction = totalWithdrawToExternal;
-        } else {
-          extWithdrawDeduction = externalWithdrawEntries.reduce((sum, w) => {
-            const m = /^(\d{4})-(\d{2})/.exec(String(w.txDate || ''));
-            if (!m) return sum;
-            const wYM = parseInt(m[1], 10) * 100 + parseInt(m[2], 10);
-            return wYM <= itemYM ? sum + (Number(w.amountIdr) || 0) : sum;
-          }, 0);
-        }
-      }
-      let modal = Math.max(0, Math.round((Number(s.cumulative) || 0) - extWithdrawDeduction - (idx === liveIdx ? totalEmergencyUsed : 0)));
-      let equity = modal;
-      let investModalBase = Math.max(0, Math.round((Number(s.cumulativePortfolioInvestModal) || 0) - extWithdrawDeduction));
-      let explicitPtPnl;
-      if (idx === liveIdx) {
-        if (idx === monthlySeries.length - 1) {
-          modal = totalAssetPnl.totalModal;
-          equity = totalAssetPnl.totalEquity;
-        } else {
-          equity = Math.round(modal + totalLiveDelta);
-        }
-        investModalBase = totalInvestmentModalIdr;
-        explicitPtPnl = pureInvestmentPnlIdr;
-        recordEquitySnapshot(monthKey, equity);
-      } else if (itemYM < curYM || (liveIdx >= 0 && idx < liveIdx)) {
-        const snap = state.equitySnapshots && state.equitySnapshots[monthKey];
-        if (typeof snap === 'number' && isFinite(snap)) {
-          equity = Math.round(snap);
-        }
-      }
-      const ptPnl = computeTotalAssetPnl(equity, modal, investModalBase, explicitPtPnl);
-      s.monthKey = monthKey;
-      s.modal = ptPnl.totalModal;
-      s.equity = ptPnl.totalEquity;
-      s.investModalBase = ptPnl.pctBase;
-      s.pnl = ptPnl.pnlIdr;
-      s.pnlPct = ptPnl.pnlRatio;
-      s.pnlPctVal = ptPnl.pnlPct;
-      s.pnlInfo = ptPnl;
-      s.isCurrentMonth = (idx === liveIdx);
-
-      // Murni Portofolio Investasi (keluarkan Sisa Kas, Dana Darurat, & Target Keuangan) untuk grafik Home
-      const portfolioExtWithdrawDeduction = externalWithdrawEntries.reduce((sum, w) => {
-        if (!isPortfolioInvestmentAsset({ name: w.assetName, type: 'investment', isUsdCash: isUsdCashName(w.assetName) })) {
-          return sum;
-        }
-        const m = /^(\d{4})-(\d{2})/.exec(String(w.txDate || ''));
-        if (!m) return sum;
-        const wYM = parseInt(m[1], 10) * 100 + parseInt(m[2], 10);
-        return wYM <= itemYM ? sum + (Number(w.amountIdr) || 0) : sum;
-      }, 0);
-      let portfolioModal = Math.max(0, Math.round((Number(s.cumulativePortfolioInvestModal) || 0) - portfolioExtWithdrawDeduction));
-      let portfolioEquity = portfolioModal;
-      if (idx === liveIdx) {
-        if (idx === monthlySeries.length - 1) {
-          portfolioModal = totalInvestmentModalIdr;
-        }
-        portfolioEquity = Math.round(portfolioModal + pureInvestmentPnlIdr);
-        recordPortfolioEquitySnapshot(monthKey, portfolioEquity);
-      } else if (itemYM < curYM || (liveIdx >= 0 && idx < liveIdx)) {
-        const pSnap = state.portfolioEquitySnapshots && state.portfolioEquitySnapshots[monthKey];
-        if (typeof pSnap === 'number' && isFinite(pSnap)) {
-          portfolioEquity = Math.round(pSnap);
-        }
-      }
-      const portfolioPnlInfo = computeTotalAssetPnl(portfolioEquity, portfolioModal);
-      s.portfolioModal = portfolioPnlInfo.totalModal;
-      s.portfolioEquity = portfolioPnlInfo.totalEquity;
-      s.portfolioPnl = portfolioPnlInfo.pnlIdr;
-      s.portfolioPnlPct = portfolioPnlInfo.pnlRatio;
-      s.portfolioPnlPctVal = portfolioPnlInfo.pnlPct;
-      s.portfolioPnlInfo = portfolioPnlInfo;
-    });
-
-    // Total PnL khusus dari instrumen investasi saja (abaikan tabungan/kas & dana darurat)
-    let totalInvestModalIdr = 0;
-    let totalInvestEquityIdr = 0;
-    byInstrument.forEach((inst) => {
-      if (!isPortfolioInvestmentAsset(inst)) return;
-      if (inst.btcLiveMeta && typeof inst.btcLiveMeta.totalModalIdr === 'number' && typeof inst.btcLiveMeta.totalEquityIdr === 'number') {
-        totalInvestModalIdr += inst.btcLiveMeta.totalModalIdr;
-        totalInvestEquityIdr += inst.btcLiveMeta.totalEquityIdr;
-      }
-    });
-    const totalInvestPnlIdr = Math.round(totalInvestEquityIdr - totalInvestModalIdr);
-    const totalInvestPnlPct = totalInvestModalIdr > 0 ? (totalInvestPnlIdr / totalInvestModalIdr) : 0;
 
     const instruments = Array.from(byInstrument.values())
       .filter((inst) => inst.amount > 0 || (inst.btcLiveMeta && inst.btcLiveMeta.hasActivePosition) || inst.hasEmergencyHistory);
@@ -3424,10 +3434,146 @@
       color: getCategoryColor({ name: 'Dana Darurat', type: 'emergency' })
     };
 
-    // Enrich monthlySeries with Total Aset (Kekayaan Bersih) & 3-komponen rincian untuk grafik Home
+    // Nominal Total PnL murni dari instrumen investasi (Unrealized P/L + Realized P/L + Dividen/Yield):
+    // 100% sinkron dengan (Statistik -> Performa Aset) + (Total Realized P/L & Dividen/Yield).
+    // Perubahan Saldo Kas / Rekening Awal, Sisa Kas, atau Dana Darurat IDR tidak pernah terhitung sebagai PnL.
+    const pureInvestmentPnlIdr = Math.round(
+      totalPortfolioUnrealizedPlIdr +
+      Math.round(portfolioRealizedPlIdr) +
+      Math.round(portfolioDividendIdr)
+    );
+
+    // Single Source of Truth untuk Total Aset (Kekayaan Bersih):
+    // Total Aset = Portofolio Investasi + (Dana Darurat + Sisa Kas) + Target Keuangan Aktif
     const liveNetWorthInvest = Math.round(totalInvestmentValueIdr);
     const liveNetWorthCashEmergency = Math.round(emTotalIdr + Math.round(totalCashWithInitial));
-    const liveNetWorthGoals = Math.round(Number(goalsSummary && goalsSummary.totalActiveValue) || 0);
+    const liveNetWorthGoals = Math.max(0, Math.round(Number(goalsSummary && goalsSummary.totalActiveValue) || 0));
+    const totalEquityCurrent = Math.round(
+      liveNetWorthInvest + liveNetWorthCashEmergency + liveNetWorthGoals
+    );
+    const totalModalCurrent = Math.max(
+      0,
+      Math.round(totalInvestmentModalIdr + liveNetWorthCashEmergency + liveNetWorthGoals)
+    );
+    const totalAssetPnl = computeTotalAssetPnl(
+      totalEquityCurrent,
+      totalModalCurrent,
+      totalInvestmentModalIdr,
+      pureInvestmentPnlIdr
+    );
+
+    // Enrich monthlySeries with Total Equity (live for current month, frozen snapshot or Modal fallback for past months)
+    const totalLiveDelta = pureInvestmentPnlIdr;
+    const externalWithdrawEntries = (window.AssetJournalStore && window.AssetJournalStore.getWithdrawExternalEntries)
+      ? window.AssetJournalStore.getWithdrawExternalEntries()
+      : [];
+    const nowDate = new Date();
+    const curYM = nowDate.getFullYear() * 100 + (nowDate.getMonth() + 1);
+    const calIdx = monthlySeries.findIndex((s) => (s.year * 100 + s.month) === curYM);
+    const lastSeriesItem = monthlySeries.length ? monthlySeries[monthlySeries.length - 1] : null;
+    const lastYM = lastSeriesItem ? (lastSeriesItem.year * 100 + lastSeriesItem.month) : 0;
+    const liveIdx = calIdx >= 0
+      ? calIdx
+      : (lastSeriesItem && lastYM >= curYM ? monthlySeries.length - 1 : -1);
+
+    monthlySeries.forEach((s, idx) => {
+      const monthKey = `${s.year}-${String(s.month).padStart(2, '0')}`;
+      const itemYM = s.year * 100 + s.month;
+      let extWithdrawDeduction = 0;
+      if (externalWithdrawEntries.length > 0) {
+        if (idx === liveIdx) {
+          extWithdrawDeduction = totalWithdrawToExternal;
+        } else {
+          extWithdrawDeduction = externalWithdrawEntries.reduce((sum, w) => {
+            const m = /^(\d{4})-(\d{2})/.exec(String(w.txDate || ''));
+            if (!m) return sum;
+            const wYM = parseInt(m[1], 10) * 100 + parseInt(m[2], 10);
+            return wYM <= itemYM ? sum + (Number(w.amountIdr) || 0) : sum;
+          }, 0);
+        }
+      }
+      let modal = Math.max(0, Math.round((Number(s.cumulative) || 0) - extWithdrawDeduction - (idx === liveIdx ? totalEmergencyUsed : 0)));
+      let equity = modal;
+      let investModalBase = Math.max(0, Math.round((Number(s.cumulativePortfolioInvestModal) || 0) - extWithdrawDeduction));
+      let explicitPtPnl;
+      if (idx === liveIdx) {
+        if (idx === monthlySeries.length - 1) {
+          modal = totalAssetPnl.totalModal;
+          equity = totalAssetPnl.totalEquity;
+        } else {
+          equity = Math.round(modal + totalLiveDelta);
+        }
+        investModalBase = totalInvestmentModalIdr;
+        explicitPtPnl = pureInvestmentPnlIdr;
+        recordEquitySnapshot(monthKey, equity);
+      } else if (itemYM < curYM || (liveIdx >= 0 && idx < liveIdx)) {
+        const snap = state.equitySnapshots && state.equitySnapshots[monthKey];
+        if (typeof snap === 'number' && isFinite(snap)) {
+          equity = Math.round(snap);
+        }
+      }
+      const ptPnl = computeTotalAssetPnl(equity, modal, investModalBase, explicitPtPnl);
+      s.monthKey = monthKey;
+      s.modal = ptPnl.totalModal;
+      s.equity = ptPnl.totalEquity;
+      s.investModalBase = ptPnl.pctBase;
+      s.pnl = ptPnl.pnlIdr;
+      s.pnlPct = ptPnl.pnlRatio;
+      s.pnlPctVal = ptPnl.pnlPct;
+      s.pnlInfo = ptPnl;
+      s.isCurrentMonth = (idx === liveIdx);
+
+      // Murni Portofolio Investasi (keluarkan Sisa Kas, Dana Darurat, & Target Keuangan) untuk grafik Statistik
+      const portfolioExtWithdrawDeduction = externalWithdrawEntries.reduce((sum, w) => {
+        if (!isPortfolioInvestmentAsset({ name: w.assetName, type: 'investment', isUsdCash: isUsdCashName(w.assetName) })) {
+          return sum;
+        }
+        const m = /^(\d{4})-(\d{2})/.exec(String(w.txDate || ''));
+        if (!m) return sum;
+        const wYM = parseInt(m[1], 10) * 100 + parseInt(m[2], 10);
+        return wYM <= itemYM ? sum + (Number(w.amountIdr) || 0) : sum;
+      }, 0);
+      let portfolioModal = Math.max(0, Math.round((Number(s.cumulativePortfolioInvestModal) || 0) - portfolioExtWithdrawDeduction));
+      let portfolioEquity = portfolioModal;
+      let explicitPortPnl;
+      if (idx === liveIdx) {
+        if (idx === monthlySeries.length - 1) {
+          portfolioModal = totalInvestmentModalIdr;
+          portfolioEquity = liveNetWorthInvest;
+          explicitPortPnl = pureInvestmentPnlIdr;
+        } else {
+          portfolioEquity = Math.round(portfolioModal + pureInvestmentPnlIdr);
+        }
+        recordPortfolioEquitySnapshot(monthKey, portfolioEquity);
+      } else if (itemYM < curYM || (liveIdx >= 0 && idx < liveIdx)) {
+        const pSnap = state.portfolioEquitySnapshots && state.portfolioEquitySnapshots[monthKey];
+        if (typeof pSnap === 'number' && isFinite(pSnap)) {
+          portfolioEquity = Math.round(pSnap);
+        }
+      }
+      const portfolioPnlInfo = computeTotalAssetPnl(portfolioEquity, portfolioModal, portfolioModal, explicitPortPnl);
+      s.portfolioModal = portfolioPnlInfo.totalModal;
+      s.portfolioEquity = portfolioPnlInfo.totalEquity;
+      s.portfolioPnl = portfolioPnlInfo.pnlIdr;
+      s.portfolioPnlPct = portfolioPnlInfo.pnlRatio;
+      s.portfolioPnlPctVal = portfolioPnlInfo.pnlPct;
+      s.portfolioPnlInfo = portfolioPnlInfo;
+    });
+
+    // Total PnL khusus dari instrumen investasi saja (abaikan tabungan/kas & dana darurat)
+    let totalInvestModalIdr = 0;
+    let totalInvestEquityIdr = 0;
+    byInstrument.forEach((inst) => {
+      if (!isPortfolioInvestmentAsset(inst)) return;
+      if (inst.btcLiveMeta && typeof inst.btcLiveMeta.totalModalIdr === 'number' && typeof inst.btcLiveMeta.totalEquityIdr === 'number') {
+        totalInvestModalIdr += inst.btcLiveMeta.totalModalIdr;
+        totalInvestEquityIdr += inst.btcLiveMeta.totalEquityIdr;
+      }
+    });
+    const totalInvestPnlIdr = Math.round(totalInvestEquityIdr - totalInvestModalIdr);
+    const totalInvestPnlPct = totalInvestModalIdr > 0 ? (totalInvestPnlIdr / totalInvestModalIdr) : 0;
+
+    // Enrich monthlySeries with Total Aset (Kekayaan Bersih) & 3-komponen rincian untuk grafik Home
     monthlySeries.forEach((s, idx) => {
       if (idx === liveIdx) {
         s.netWorth = totalEquityCurrent;
@@ -5587,7 +5733,7 @@
         income: 0,
         allocated: 0,
         allocatedRate: 0,
-        dailyExpenses: 0
+        totalExpenses: 0
       };
     }
 
@@ -5608,7 +5754,7 @@
     const allocatedRate = income > 0 && Number.isFinite(allocated / income)
       ? allocated / income
       : 0;
-    const dailyExpenses = Math.max(0, Math.round(Number(met.totalDailyExpenses) || 0));
+    const totalExpenses = Math.max(0, Math.round(Number(met.totalExpenses) || 0));
 
     return {
       hasMonth: true,
@@ -5616,7 +5762,7 @@
       income,
       allocated,
       allocatedRate,
-      dailyExpenses
+      totalExpenses
     };
   }
 
@@ -5640,7 +5786,7 @@
     const incomeText = maskOverviewMoney(formatRp(heroCashflow.income));
     const allocatedText = maskOverviewMoney(formatRp(heroCashflow.allocated));
     const allocatedPctText = formatPct(heroCashflow.allocatedRate);
-    const dailyText = maskOverviewMoney(formatRp(heroCashflow.dailyExpenses));
+    const expenseText = maskOverviewMoney(formatRp(heroCashflow.totalExpenses));
     const getHeroMetaSizeClass = (text) => {
       const len = String(text || '').length;
       if (len >= 15) return 'is-xlong';
@@ -5713,7 +5859,7 @@
             </div>
             <div class="hero-meta-item">
               <span class="hero-meta-label">Pengeluaran${escapeHtml(monthSuffix)}</span>
-              <span class="hero-meta-value is-expense ${getHeroMetaSizeClass(dailyText)} tabular" title="${escapeHtml(dailyText)}">${escapeHtml(dailyText)}</span>
+              <span class="hero-meta-value is-expense ${getHeroMetaSizeClass(expenseText)} tabular" title="${escapeHtml(expenseText)}">${escapeHtml(expenseText)}</span>
             </div>
           </div>
         </section>
@@ -5799,7 +5945,7 @@
               }
             });
 
-            const investmentSubtotal = investmentCards.reduce((sum, inst) => sum + getSafeAmount(inst), 0);
+            const investmentSubtotal = investmentCards.reduce((sum, inst) => sum + Math.max(0, getSafeAmount(inst)), 0);
             const visibleInvestments = state.hideZeroInstruments
               ? investmentCards.filter((inst) => !isZeroInstrument(inst))
               : investmentCards;
@@ -6215,7 +6361,7 @@
       expenseSub = 'Dari pos alokasi';
     }
 
-    const activeInvestCount = month.allocations.filter((it) => (isInvestmentType(it.type) || isGoalType(it.type)) && (Number(it.amount) || 0) > 0).length;
+    const activeInvestCount = month.allocations.filter((it) => (isInvestmentType(it.type) || isGoalType(it.type) || isUsdCashName(it.name)) && (Number(it.amount) || 0) > 0).length;
     const investSub = activeInvestCount > 0 ? `${activeInvestCount} pos • Investasi, Darurat & Target` : 'Investasi, Darurat & Target';
 
     const incomeFmt = formatRp(met.totalIncome);
@@ -7131,9 +7277,10 @@
         const amt = Math.round(Number(it && it.amount) || 0);
         if (amt <= 0) return;
         const iso = extractCalendarIsoDate(it.date || it.tx_date || it.createdAt, fallbackIso);
-        const isInv = isInvestmentType(it.type);
+        const isUsdCash = isUsdCashName(it.name);
+        const isInv = isInvestmentType(it.type) || isUsdCash;
         const isGoal = isGoalType(it.type);
-        const isEmergency = it.type === 'emergency';
+        const isEmergency = it.type === 'emergency' || isUsdCash;
         addTx(iso, {
           id: it.id || uid(),
           date: iso,
@@ -7451,7 +7598,7 @@
     let scopeExpenseTotal = 0;
     expenseSourceMonths.forEach((m) => {
       (Array.isArray(m.allocations) ? m.allocations : []).forEach((it, idx) => {
-        if (isInvestmentType(it.type) || isGoalType(it.type)) return;
+        if (isInvestmentType(it.type) || isGoalType(it.type) || isUsdCashName(it.name)) return;
         const amt = Number(it.amount) || 0;
         if (amt <= 0) return;
         const rawName = String(it.name || '').trim() || 'Lainnya';
@@ -7771,7 +7918,7 @@
         const meta = inst.btcLiveMeta || null;
         const pnlIdr = meta ? Math.round(Number(meta.unrealizedPlIdr) || 0) : 0;
         const pnlPct = meta ? (Number(meta.unrealizedPlPct) || 0) : 0;
-        const supported = Boolean(window.AssetJournalStore && window.AssetJournalStore.isSupportedAsset && window.AssetJournalStore.isSupportedAsset(inst.name));
+        const supported = Boolean(window.AssetJournalStore && window.AssetJournalStore.isSupportedAssetName && window.AssetJournalStore.isSupportedAssetName(inst.name));
         return {
           name: inst.name,
           color: inst.color || '#2563EB',
@@ -10201,6 +10348,7 @@
     if (delBtn && rawExisting) {
       delBtn.addEventListener('click', () => {
         pushUndoSnapshot(`Hapus Target ${rawExisting.name}`);
+        cleanupGoalCashflowAllocations(rawExisting, 'remove');
         state.financialGoals = (state.financialGoals || []).filter((g) => g.id !== rawExisting.id);
         saveState();
         closeModal();
@@ -10226,12 +10374,12 @@
         : getGoalDefaultReturnPct(instrument);
 
       if (!name) {
-        showToast('Nama target wajib diisi');
+        showToast('Nama target wajib diisi', { force: true });
         nameEl.focus();
         return;
       }
       if (isNaN(targetAmount) || targetAmount <= 0) {
-        showToast('Nominal target harus lebih dari Rp 0');
+        showToast('Nominal target harus lebih dari Rp 0', { force: true });
         amountEl.focus();
         return;
       }
@@ -10242,7 +10390,7 @@
           && g.name.trim().toLowerCase() === name.toLowerCase()
       );
       if (duplicate) {
-        showToast('Nama target aktif tersebut sudah ada');
+        showToast('Nama target aktif tersebut sudah ada', { force: true });
         nameEl.focus();
         return;
       }
@@ -10266,7 +10414,7 @@
         if (oldName !== name) {
           (state.months || []).forEach((m) => {
             (Array.isArray(m.allocations) ? m.allocations : []).forEach((alloc) => {
-              if (isGoalType(alloc.type) && (alloc.goalId === rawExisting.id || String(alloc.name || '').trim().toLowerCase() === oldName.trim().toLowerCase())) {
+              if (isGoalType(alloc.type) && (alloc.goalId === rawExisting.id || (!alloc.goalId && String(alloc.name || '').trim().toLowerCase() === oldName.trim().toLowerCase()))) {
                 alloc.name = name;
                 alloc.goalId = rawExisting.id;
               }
@@ -10515,7 +10663,7 @@
         }
         const parsed = parseAmountExpression(rawInput);
         if (isNaN(parsed) || parsed < 0) {
-          showToast('Format nominal Nilai Saat Ini tidak valid');
+          showToast('Format nominal Nilai Saat Ini tidak valid', { force: true });
           return;
         }
         pushUndoSnapshot(`Update Nilai ${gLabel} ${rawGoal.name}`);
@@ -10532,6 +10680,8 @@
     if (delSettledBtn) {
       delSettledBtn.addEventListener('click', () => {
         pushUndoSnapshot(`Hapus Riwayat Target ${goal.name}`);
+        const isReturnedGoal = goal.settledMode === 'return_cash' || goal.status === 'returned';
+        cleanupGoalCashflowAllocations(goal, isReturnedGoal ? 'return_cash_history' : 'convert_expense');
         state.financialGoals = (state.financialGoals || []).filter((g) => g.id !== goal.id);
         saveState();
         closeModal();
@@ -10550,7 +10700,7 @@
     const goalsSum = summary.goalsSummary || computeFinancialGoalsSummary();
     const goal = goalsSum.active.find((g) => g.id === goalId);
     if (!goal) {
-      showToast('Target aktif tidak ditemukan');
+      showToast('Target aktif tidak ditemukan', { force: true });
       return;
     }
     const realSisaKas = Math.max(0, Math.round(Number(summary.totalCashWithInitial) || 0));
@@ -10651,13 +10801,13 @@
       e.preventDefault();
       const val = parseAmountExpression(amountEl.value);
       if (isNaN(val) || val <= 0) {
-        showToast('Masukkan nominal setoran yang valid');
+        showToast('Masukkan nominal setoran yang valid', { force: true });
         amountEl.focus();
         return;
       }
       const res = depositToGoalInCurrentMonth(goal.id, val, noteEl.value);
       if (!res.ok) {
-        showToast(res.error || 'Gagal menyimpan setoran');
+        showToast(res.error || 'Gagal menyimpan setoran', { force: true });
         return;
       }
       openGoalDetailModal(goal.id);
@@ -11107,6 +11257,9 @@
       if (isNaN(val)) {
         previewEl.textContent = 'Format angka tidak valid';
         previewEl.style.color = 'var(--danger)';
+      } else if (val < 0) {
+        previewEl.textContent = 'Nominal tidak boleh negatif';
+        previewEl.style.color = 'var(--danger)';
       } else if (isMonthlyAlloc && val > maxAllocForItem) {
         previewEl.textContent = `${formatRp(val)} (Melebihi limit ${formatRp(maxAllocForItem)})`;
         previewEl.style.color = 'var(--danger)';
@@ -11232,21 +11385,22 @@
             : (safeType === 'emergency'
               ? 'Pilih atau isi nama pos dana darurat terlebih dahulu'
               : 'Nama pos wajib diisi'));
-        showToast(emptyMsg);
+        showToast(emptyMsg, { force: true });
         if (!nameInput.hidden) nameInput.focus();
         return;
       }
-      if (isNaN(amount)) {
-        showToast('Periksa kembali format nominal');
+      if (isNaN(amount) || amount < 0) {
+        showToast(amount < 0 ? 'Nominal tidak boleh negatif' : 'Periksa kembali format nominal', { force: true });
+        amountInput.focus();
         return;
       }
       if (isMonthlyAlloc) {
         if (totalAvailableFunds <= 0 && amount > 0) {
-          showToast('Isi Income bulan ini atau Saldo Kas terlebih dahulu sebelum mengisi Alokasi Dana');
+          showToast('Isi Income bulan ini atau Saldo Kas terlebih dahulu sebelum mengisi Alokasi Dana', { force: true });
           return;
         }
         if (amount > maxAllocForItem) {
-          showToast(`Nominal melebihi Dana Tersedia (maks. ${formatRp(maxAllocForItem)})`);
+          showToast(`Nominal melebihi Dana Tersedia (maks. ${formatRp(maxAllocForItem)})`, { force: true });
           amountInput.focus();
           return;
         }
@@ -11760,8 +11914,8 @@
       const amount = parseAmountExpression(amountInput.value);
       const note = document.getElementById('d-note').value.trim();
 
-      if (!date) return showToast('Pilih tanggal terlebih dahulu');
-      if (isNaN(amount) || amount <= 0) return showToast('Masukkan nominal lebih dari Rp 0');
+      if (!date) return showToast('Pilih tanggal terlebih dahulu', { force: true });
+      if (isNaN(amount) || amount <= 0) return showToast('Masukkan nominal lebih dari Rp 0', { force: true });
 
       pushUndoSnapshot(existing ? `Ubah ${existing.category || category}` : `Catat ${category}`);
       if (existing) {
@@ -11769,6 +11923,19 @@
         existing.category = category;
         existing.amount = amount;
         existing.note = note;
+        // If date was changed to a different calendar month, move expense to that month
+        if (month && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          const [dY, dM] = date.split('-').map((p) => parseInt(p, 10));
+          const curRM = resolveMonthYear(month);
+          if (dY && dM && (dY !== curRM.year || dM !== curRM.month)) {
+            month.dailyExpenses = month.dailyExpenses.filter((d) => d.id !== existing.id);
+            const nextMonth = resolveOrCreateMonthForDate(date);
+            if (nextMonth) {
+              if (!Array.isArray(nextMonth.dailyExpenses)) nextMonth.dailyExpenses = [];
+              nextMonth.dailyExpenses.push(existing);
+            }
+          }
+        }
         showToast('Pengeluaran harian diperbarui');
       } else {
         const targetMonth = resolveMonthByDate
@@ -11794,6 +11961,19 @@
     if (!existing) {
       setTimeout(() => amountInput.focus(), 60);
     }
+  }
+
+  function cloneAllocationsForDuplicatedMonth(allocations) {
+    const activeGoals = (Array.isArray(state.financialGoals) ? state.financialGoals : []).filter((g) => g && g.status === 'active');
+    const activeGoalIds = new Set(activeGoals.map((g) => g.id));
+    const activeGoalNames = new Set(activeGoals.map((g) => String(g.name || '').trim().toLowerCase()));
+    return (Array.isArray(allocations) ? allocations : [])
+      .filter((a) => {
+        if (!a || !isGoalType(a.type)) return true;
+        if (a.goalId) return activeGoalIds.has(a.goalId);
+        return activeGoalNames.has(String(a.name || '').trim().toLowerCase());
+      })
+      .map((a) => ({ ...a, id: uid() }));
   }
 
   function openManageMonthModal(monthId) {
@@ -11829,7 +12009,7 @@
       e.preventDefault();
       const { month: mNum, year: yNum, label } = wheel.getSelection();
       if (isMonthYearTaken(mNum, yNum, month.id)) {
-        showToast(`${label} sudah tercatat`);
+        showToast(`${label} sudah tercatat`, { force: true });
         return;
       }
       pushUndoSnapshot(`Ubah bulan ${month.label}`);
@@ -11856,7 +12036,7 @@
         year: nextSlot.year,
         month: nextSlot.month,
         income: month.income.map((i) => ({ ...i, id: uid() })),
-        allocations: month.allocations.map((a) => ({ ...a, id: uid() })),
+        allocations: cloneAllocationsForDuplicatedMonth(month.allocations),
         dailyExpenses: []
       };
       state.months.push(copy);
@@ -12233,7 +12413,7 @@
           year: nextSlot.year,
           month: nextSlot.month,
           income: month.income.map((i) => ({ ...i, id: uid() })),
-          allocations: month.allocations.map((a) => ({ ...a, id: uid() })),
+          allocations: cloneAllocationsForDuplicatedMonth(month.allocations),
           dailyExpenses: []
         };
         state.months.push(copy);
@@ -12689,7 +12869,7 @@
       const raw = input ? input.value.trim() : '';
       const val = raw ? parseAmountExpression(raw) : 0;
       if (isNaN(val) || val < 0) {
-        showToast('Periksa kembali nominal Cash awal');
+        showToast('Periksa kembali nominal Cash awal', { force: true });
         if (input) input.focus();
         return;
       }
@@ -12857,7 +13037,7 @@
       });
       (Array.isArray(currentMonthObj.allocations) ? currentMonthObj.allocations : []).forEach((a) => {
         const amt = Number(a.amount) || 0;
-        if (!isInvestmentType(a.type) && !isGoalType(a.type) && amt > 0) {
+        if (!isInvestmentType(a.type) && !isGoalType(a.type) && !isUsdCashName(a.name) && amt > 0) {
           const key = String(a.name || 'Pengeluaran Tetap').trim();
           catTotals.set(key, (catTotals.get(key) || 0) + amt);
           fixedExpenses.push({ name: key, amount: Math.round(amt) });
@@ -13442,6 +13622,10 @@
     const totalIdr = Math.round(Number(tx.totalAmount) || 0);
     const feeIdr = Math.max(0, Math.round(Number(tx.feeIdr) || 0));
 
+    if (!Number.isFinite(totalIdr) || totalIdr <= 0) {
+      return { ok: false, error: 'Nominal pembelian harus lebih dari Rp 0.' };
+    }
+
     // Hard guard: verify remaining allocation balance before persisting to localStorage / Supabase
     const bal = getAiInstrumentAvailableBalance(assetName);
     if (bal.availableIdr <= 0) {
@@ -13450,10 +13634,11 @@
         error: `Alokasi dana ${assetName} masih Rp 0. Isi terlebih dahulu di menu Cashflow sebelum mencatat pembelian.`
       };
     }
-    if (bal.availableIdr < totalIdr) {
+    const neededTotalIdr = totalIdr + feeIdr;
+    if (bal.availableIdr < neededTotalIdr) {
       return {
         ok: false,
-        error: `Saldo alokasi ${assetName} tidak cukup (Tersedia: ${formatRp(bal.availableIdr)}, Butuh: ${formatRp(totalIdr)}). Tambah alokasi di menu Cashflow dulu.`
+        error: `Saldo alokasi ${assetName} tidak cukup (Tersedia: ${formatRp(bal.availableIdr)}, Butuh: ${formatRp(neededTotalIdr)}). Tambah alokasi di menu Cashflow dulu.`
       };
     }
 

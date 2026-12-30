@@ -2101,6 +2101,9 @@
       const allEmergencyLocked = idrLocked && usdLocked && !hasOthers;
       const idrLockAttr = idrLocked ? ' disabled aria-disabled="true" title="Isi alokasi dana di Cashflow atau Aset Awal terlebih dahulu"' : '';
 
+      const rawEmBalIdr = Math.round(Number(data.currentBalanceIdr) || 0);
+      const overUsedIdr = rawEmBalIdr < 0 ? Math.abs(rawEmBalIdr) : 0;
+
       return `
         ${(idrLocked && !allEmergencyLocked) ? renderNoAllocationBanner('Dana Darurat') : ''}
         <section class="ad-em-pocket-card card">
@@ -2125,6 +2128,11 @@
               <span class="ad-stat-val ${totalUsedIdr > 0 ? 'is-neg' : 'is-flat'} tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(totalUsedIdr)))}</span>
             </div>
           </div>
+          ${overUsedIdr > 0 ? `
+            <div class="ad-form-error" style="margin-top:12px;">
+              Total pemakaian melebihi alokasi masuk sebesar <strong class="tabular">${ctx.escapeHtml(maskMoney(ctx.formatRp(overUsedIdr)))}</strong>. Saldo ditampilkan Rp 0 — cek kembali riwayat pemakaian atau alokasi Dana Darurat di Cashflow / Aset Awal.
+            </div>
+          ` : ''}
         </section>
 
         <section class="ad-subtab-panel">
@@ -3556,7 +3564,7 @@
     const maxWithdrawIdr = Math.max(0, (currentData.availableBalanceIdr || 0) + prevWithdrawIdr);
 
     if (!isEdit && maxWithdrawIdr <= 0) {
-      ctx.showToast(`Saldo Tersedia ${cfg.name} saat ini Rp 0`);
+      ctx.showToast(`Saldo Tersedia ${cfg.name} saat ini Rp 0`, { force: true });
       return;
     }
 
@@ -3752,6 +3760,7 @@
     const isBtc = cfg.name === 'BTC';
     const isSahamId = cfg.group === 'saham_id';
     const isUsEquity = cfg.group === 'us_equity';
+    const isGold = cfg.name === 'Gold';
     const isRdpu = cfg.name === 'RDPU';
     const isBonds = cfg.name === 'Bonds';
     const isUsdCash = cfg.subGroup === 'usd_cash';
@@ -3761,13 +3770,14 @@
     const btcMarket = isBtc ? (store.getBtcMarketState() || {}) : {};
     const btcLivePrice = isBtc && btcMarket.priceIdr > 0 ? Math.round(btcMarket.priceIdr) : 0;
 
-    // Available balance cap for BTC / Saham ID / US Equity / RDPU / Bonds / USD Cash Buy
-    const editPrevBuyCost = ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds || isUsdCash) && isEdit && editTx.action_type === 'buy')
+    // Available balance cap for BTC / Saham ID / US Equity / Gold / RDPU / Bonds / USD Cash Buy
+    const editPrevBuyCost = ((isBtc || isSahamId || isUsEquity || isGold || isRdpu || isBonds || isUsdCash) && isEdit && editTx.action_type === 'buy')
       ? (Math.round(Number(editTx.total_idr) || 0) + Math.round(Number(editTx.fee_idr) || 0))
       : 0;
     const maxBtcBuyIdr = isBtc ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxSahamBuyIdr = isSahamId ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxUsBuyIdr = isUsEquity ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
+    const maxGoldBuyIdr = isGold ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxRdpuBuyIdr = isRdpu ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxBondBuyIdr = isBonds ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
     const maxUsdCashBuyIdr = isUsdCash ? Math.max(0, currentData.availableBalanceIdr + editPrevBuyCost) : Infinity;
@@ -3778,6 +3788,13 @@
       ? (Number(editTx.quantity) || 0)
       : 0;
     const maxBtcSellQty = isBtc ? Math.max(0, (activeBtcHolding ? activeBtcHolding.qty : 0) + editPrevSellQty) : Infinity;
+
+    // Max Gold qty available to sell (grams)
+    const activeGoldHolding = isGold && currentData.holdings[0] ? currentData.holdings[0] : null;
+    const editPrevGoldSellQty = (isGold && isEdit && editTx.action_type === 'sell')
+      ? (Number(editTx.quantity) || 0)
+      : 0;
+    const maxGoldSellQty = isGold ? Math.max(0, (activeGoldHolding ? activeGoldHolding.qty : 0) + editPrevGoldSellQty) : Infinity;
 
     const activeUsdCashHolding = isUsdCash && currentData.holdings[0] ? currentData.holdings[0] : null;
     const editPrevUsdSellQty = (isUsdCash && isEdit && editTx.action_type === 'sell')
@@ -3831,13 +3848,14 @@
       : '';
 
     let currentAction = editTx ? editTx.action_type : (presetAction || 'buy');
-    if ((isBtc || isRdpu) && currentAction === 'dividend') currentAction = 'buy';
+    if ((isBtc || isRdpu || isGold) && currentAction === 'dividend') currentAction = 'buy';
 
     let btcSellDest = (isBtc && isEdit && store.isSellToCash(editTx)) ? 'cash' : 'rdn';
     let sahamSellDest = (isSahamId && isEdit && store.isSellToCash(editTx)) ? 'cash' : 'rdn';
     const editIsToCash = isEdit && (store.isToCash ? store.isToCash(editTx) : store.isSellToCash(editTx));
     let usSellDest = (isUsEquity && isEdit && editTx.action_type === 'sell' && editIsToCash) ? 'cash' : 'rdn';
     let usDivDest = (isUsEquity && isEdit && editTx.action_type === 'dividend' && editIsToCash) ? 'cash' : 'rdn';
+    let goldSellDest = (isGold && isEdit && editTx.action_type === 'sell' && editIsToCash) ? 'cash' : 'rdn';
     let rdpuSellDest = (isRdpu && isEdit && editTx.action_type === 'sell' && editIsToCash) ? 'cash' : 'rdn';
     let rdpuSellAll = (isRdpu && isEdit && editTx.action_type === 'sell' && store.isSellAllTag && store.isSellAllTag(editTx));
     let bondSellDest = (isBonds && isEdit && editTx.action_type === 'sell' && editIsToCash) ? 'cash' : 'rdn';
@@ -3849,6 +3867,7 @@
       : 'idr';
     let btcSellUseMaxQty = false;
     let usSellUseMaxQty = false;
+    let goldSellUseMaxQty = false;
     let usdCashSellUseMaxQty = false;
     let liveFetchSeq = 0;
 
@@ -3912,7 +3931,7 @@
       ? (store.stripInternalTags ? store.stripInternalTags(editTx.note) : (editTx.note || ''))
       : '';
 
-    const hideDividendTab = isBtc || isRdpu;
+    const hideDividendTab = isBtc || isRdpu || isGold;
     const lockAction = Boolean(preset && preset.lockAction);
     const tickerTitleSuffix = (cfg.hasTicker && initTicker) ? ` ${initTicker}` : '';
     let modalTitle = `${isEdit ? 'Edit Transaksi' : 'Catat Transaksi'} — ${cfg.name}`;
@@ -5108,12 +5127,33 @@
       }
       // Group 3: Gold (Buy / Sell)
       else if (cfg.group === 'unit_idr') {
+        goldSellUseMaxQty = false;
+        const unitQtyHeader = (isGold && action === 'sell')
+          ? `
+            <div class="ad-label-row">
+              <label class="form-label" for="ad-f-qty">Jumlah (${ctx.escapeHtml(cfg.unitLabel)})</label>
+              <span class="ad-avail-hint tabular">Aktif: <strong>${ctx.escapeHtml(formatNumberId(maxGoldSellQty, 4))} ${ctx.escapeHtml(cfg.unitLabel)}</strong></span>
+            </div>
+            <div class="ad-input-with-max">
+              <input id="ad-f-qty" class="form-input tabular" style="flex:1" type="text" inputmode="decimal"
+                placeholder="cth: 2.5" value="${ctx.escapeHtml(qtyVal)}" required autocomplete="off" />
+              <button type="button" class="ad-max-btn" id="ad-gold-max-sell" ${maxGoldSellQty <= 1e-10 ? 'disabled' : ''}>Max</button>
+            </div>
+          `
+          : `
+            <label class="form-label" for="ad-f-qty">Jumlah (${ctx.escapeHtml(cfg.unitLabel)})</label>
+            <input id="ad-f-qty" class="form-input tabular" type="text" inputmode="decimal"
+              placeholder="cth: 2.5" value="${ctx.escapeHtml(qtyVal)}" required autocomplete="off" />
+          `;
         fieldsEl.innerHTML = `
+          ${(isGold && action === 'buy') ? `
+            <div class="ad-label-row" style="margin-bottom:-4px;">
+              <span class="ad-avail-hint tabular">Saldo Tersedia: <strong>${ctx.escapeHtml(maskMoney(ctx.formatRp(maxGoldBuyIdr)))}</strong></span>
+            </div>
+          ` : ''}
           <div class="ad-row-2">
             <div class="form-group">
-              <label class="form-label" for="ad-f-qty">Jumlah (${ctx.escapeHtml(cfg.unitLabel)})</label>
-              <input id="ad-f-qty" class="form-input tabular" type="text" inputmode="decimal"
-                placeholder="cth: 2.5" value="${ctx.escapeHtml(qtyVal)}" required autocomplete="off" />
+              ${unitQtyHeader}
             </div>
             <div class="form-group">
               <label class="form-label" for="ad-f-price">Harga / ${ctx.escapeHtml(cfg.unitLabel)} (Rp)</label>
@@ -5124,7 +5164,43 @@
               </div>
             </div>
           </div>
+          ${(isGold && action === 'sell') ? `
+            <div class="form-group">
+              <label class="form-label">Tujuan Dana Hasil Jual</label>
+              <div class="ad-dest-switch" id="ad-gold-dest-switch">
+                <button type="button" class="ad-dest-btn ${goldSellDest === 'rdn' ? 'active' : ''}" data-dest="rdn">Saldo Tersedia Gold</button>
+                <button type="button" class="ad-dest-btn ${goldSellDest === 'cash' ? 'active' : ''}" data-dest="cash">Masuk ke Sisa Kas</button>
+              </div>
+            </div>
+          ` : ''}
         `;
+
+        const maxGoldSellBtn = document.getElementById('ad-gold-max-sell');
+        const goldQtyInput = document.getElementById('ad-f-qty');
+        const goldDestSwitch = document.getElementById('ad-gold-dest-switch');
+        if (maxGoldSellBtn && goldQtyInput) {
+          maxGoldSellBtn.addEventListener('click', () => {
+            goldQtyInput.value = maxGoldSellQty > 1e-10 ? String(Number(maxGoldSellQty.toFixed(6))) : '';
+            goldSellUseMaxQty = true;
+            updatePreview();
+          });
+        }
+        if (goldQtyInput) {
+          goldQtyInput.addEventListener('input', () => {
+            goldSellUseMaxQty = false;
+          });
+        }
+        if (goldDestSwitch) {
+          goldDestSwitch.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-dest]');
+            if (!b) return;
+            goldSellDest = b.dataset.dest === 'cash' ? 'cash' : 'rdn';
+            goldDestSwitch.querySelectorAll('.ad-dest-btn').forEach((btn) => {
+              btn.classList.toggle('active', btn.dataset.dest === goldSellDest);
+            });
+            updatePreview();
+          });
+        }
       }
       // Group 4A: USD Cash (Buy: Nominal Rp + Max; Sell: Jumlah Jual $ + Max + Kurs Jual live)
       else if (isUsdCash) {
@@ -5317,7 +5393,7 @@
             const tEl = document.getElementById('ad-f-ticker');
             const h = getActiveRdpuHolding(tEl ? tEl.value : '');
             if (!h || h.marketValueIdr <= 0) {
-              ctx.showToast('Belum ada posisi aktif produk RDPU ini');
+              ctx.showToast('Belum ada posisi aktif produk RDPU ini', { force: true });
               return;
             }
             totalEl.value = Math.round(h.marketValueIdr).toLocaleString('id-ID');
@@ -5609,8 +5685,8 @@
       const feeIdr = Math.max(0, parseIdrInput(feeInput ? feeInput.value : '') || 0);
       const txDate = (document.getElementById('ad-tx-date') || {}).value || store.getTodayIso();
       const rawNote = ((document.getElementById('ad-tx-note') || {}).value || '').trim();
-      const sellDest = isBtc ? btcSellDest : (isSahamId ? sahamSellDest : (isUsEquity ? usSellDest : (isRdpu ? rdpuSellDest : (isBonds ? bondSellDest : (isUsdCash ? usdCashSellDest : 'rdn')))));
-      const attachDest = ((isBtc || isSahamId || isUsEquity || isRdpu || isBonds || isUsdCash) && currentAction === 'sell')
+      const sellDest = isBtc ? btcSellDest : (isSahamId ? sahamSellDest : (isUsEquity ? usSellDest : (isGold ? goldSellDest : (isRdpu ? rdpuSellDest : (isBonds ? bondSellDest : (isUsdCash ? usdCashSellDest : 'rdn'))))));
+      const attachDest = ((isBtc || isSahamId || isUsEquity || isGold || isRdpu || isBonds || isUsdCash) && currentAction === 'sell')
         ? sellDest
         : ((isUsEquity && currentAction === 'dividend') ? usDivDest : ((isBonds && currentAction === 'dividend') ? bondCouponDest : null));
 
@@ -5715,7 +5791,11 @@
             : 0;
         }
       } else if (cfg.group === 'unit_idr') {
-        quantity = parseFlexNumber(v.qty) || 0;
+        if (isGold && currentAction === 'sell' && goldSellUseMaxQty && maxGoldSellQty > 1e-10) {
+          quantity = maxGoldSellQty;
+        } else {
+          quantity = parseFlexNumber(v.qty) || 0;
+        }
         pricePerUnit = parseIdrInput(v.price) || 0;
         totalIdr = Math.round(quantity * pricePerUnit);
       } else if (isUsdCash) {
@@ -5993,12 +6073,15 @@
       const label = p.action_type === 'buy'
         ? 'Estimasi Total Modal'
         : (p.action_type === 'sell' ? 'Estimasi Dana Diterima' : `Total ${cfg.dividendLabel}`);
+      const goldSellSub = (isGold && p.action_type === 'sell')
+        ? (goldSellDest === 'cash' ? 'Masuk ke Sisa Kas' : 'Masuk ke Saldo Gold')
+        : '';
 
       previewEl.innerHTML = `
         <span class="ad-calc-label">${ctx.escapeHtml(label)}</span>
         <div class="ad-calc-values">
           <strong class="ad-calc-idr">${ctx.escapeHtml(ctx.formatRp(netIdr))}</strong>
-          ${p.totalUsd !== null && p.totalUsd > 0 ? `<span class="ad-calc-usd">${ctx.escapeHtml(formatUsdVal(p.totalUsd, 2))}</span>` : ''}
+          ${p.totalUsd !== null && p.totalUsd > 0 ? `<span class="ad-calc-usd">${ctx.escapeHtml(formatUsdVal(p.totalUsd, 2))}</span>` : (goldSellSub ? `<span class="ad-calc-usd">${ctx.escapeHtml(goldSellSub)}</span>` : '')}
         </div>
       `;
     }
@@ -6029,7 +6112,7 @@
         const p = computeFormPayload();
 
         if (cfg.hasTicker && !cfg.tickerOptional && !p.ticker) {
-          ctx.showToast(`Masukkan ${cfg.tickerLabel} terlebih dahulu`);
+          ctx.showToast(`Masukkan ${cfg.tickerLabel} terlebih dahulu`, { force: true });
           const tEl = document.getElementById('ad-f-ticker');
           if (tEl) tEl.focus();
           return;
@@ -6037,71 +6120,71 @@
         if (isSahamId) {
           if (p.action_type === 'buy') {
             if (p.quantity < 1) {
-              ctx.showToast('Jumlah lot beli minimal 1 lot');
+              ctx.showToast('Jumlah lot beli minimal 1 lot', { force: true });
               return;
             }
             if (p.price_per_unit <= 0) {
-              ctx.showToast('Masukkan harga beli per lembar (Rp) yang valid');
+              ctx.showToast('Masukkan harga beli per lembar (Rp) yang valid', { force: true });
               return;
             }
             if (maxSahamBuyIdr <= 0) {
-              ctx.showToast('Saldo Tersedia Saham ID Rp 0 — tambah alokasi Saham ID di Cashflow/Aset Awal');
+              ctx.showToast('Saldo Tersedia Saham ID Rp 0 — tambah alokasi Saham ID di Cashflow/Aset Awal', { force: true });
               return;
             }
             if ((p.total_idr + p.fee_idr) > maxSahamBuyIdr) {
-              ctx.showToast(`Total transaksi (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxSahamBuyIdr)})`);
+              ctx.showToast(`Total transaksi (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxSahamBuyIdr)})`, { force: true });
               return;
             }
           } else if (p.action_type === 'sell') {
             const maxLots = getMaxSahamSellLots(p.ticker);
             if (p.price_per_unit <= 0) {
-              ctx.showToast('Masukkan harga jual per lembar (Rp) yang valid');
+              ctx.showToast('Masukkan harga jual per lembar (Rp) yang valid', { force: true });
               return;
             }
             if (maxLots <= 0) {
-              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`);
+              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`, { force: true });
               return;
             }
             if (p.quantity <= 0) {
-              ctx.showToast('Jumlah lot jual minimal 1 lot');
+              ctx.showToast('Jumlah lot jual minimal 1 lot', { force: true });
               return;
             }
             if (p.quantity > maxLots) {
-              ctx.showToast(`Jumlah lot melebihi posisi aktif ${p.ticker} (${formatNumberId(maxLots, 0)} Lot)`);
+              ctx.showToast(`Jumlah lot melebihi posisi aktif ${p.ticker} (${formatNumberId(maxLots, 0)} Lot)`, { force: true });
               return;
             }
           }
         }
         if (isUsEquity) {
           if (p.fx_rate_idr <= 0) {
-            ctx.showToast('Masukkan Kurs Rp / USD yang valid');
+            ctx.showToast('Masukkan Kurs Rp / USD yang valid', { force: true });
             return;
           }
           if (p.action_type === 'buy') {
             if (p.price_per_unit <= 0) {
-              ctx.showToast('Masukkan Harga Beli per Share ($) yang valid');
+              ctx.showToast('Masukkan Harga Beli per Share ($) yang valid', { force: true });
               return;
             }
             if (maxUsBuyIdr <= 0) {
-              ctx.showToast(`Saldo Tersedia ${cfg.name} Rp 0 — tambah alokasi ${cfg.name} di Cashflow/Aset Awal`);
+              ctx.showToast(`Saldo Tersedia ${cfg.name} Rp 0 — tambah alokasi ${cfg.name} di Cashflow/Aset Awal`, { force: true });
               return;
             }
             if ((p.total_idr + p.fee_idr) > maxUsBuyIdr) {
-              ctx.showToast(`Nominal beli (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxUsBuyIdr)})`);
+              ctx.showToast(`Nominal beli (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxUsBuyIdr)})`, { force: true });
               return;
             }
           } else if (p.action_type === 'sell') {
             const maxShares = getMaxUsSellShares(p.ticker);
             if (p.price_per_unit <= 0) {
-              ctx.showToast('Masukkan Harga Jual per Share ($) yang valid');
+              ctx.showToast('Masukkan Harga Jual per Share ($) yang valid', { force: true });
               return;
             }
             if (maxShares <= 1e-10) {
-              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`);
+              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`, { force: true });
               return;
             }
             if (p.quantity > maxShares + 1e-6) {
-              ctx.showToast(`Unit jual melebihi posisi aktif ${p.ticker} (${formatNumberId(maxShares, 6)} Shares)`);
+              ctx.showToast(`Unit jual melebihi posisi aktif ${p.ticker} (${formatNumberId(maxShares, 6)} Shares)`, { force: true });
               return;
             }
             if (p.quantity > maxShares) {
@@ -6109,29 +6192,57 @@
             }
           } else if (p.action_type === 'dividend') {
             if (p.price_per_unit <= 0) {
-              ctx.showToast('Masukkan Nominal Dividen ($) yang valid');
+              ctx.showToast('Masukkan Nominal Dividen ($) yang valid', { force: true });
               return;
             }
           }
         }
         if (p.total_idr <= 0) {
-          ctx.showToast('Nominal transaksi harus lebih dari 0');
+          ctx.showToast('Nominal transaksi harus lebih dari 0', { force: true });
           return;
+        }
+        if (isGold) {
+          if (p.price_per_unit <= 0) {
+            ctx.showToast('Masukkan harga Gold per Gram (Rp) yang valid', { force: true });
+            return;
+          }
+          if (p.action_type === 'buy') {
+            if (maxGoldBuyIdr <= 0) {
+              ctx.showToast('Saldo Tersedia Gold Rp 0 — tambah alokasi Gold di Cashflow/Aset Awal', { force: true });
+              return;
+            }
+            if ((p.total_idr + p.fee_idr) > maxGoldBuyIdr) {
+              ctx.showToast(`Total transaksi (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxGoldBuyIdr)})`, { force: true });
+              return;
+            }
+          } else if (p.action_type === 'sell') {
+            if (maxGoldSellQty <= 1e-10) {
+              ctx.showToast('Belum ada posisi Gold aktif untuk dijual', { force: true });
+              return;
+            }
+            if (p.quantity > maxGoldSellQty + 1e-4) {
+              ctx.showToast(`Jumlah jual melebihi posisi Gold aktif (${formatNumberId(maxGoldSellQty, 4)} ${cfg.unitLabel})`, { force: true });
+              return;
+            }
+            if (p.quantity > maxGoldSellQty) {
+              p.quantity = maxGoldSellQty;
+            }
+          }
         }
         if (isRdpu) {
           if (p.action_type === 'buy') {
             if (maxRdpuBuyIdr <= 0) {
-              ctx.showToast('Saldo Tersedia RDPU Rp 0 — tambah alokasi RDPU di Cashflow/Aset Awal');
+              ctx.showToast('Saldo Tersedia RDPU Rp 0 — tambah alokasi RDPU di Cashflow/Aset Awal', { force: true });
               return;
             }
             if ((p.total_idr + p.fee_idr) > maxRdpuBuyIdr) {
-              ctx.showToast(`Nominal beli (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxRdpuBuyIdr)})`);
+              ctx.showToast(`Nominal beli (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxRdpuBuyIdr)})`, { force: true });
               return;
             }
           } else if (p.action_type === 'sell') {
             const activeH = getActiveRdpuHolding(p.ticker);
             if (!isEdit && (!activeH || activeH.costIdr <= 0)) {
-              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`);
+              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`, { force: true });
               return;
             }
           }
@@ -6139,25 +6250,25 @@
         if (isBonds) {
           if (p.action_type === 'buy') {
             if (maxBondBuyIdr <= 0) {
-              ctx.showToast('Saldo Tersedia Bonds Rp 0 — tambah alokasi Bonds di Cashflow/Aset Awal');
+              ctx.showToast('Saldo Tersedia Bonds Rp 0 — tambah alokasi Bonds di Cashflow/Aset Awal', { force: true });
               return;
             }
             if ((p.total_idr + p.fee_idr) > maxBondBuyIdr) {
-              ctx.showToast(`Nominal beli (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxBondBuyIdr)})`);
+              ctx.showToast(`Nominal beli (${ctx.formatRp(p.total_idr + p.fee_idr)}) melebihi Saldo Tersedia (${ctx.formatRp(maxBondBuyIdr)})`, { force: true });
               return;
             }
           } else if (p.action_type === 'sell') {
             if (!p.bondSellPricePct || p.bondSellPricePct <= 0 || p.bondSellPricePct > 300) {
-              ctx.showToast('Masukkan Harga Jual (% dari Par) yang valid (cth: 100 atau 101.5)');
+              ctx.showToast('Masukkan Harga Jual (% dari Par) yang valid (cth: 100 atau 101.5)', { force: true });
               return;
             }
             const activeH = getActiveBondHolding(p.ticker);
             if (!isEdit && (!activeH || activeH.costIdr <= 0)) {
-              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`);
+              ctx.showToast(`Belum ada posisi aktif ${p.ticker} untuk dijual`, { force: true });
               return;
             }
             if (!isEdit && activeH && p.bondSellParNominal > activeH.costIdr + 1) {
-              ctx.showToast(`Nominal jual melebihi modal aktif ${p.ticker} (${maskMoney(ctx.formatRp(activeH.costIdr))})`);
+              ctx.showToast(`Nominal jual melebihi modal aktif ${p.ticker} (${maskMoney(ctx.formatRp(activeH.costIdr))})`, { force: true });
               return;
             }
           }
@@ -6165,32 +6276,32 @@
         if (isUsdCash) {
           if (p.action_type === 'buy') {
             if (p.fx_rate_idr <= 0) {
-              ctx.showToast('Masukkan Kurs Beli (Rp/USD) yang valid');
+              ctx.showToast('Masukkan Kurs Beli (Rp/USD) yang valid', { force: true });
               return;
             }
             if (maxUsdCashBuyIdr <= 0) {
-              ctx.showToast('Saldo Tersedia USD Cash Rp 0 — tambah alokasi USD Cash di Cashflow/Aset Awal');
+              ctx.showToast('Saldo Tersedia USD Cash Rp 0 — tambah alokasi USD Cash di Cashflow/Aset Awal', { force: true });
               return;
             }
             if ((p.total_idr + p.fee_idr) > maxUsdCashBuyIdr) {
-              ctx.showToast(`Nominal beli (${maskMoney(ctx.formatRp(p.total_idr + p.fee_idr))}) melebihi Saldo Tersedia (${maskMoney(ctx.formatRp(maxUsdCashBuyIdr))})`);
+              ctx.showToast(`Nominal beli (${maskMoney(ctx.formatRp(p.total_idr + p.fee_idr))}) melebihi Saldo Tersedia (${maskMoney(ctx.formatRp(maxUsdCashBuyIdr))})`, { force: true });
               return;
             }
           } else if (p.action_type === 'sell') {
             if (p.fx_rate_idr <= 0) {
-              ctx.showToast('Masukkan Kurs Jual (Rp/USD) yang valid');
+              ctx.showToast('Masukkan Kurs Jual (Rp/USD) yang valid', { force: true });
               return;
             }
             if (maxUsdCashSellQty <= 1e-10) {
-              ctx.showToast('Belum ada saldo USD aktif untuk dijual');
+              ctx.showToast('Belum ada saldo USD aktif untuk dijual', { force: true });
               return;
             }
             if (p.quantity <= 0) {
-              ctx.showToast('Masukkan Jumlah Jual ($) yang valid');
+              ctx.showToast('Masukkan Jumlah Jual ($) yang valid', { force: true });
               return;
             }
             if (p.quantity > maxUsdCashSellQty + 1e-4) {
-              ctx.showToast(`Jumlah jual melebihi saldo USD aktif (${maskUsd(formatUsdVal(maxUsdCashSellQty, 2))})`);
+              ctx.showToast(`Jumlah jual melebihi saldo USD aktif (${maskUsd(formatUsdVal(maxUsdCashSellQty, 2))})`, { force: true });
               return;
             }
             if (p.quantity > maxUsdCashSellQty) {
@@ -6198,36 +6309,36 @@
             }
           } else if (p.action_type === 'dividend' && usdCashDivUnit === 'usd') {
             if (p.fx_rate_idr <= 0) {
-              ctx.showToast('Masukkan Kurs (Rp/USD) yang valid');
+              ctx.showToast('Masukkan Kurs (Rp/USD) yang valid', { force: true });
               return;
             }
             if (p.price_per_unit <= 0) {
-              ctx.showToast('Masukkan Nominal Bunga / Yield ($) yang valid');
+              ctx.showToast('Masukkan Nominal Bunga / Yield ($) yang valid', { force: true });
               return;
             }
           }
         }
         if (isBtc) {
           if (p.price_per_unit <= 0) {
-            ctx.showToast('Masukkan harga BTC (Rp) yang valid');
+            ctx.showToast('Masukkan harga BTC (Rp) yang valid', { force: true });
             return;
           }
           if (p.action_type === 'buy') {
             if (maxBtcBuyIdr <= 0) {
-              ctx.showToast('Saldo Tersedia BTC Rp 0 — tambah alokasi BTC di Cashflow/Aset Awal');
+              ctx.showToast('Saldo Tersedia BTC Rp 0 — tambah alokasi BTC di Cashflow/Aset Awal', { force: true });
               return;
             }
             if ((p.total_idr + p.fee_idr) > maxBtcBuyIdr) {
-              ctx.showToast(`Nominal beli melebihi Saldo Tersedia (${ctx.formatRp(maxBtcBuyIdr)})`);
+              ctx.showToast(`Nominal beli melebihi Saldo Tersedia (${ctx.formatRp(maxBtcBuyIdr)})`, { force: true });
               return;
             }
           } else if (p.action_type === 'sell') {
             if (maxBtcSellQty <= 1e-10) {
-              ctx.showToast('Belum ada saldo BTC aktif untuk dijual');
+              ctx.showToast('Belum ada saldo BTC aktif untuk dijual', { force: true });
               return;
             }
             if (p.quantity > maxBtcSellQty + 1e-8) {
-              ctx.showToast(`Unit jual melebihi posisi BTC aktif (${formatNumberId(maxBtcSellQty, 8)} BTC)`);
+              ctx.showToast(`Unit jual melebihi posisi BTC aktif (${formatNumberId(maxBtcSellQty, 8)} BTC)`, { force: true });
               return;
             }
             if (p.quantity > maxBtcSellQty) {
@@ -6236,7 +6347,7 @@
           }
         }
         if (p.action_type !== 'dividend' && cfg.subGroup !== 'idr_fund' && p.quantity <= 0) {
-          ctx.showToast('Jumlah unit/lot/shares harus lebih dari 0');
+          ctx.showToast('Jumlah unit/lot/shares harus lebih dari 0', { force: true });
           return;
         }
 
@@ -6267,7 +6378,7 @@
           const msg = isEdit ? 'Transaksi diperbarui' : 'Transaksi dicatat';
           ctx.showToast(res.synced ? `${msg} & tersinkron ke cloud` : `${msg} (tersimpan lokal)`);
         } else {
-          ctx.showToast('Gagal menyimpan transaksi');
+          ctx.showToast('Gagal menyimpan transaksi', { force: true });
         }
       });
     }

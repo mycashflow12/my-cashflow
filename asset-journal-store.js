@@ -2411,7 +2411,7 @@
         h.dividendIdr += divIdr;
         if (isBonds) h.bondCycleDividendIdr += divIdr;
         totalDividendIdr += divIdr;
-        if ((isUsEquity || isBonds || isUsdCash) && isToCash(tx)) {
+        if (isToCash(tx)) {
           withdrawnToCashIdr += divIdr;
         }
       }
@@ -2597,7 +2597,7 @@
       ? Math.round(opts.allocatedIdr)
       : Math.round(toNum(hooks.getAssetAllocation(cfg.name), 0));
     const allocatedIdr = Math.max(0, Math.round(rawAllocatedIdr - totalWithdrawIdr));
-    const rdnDividendBonus = (isSahamId || isUsEquity || isBonds || isUsdCash) ? totalDividendIdr : 0;
+    const rdnDividendBonus = totalDividendIdr;
     const rawAvailableBalanceIdr = Math.round(rawAllocatedIdr - totalWithdrawIdr - totalModalIdr + totalRealizedPlIdr + rdnDividendBonus - withdrawnToCashIdr);
     const availableBalanceIdr = Math.max(0, rawAvailableBalanceIdr);
     const totalCombinedValueIdr = Math.round(availableBalanceIdr + totalEquityIdr);
