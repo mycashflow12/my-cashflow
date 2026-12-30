@@ -4305,55 +4305,84 @@ button, input, select {
 }
 
 /* ==========================================================================
-   PWA Splash / Loading Screen (Clean Fintech Blue + Emerald)
+   Unified App Launch & Login Loading Screen (Premium Fintech Motion)
    ========================================================================== */
-.no-splash .splash-screen {
+.no-splash .splash-screen:not(.is-active) {
   display: none !important;
 }
 
 .splash-screen {
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  z-index: 100500;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: #F8FAFC;
+  background: linear-gradient(165deg, #FFFFFF 0%, #F8FAFC 52%, #EFF6FF 100%);
   overflow: hidden;
   padding: env(safe-area-inset-top, 24px) 24px env(safe-area-inset-bottom, 24px);
   opacity: 1;
   visibility: visible;
-  transition: opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.36s ease;
+  transform: scale(1);
+  will-change: opacity, transform;
+  transition:
+    opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.44s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0.44s ease;
+}
+
+.splash-screen.is-entering {
+  animation: splashOverlayIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .splash-screen.is-hidden {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
+  transform: scale(1.03);
+}
+
+.splash-screen.is-hidden *,
+.splash-screen.is-hidden *::before,
+.splash-screen.is-hidden *::after {
+  animation-play-state: paused !important;
+}
+
+.splash-screen.is-dormant {
+  display: none !important;
 }
 
 .splash-glow {
   position: absolute;
   border-radius: 50%;
   pointer-events: none;
-  filter: blur(64px);
+  filter: blur(72px);
+  will-change: transform, opacity;
 }
 
 .splash-glow-blue {
-  width: 340px;
-  height: 340px;
-  top: -110px;
-  right: -90px;
-  background: radial-gradient(circle, rgba(37, 99, 235, 0.14) 0%, rgba(37, 99, 235, 0) 72%);
+  width: 380px;
+  height: 380px;
+  top: -120px;
+  right: -100px;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.16) 0%, rgba(14, 165, 233, 0.08) 44%, rgba(37, 99, 235, 0) 74%);
+  animation: splashGlowFloatA 7.5s ease-in-out infinite alternate;
 }
 
 .splash-glow-emerald {
-  width: 320px;
-  height: 320px;
-  bottom: -110px;
-  left: -90px;
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.12) 0%, rgba(16, 185, 129, 0) 72%);
+  width: 360px;
+  height: 360px;
+  bottom: -120px;
+  left: -100px;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.15) 0%, rgba(14, 165, 233, 0.06) 44%, rgba(16, 185, 129, 0) 74%);
+  animation: splashGlowFloatB 8.2s ease-in-out infinite alternate;
+}
+
+.splash-screen.is-success .splash-glow-emerald {
+  opacity: 1;
+  transform: scale(1.16);
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .splash-center {
@@ -4363,26 +4392,228 @@ button, input, select {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  margin-top: -28px;
-  animation: splashFadeUp 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  margin-top: -36px;
+  width: 100%;
+  max-width: 360px;
+  animation: splashFadeUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.splash-icon {
-  width: 168px;
-  height: 168px;
+/* Emblem Stage: Orbital Rings + Tactile Medallion + Success Check */
+.splash-emblem-stage {
+  position: relative;
+  width: 144px;
+  height: 144px;
   display: flex;
   align-items: center;
   justify-content: center;
   margin-bottom: 18px;
 }
 
-.splash-icon svg,
-.splash-icon img {
+.splash-ring-halo {
+  position: absolute;
+  inset: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.14) 0%, rgba(16, 185, 129, 0.08) 55%, rgba(255, 255, 255, 0) 75%);
+  animation: splashHaloBreathe 2.6s ease-in-out infinite;
+  transition: background 0.45s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.splash-screen.is-success .splash-ring-halo {
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.24) 0%, rgba(16, 185, 129, 0.08) 58%, rgba(255, 255, 255, 0) 76%);
+  animation: splashSuccessPulse 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.splash-orbit-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  transform: rotate(-90deg);
+}
+
+.splash-orbit-track {
+  stroke: rgba(148, 163, 184, 0.2);
+  stroke-width: 1.75;
+}
+
+.splash-orbit-arc-primary {
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 106 284;
+  transform-origin: 72px 72px;
+  animation:
+    splashOrbitSpin 1.55s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite,
+    splashOrbitDash 2.2s ease-in-out infinite;
+  transition: opacity 0.3s ease;
+}
+
+.splash-orbit-arc-secondary {
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-dasharray: 52 300;
+  transform-origin: 72px 72px;
+  animation: splashOrbitSpinReverse 2.75s linear infinite;
+  transition: opacity 0.3s ease;
+}
+
+.splash-orbit-success-ring {
+  stroke: #10B981;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 390;
+  stroke-dashoffset: 390;
+  opacity: 0;
+  transition: stroke-dashoffset 0.58s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.splash-screen.is-success .splash-orbit-arc-primary,
+.splash-screen.is-success .splash-orbit-arc-secondary {
+  opacity: 0;
+}
+
+.splash-screen.is-success .splash-orbit-success-ring {
+  opacity: 1;
+  stroke-dashoffset: 0;
+}
+
+.splash-logo-medallion {
+  position: relative;
+  width: 94px;
+  height: 94px;
+  border-radius: 28px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.94) 100%);
+  border: 1px solid rgba(226, 232, 240, 0.95);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 16px 34px -8px rgba(37, 99, 235, 0.18),
+    0 4px 12px rgba(15, 23, 42, 0.05);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 15px;
+  overflow: hidden;
+  animation: splashMedallionPop 0.62s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition:
+    border-radius 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.35s ease,
+    box-shadow 0.45s ease;
+}
+
+.splash-logo-medallion::after {
+  content: '';
+  position: absolute;
+  inset: -40% -70%;
+  background: linear-gradient(
+    115deg,
+    rgba(255, 255, 255, 0) 36%,
+    rgba(255, 255, 255, 0.72) 50%,
+    rgba(255, 255, 255, 0) 64%
+  );
+  transform: translateX(-110%);
+  animation: splashMedallionSheen 2.8s cubic-bezier(0.25, 0.46, 0.45, 0.94) 0.35s infinite;
+  pointer-events: none;
+}
+
+.splash-screen.is-success .splash-logo-medallion {
+  border-color: rgba(16, 185, 129, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 16px 36px -8px rgba(16, 185, 129, 0.24),
+    0 4px 12px rgba(15, 23, 42, 0.05);
+}
+
+.splash-screen.is-success.has-avatar .splash-logo-medallion {
+  border-radius: 50%;
+  padding: 4px;
+}
+
+.splash-logo-img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 10px 22px rgba(37, 99, 235, 0.22));
+  filter: drop-shadow(0 6px 14px rgba(37, 99, 235, 0.16));
+  transition: opacity 0.32s ease, transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.splash-screen.is-success.has-avatar .splash-logo-img {
+  opacity: 0;
+  transform: scale(0.68);
+}
+
+.splash-welcome-avatar {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #2563EB 0%, #0EA5E9 55%, #10B981 100%);
+  color: #FFFFFF;
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  opacity: 0;
+  transform: scale(0.65);
+  pointer-events: none;
+  transition:
+    opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.48s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.splash-welcome-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.splash-screen.is-success.has-avatar .splash-welcome-avatar {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.splash-check-badge {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #10B981 0%, #059669 100%);
+  color: #FFFFFF;
+  border: 3px solid #FFFFFF;
+  box-shadow: 0 8px 18px rgba(16, 185, 129, 0.36);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    opacity 0.28s ease 0.08s,
+    transform 0.46s cubic-bezier(0.34, 1.56, 0.64, 1) 0.08s;
+}
+
+.splash-check-badge svg {
+  width: 15px;
+  height: 15px;
+}
+
+.splash-check-path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  transition: stroke-dashoffset 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.22s;
+}
+
+.splash-screen.is-success .splash-check-badge {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.splash-screen.is-success .splash-check-path {
+  stroke-dashoffset: 0;
 }
 
 .auth-brand-head {
@@ -4408,75 +4639,288 @@ button, input, select {
   display: block;
 }
 
+/* Copy Block */
+.splash-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transition: opacity 0.24s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.splash-copy.is-swapping {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
 .splash-title-row {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
 }
 
 .splash-title {
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  font-size: 30px;
+  font-size: 27px;
   font-weight: 800;
-  letter-spacing: -0.03em;
-  line-height: 1.15;
+  letter-spacing: -0.035em;
+  line-height: 1.18;
   color: #0F172A;
 }
 
 .splash-dot {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: #10B981;
   box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
   transform: translateY(1px);
   flex-shrink: 0;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.splash-screen[data-mode="oauth-redirect"] .splash-dot,
+.splash-screen[data-mode="oauth-callback"] .splash-dot,
+.splash-screen[data-mode="logout"] .splash-dot,
+.splash-screen.is-success .splash-dot {
+  display: none;
 }
 
 .splash-subtitle {
-  margin: 8px 0 0;
+  margin: 6px 0 0;
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 500;
   letter-spacing: -0.01em;
   color: #64748B;
+  max-width: 290px;
 }
 
+/* Growth Sparkline Wave */
+.splash-wave-wrap {
+  margin-top: 16px;
+  width: 180px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.splash-wave-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.splash-wave-base {
+  stroke: rgba(148, 163, 184, 0.22);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.splash-wave-line {
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-dasharray: 186;
+  stroke-dashoffset: 186;
+  animation: splashWaveDraw 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.splash-wave-dot {
+  fill: #10B981;
+  filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.55));
+  opacity: 0;
+  transform-origin: 174px 5px;
+  animation: splashWaveDot 2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.splash-screen.is-success .splash-wave-line {
+  animation: none;
+  stroke-dashoffset: 0;
+}
+
+.splash-screen.is-success .splash-wave-dot {
+  animation: none;
+  opacity: 1;
+}
+
+.splash-screen[data-mode="oauth-callback"] .splash-wave-wrap,
+html.loader-oauth-boot .splash-wave-wrap {
+  display: none;
+}
+
+/* Login & Cloud Sync Live Stepper Card */
+.splash-stepper {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  width: min(296px, calc(100vw - 48px));
+  margin-top: 22px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(226, 232, 240, 0.92);
+  box-shadow:
+    0 12px 30px -12px rgba(15, 23, 42, 0.1),
+    0 2px 6px rgba(15, 23, 42, 0.03);
+  text-align: left;
+  animation: splashFadeUp 0.44s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
+}
+
+.splash-screen[data-mode="oauth-callback"] .splash-stepper,
+html.loader-oauth-boot .splash-screen:not([data-mode="launch"]):not([data-mode="oauth-redirect"]):not([data-mode="logout"]) .splash-stepper {
+  display: flex;
+}
+
+.splash-step {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #94A3B8;
+  transition: color 0.28s ease, transform 0.28s ease;
+}
+
+.splash-step-indicator {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #F1F5F9;
+  border: 1.5px solid #E2E8F0;
+  color: transparent;
+  transition:
+    background 0.28s ease,
+    border-color 0.28s ease,
+    transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1),
+    color 0.24s ease;
+}
+
+.splash-step-indicator::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #CBD5E1;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.splash-step-indicator svg {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  transform: scale(0.5);
+  transition: opacity 0.22s ease, transform 0.34s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.splash-step[data-state="active"] {
+  color: #0F172A;
+  font-weight: 600;
+}
+
+.splash-step[data-state="active"] .splash-step-indicator {
+  background: #EFF6FF;
+  border-color: rgba(37, 99, 235, 0.22);
+  border-top-color: #2563EB;
+  animation: splashMiniSpin 0.8s linear infinite;
+}
+
+.splash-step[data-state="active"] .splash-step-indicator::after {
+  opacity: 0;
+}
+
+.splash-step[data-state="done"] {
+  color: #047857;
+  font-weight: 600;
+}
+
+.splash-step[data-state="done"] .splash-step-indicator {
+  background: #10B981;
+  border-color: #10B981;
+  color: #FFFFFF;
+  animation: none;
+  transform: scale(1.04);
+}
+
+.splash-step[data-state="done"] .splash-step-indicator::after {
+  opacity: 0;
+}
+
+.splash-step[data-state="done"] .splash-step-indicator svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.splash-step-label {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+/* Footer Progress & Security Note */
 .splash-footer {
   position: absolute;
   left: 24px;
   right: 24px;
-  bottom: max(42px, calc(env(safe-area-inset-bottom, 0px) + 28px));
+  bottom: max(36px, calc(env(safe-area-inset-bottom, 0px) + 24px));
   z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .splash-progress-track {
-  width: min(230px, 66vw);
-  height: 9px;
-  padding: 1.5px;
+  width: min(232px, 64vw);
+  height: 7px;
+  padding: 1px;
   border-radius: 999px;
-  background: #F1F5F9;
-  border: 1px solid #E2E8F0;
+  background: rgba(226, 232, 240, 0.72);
+  border: 1px solid rgba(203, 213, 225, 0.65);
   overflow: hidden;
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .splash-progress-fill {
-  width: 34%;
+  position: relative;
+  width: 22%;
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #2563EB 0%, #0EA5E9 48%, #10B981 100%);
-  transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
-  animation: splashProgressInit 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  background: linear-gradient(90deg, #2563EB 0%, #0EA5E9 52%, #10B981 100%);
+  overflow: hidden;
+  transition: width 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: splashProgressInit 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.splash-progress-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.58) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: translateX(-100%);
+  animation: splashBarSheen 1.5s ease-in-out infinite;
+}
+
+.splash-progress-fill.is-controlled {
+  animation: none;
 }
 
 .splash-progress-fill.is-done {
   animation: none;
-  width: 100%;
+  width: 100% !important;
 }
 
 .splash-status {
@@ -4486,12 +4930,59 @@ button, input, select {
   font-weight: 500;
   color: #64748B;
   letter-spacing: -0.005em;
+  transition: opacity 0.2s ease, color 0.25s ease;
+}
+
+.splash-screen.is-success .splash-status {
+  color: #059669;
+  font-weight: 600;
+}
+
+.splash-security {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #94A3B8;
+  letter-spacing: 0.005em;
+}
+
+.splash-security svg {
+  width: 12px;
+  height: 12px;
+  color: #64748B;
+  flex-shrink: 0;
+}
+
+.splash-screen[data-mode="oauth-redirect"] .splash-security,
+.splash-screen[data-mode="oauth-callback"] .splash-security,
+html.loader-oauth-boot .splash-security {
+  display: inline-flex;
+}
+
+/* Smooth App Shell Reveal after Loader Dismisses */
+.app-shell.is-revealing {
+  animation: appShellReveal 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes splashOverlayIn {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 @keyframes splashFadeUp {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.98);
+    transform: translateY(12px) scale(0.975);
   }
   to {
     opacity: 1;
@@ -4499,21 +4990,191 @@ button, input, select {
   }
 }
 
-@keyframes splashProgressInit {
+@keyframes splashMedallionPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  68% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes splashMedallionSheen {
+  0%, 58% {
+    transform: translateX(-115%);
+  }
+  100% {
+    transform: translateX(125%);
+  }
+}
+
+@keyframes splashHaloBreathe {
+  0%, 100% {
+    transform: scale(0.94);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes splashSuccessPulse {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.4;
+  }
+  55% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.08);
+    opacity: 0.85;
+  }
+}
+
+@keyframes splashOrbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes splashOrbitSpinReverse {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes splashOrbitDash {
+  0%, 100% {
+    stroke-dasharray: 84 306;
+  }
+  50% {
+    stroke-dasharray: 148 242;
+  }
+}
+
+@keyframes splashGlowFloatA {
   from {
-    width: 18%;
+    transform: translate3d(0, 0, 0) scale(1);
   }
   to {
-    width: 72%;
+    transform: translate3d(-18px, 16px, 0) scale(1.08);
+  }
+}
+
+@keyframes splashGlowFloatB {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(18px, -16px, 0) scale(1.08);
+  }
+}
+
+@keyframes splashWaveDraw {
+  0% {
+    stroke-dashoffset: 186;
+    opacity: 0.35;
+  }
+  65% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  88% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -186;
+    opacity: 0.2;
+  }
+}
+
+@keyframes splashWaveDot {
+  0%, 56% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  68% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+  84% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+@keyframes splashProgressInit {
+  from {
+    width: 14%;
+  }
+  to {
+    width: 68%;
+  }
+}
+
+@keyframes splashBarSheen {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes splashMiniSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes appShellReveal {
+  from {
+    opacity: 0.9;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .splash-screen,
   .splash-center,
-  .splash-progress-fill {
-    animation: none;
-    transition: none;
+  .splash-glow,
+  .splash-ring-halo,
+  .splash-orbit-arc-primary,
+  .splash-orbit-arc-secondary,
+  .splash-logo-medallion,
+  .splash-logo-medallion::after,
+  .splash-wave-line,
+  .splash-wave-dot,
+  .splash-progress-fill,
+  .splash-progress-fill::after,
+  .splash-step-indicator,
+  .app-shell.is-revealing {
+    animation: none !important;
+    transition: opacity 0.2s ease !important;
   }
 }
 
@@ -4603,22 +5264,33 @@ button, input, select {
   font-size: 14px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
 }
 
 .btn-google-login:hover {
   background: #F8FAFC;
   border-color: #CBD5E1;
+  box-shadow: 0 6px 16px -6px rgba(37, 99, 235, 0.18), 0 2px 4px rgba(15, 23, 42, 0.05);
 }
 
 .btn-google-login:active {
-  transform: scale(0.99);
+  transform: scale(0.985);
 }
 
 .btn-google-login:disabled {
-  opacity: 0.65;
+  opacity: 0.72;
   cursor: not-allowed;
+}
+
+.btn-google-spinner {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 2.2px solid rgba(37, 99, 235, 0.22);
+  border-top-color: #2563EB;
+  flex-shrink: 0;
+  animation: splashMiniSpin 0.75s linear infinite;
 }
 
 .auth-status-badge {

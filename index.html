@@ -16,17 +16,40 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=140" />
+  <link rel="stylesheet" href="./styles.css?v=141" />
   <script>
     (function () {
       try {
+        var search = window.location.search || '';
+        var hash = window.location.hash || '';
+        var hasOAuthReturn = /(?:^|[?&])code=/.test(search)
+          || hash.indexOf('access_token=') !== -1
+          || hash.indexOf('refresh_token=') !== -1;
+        var hasOAuthError = /(?:^|[?&])error=/.test(search);
+        var pendingTs = parseInt(sessionStorage.getItem('growflow_oauth_pending') || '0', 10);
+        var hasPendingOAuth = pendingTs > 0 && (Date.now() - pendingTs) < 180000;
+        var isOAuthFlow = hasOAuthReturn || (hasPendingOAuth && !hasOAuthError);
+
+        if (hasOAuthError) {
+          sessionStorage.removeItem('growflow_oauth_pending');
+        }
+
+        if (isOAuthFlow) {
+          document.documentElement.dataset.loaderBoot = 'oauth-callback';
+          document.documentElement.classList.add('loader-oauth-boot');
+          sessionStorage.setItem('my_cashflow_splash_shown', '1');
+          return;
+        }
+
         var nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
         var isReload = nav ? nav.type === 'reload' : (performance.navigation && performance.navigation.type === 1);
-        var isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-        var isMobileStandalone = isMobile && ((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true);
-        if (isMobileStandalone || isReload || sessionStorage.getItem('my_cashflow_splash_shown') === '1') {
+        var alreadyShown = sessionStorage.getItem('my_cashflow_splash_shown') === '1';
+
+        if (isReload && alreadyShown) {
           document.documentElement.classList.add('no-splash');
+          document.documentElement.dataset.loaderBoot = 'skip';
         } else {
+          document.documentElement.dataset.loaderBoot = 'launch';
           sessionStorage.setItem('my_cashflow_splash_shown', '1');
         }
       } catch (e) {}
@@ -34,28 +57,103 @@
   </script>
 </head>
 <body>
-  <!-- PWA Splash / Loading Screen -->
-  <div id="splash-screen" class="splash-screen" role="status" aria-live="polite" aria-label="Menyiapkan data keuangan">
+  <!-- Unified App Launch & Login Loading Screen -->
+  <div id="splash-screen" class="splash-screen" data-mode="launch" role="status" aria-live="polite" aria-label="Menyiapkan GrowFlow">
     <div class="splash-glow splash-glow-blue" aria-hidden="true"></div>
     <div class="splash-glow splash-glow-emerald" aria-hidden="true"></div>
 
     <div class="splash-center">
-      <div class="splash-icon" aria-hidden="true">
-        <img src="./icons/logo-growflow.png?v=5" alt="GrowFlow" class="splash-logo-img" />
+      <div class="splash-emblem-stage" aria-hidden="true">
+        <div class="splash-ring-halo"></div>
+        <svg class="splash-orbit-svg" viewBox="0 0 144 144" fill="none">
+          <defs>
+            <linearGradient id="gfOrbitGrad" x1="16" y1="16" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#2563EB" />
+              <stop offset="52%" stop-color="#0EA5E9" />
+              <stop offset="100%" stop-color="#10B981" />
+            </linearGradient>
+            <linearGradient id="gfOrbitSubGrad" x1="128" y1="16" x2="16" y2="128" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.7" />
+              <stop offset="100%" stop-color="#10B981" stop-opacity="0.1" />
+            </linearGradient>
+          </defs>
+          <circle class="splash-orbit-track" cx="72" cy="72" r="62" />
+          <circle class="splash-orbit-arc-secondary" cx="72" cy="72" r="56" stroke="url(#gfOrbitSubGrad)" />
+          <circle class="splash-orbit-arc-primary" cx="72" cy="72" r="62" stroke="url(#gfOrbitGrad)" />
+          <circle class="splash-orbit-success-ring" cx="72" cy="72" r="62" />
+        </svg>
+
+        <div class="splash-logo-medallion">
+          <img src="./icons/logo-growflow.png?v=5" alt="GrowFlow" class="splash-logo-img" />
+          <div id="splash-welcome-avatar" class="splash-welcome-avatar" aria-hidden="true"></div>
+        </div>
+
+        <div class="splash-check-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <polyline class="splash-check-path" points="5 12.5 10 17.5 19 7.5" />
+          </svg>
+        </div>
       </div>
 
-      <div class="splash-title-row">
-        <span class="splash-title">GrowFlow</span>
-        <span class="splash-dot" aria-hidden="true"></span>
+      <div class="splash-copy">
+        <div class="splash-title-row">
+          <span id="splash-title" class="splash-title">GrowFlow</span>
+          <span class="splash-dot" aria-hidden="true"></span>
+        </div>
+        <p id="splash-subtitle" class="splash-subtitle">Arus Kas &amp; Portofolio Investasi</p>
       </div>
-      <p class="splash-subtitle">Arus Kas &amp; Portofolio Investasi</p>
+
+      <!-- Animated Growth Curve -->
+      <div class="splash-wave-wrap" aria-hidden="true">
+        <svg class="splash-wave-svg" viewBox="0 0 180 30" fill="none">
+          <defs>
+            <linearGradient id="gfWaveGrad" x1="4" y1="24" x2="176" y2="6" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#2563EB" stop-opacity="0.22" />
+              <stop offset="50%" stop-color="#0EA5E9" stop-opacity="0.95" />
+              <stop offset="100%" stop-color="#10B981" />
+            </linearGradient>
+          </defs>
+          <path class="splash-wave-base" d="M6 23 C 32 23, 42 14, 66 17 C 90 20, 102 8, 128 11 C 148 13, 158 6, 174 5" />
+          <path class="splash-wave-line" d="M6 23 C 32 23, 42 14, 66 17 C 90 20, 102 8, 128 11 C 148 13, 158 6, 174 5" stroke="url(#gfWaveGrad)" />
+          <circle class="splash-wave-dot" cx="174" cy="5" r="3.2" />
+        </svg>
+      </div>
+
+      <!-- Login & Cloud Sync Live Stepper -->
+      <div id="splash-stepper" class="splash-stepper" aria-hidden="true">
+        <div class="splash-step" data-step="auth" data-state="active">
+          <span class="splash-step-indicator" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.8 11.5 12.8 4.8" /></svg>
+          </span>
+          <span class="splash-step-label">Verifikasi akun Google</span>
+        </div>
+        <div class="splash-step" data-step="sync" data-state="pending">
+          <span class="splash-step-indicator" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.8 11.5 12.8 4.8" /></svg>
+          </span>
+          <span class="splash-step-label">Sinkronisasi arus kas &amp; aset</span>
+        </div>
+        <div class="splash-step" data-step="ready" data-state="pending">
+          <span class="splash-step-indicator" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.8 11.5 12.8 4.8" /></svg>
+          </span>
+          <span class="splash-step-label">Menyiapkan dashboard Anda</span>
+        </div>
+      </div>
     </div>
 
     <div class="splash-footer">
       <div class="splash-progress-track" aria-hidden="true">
         <div id="splash-progress-fill" class="splash-progress-fill"></div>
       </div>
-      <p class="splash-status">Menyiapkan data keuangan...</p>
+      <p id="splash-status" class="splash-status">Menyiapkan ruang finansial...</p>
+      <p id="splash-security" class="splash-security" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+        <span>Koneksi terenkripsi &bull; GrowFlow Cloud</span>
+      </p>
     </div>
   </div>
 
@@ -152,6 +250,6 @@
   <script src="./asset-detail-ui.js?v=131"></script>
   <script src="./chat-ai.js?v=130"></script>
   <script src="./onboarding.js?v=8"></script>
-  <script src="./app.js?v=143"></script>
+  <script src="./app.js?v=144"></script>
 </body>
 </html>

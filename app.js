@@ -1572,7 +1572,7 @@
         applyRemoteState(remoteSettings, remoteMonths);
         state.auth.syncStatus = 'synced';
         state.auth.lastSyncedAt = new Date().toISOString();
-        if (opts.isInitialLogin) {
+        if (opts.isInitialLogin && !opts.silentToast) {
           showToast('Data berhasil disinkronkan dari cloud');
         } else if (opts.manual) {
           showToast('Data cloud sudah terbaru');
@@ -1588,7 +1588,7 @@
             renderAll();
           }
           await pushStateToCloud({
-            toast: 'Data lokal Anda berhasil dimigrasi ke cloud'
+            toast: opts.silentToast ? null : 'Data lokal Anda berhasil dimigrasi ke cloud'
           });
         } else {
           // Local data is only untouched default/example seed: do not migrate to cloud.
@@ -1612,7 +1612,7 @@
           state.auth.syncStatus = 'synced';
           state.auth.lastSyncedAt = new Date().toISOString();
           renderAll();
-          if (opts.isInitialLogin) {
+          if (opts.isInitialLogin && !opts.silentToast) {
             showToast('Akun Google terhubung ke cloud');
           } else if (opts.manual) {
             showToast('Data cloud sudah terbaru');
@@ -1931,6 +1931,468 @@
     } catch (err) {}
   }
 
+  const OAUTH_PENDING_STORAGE_KEY = 'growflow_oauth_pending';
+
+  const AppLoader = (() => {
+    let visible = false;
+    let currentMode = 'launch';
+    let shownAt = 0;
+    let completed = false;
+    let timers = [];
+    let safetyTimer = null;
+    let hideWaiters = [];
+
+    function getEls() {
+      const root = document.getElementById('splash-screen');
+      if (!root) return null;
+      return {
+        root,
+        copy: root.querySelector('.splash-copy'),
+        title: document.getElementById('splash-title'),
+        subtitle: document.getElementById('splash-subtitle'),
+        status: document.getElementById('splash-status'),
+        fill: document.getElementById('splash-progress-fill'),
+        avatar: document.getElementById('splash-welcome-avatar'),
+        stepper: document.getElementById('splash-stepper'),
+        shell: document.querySelector('.app-shell')
+      };
+    }
+
+    function clearTimers() {
+      timers.forEach((id) => clearTimeout(id));
+      timers = [];
+      if (safetyTimer) {
+        clearTimeout(safetyTimer);
+        safetyTimer = null;
+      }
+    }
+
+    function schedule(fn, delay) {
+      const id = setTimeout(() => {
+        timers = timers.filter((t) => t !== id);
+        fn();
+      }, delay);
+      timers.push(id);
+      return id;
+    }
+
+    function resolveWaiters() {
+      const list = hideWaiters.slice();
+      hideWaiters = [];
+      list.forEach((fn) => {
+        try { fn(); } catch (err) {}
+      });
+    }
+
+    function waitUntilHidden() {
+      if (!visible) return Promise.resolve();
+      return new Promise((resolve) => {
+        hideWaiters.push(resolve);
+      });
+    }
+
+    function getUserDisplayInfo(user) {
+      if (!user) return { firstName: '', displayName: '', avatarUrl: '', initial: 'G' };
+      const meta = user.user_metadata || {};
+      const fullName = String(meta.full_name || meta.name || '').trim();
+      const email = String(user.email || '').trim();
+      const displayName = fullName || (email ? email.split('@')[0] : 'Pengguna');
+      let firstName = fullName ? fullName.split(/\s+/)[0] : (email ? email.split('@')[0] : '');
+      if (firstName.length > 18) firstName = firstName.slice(0, 18);
+      if (firstName && firstName === firstName.toLowerCase()) {
+        firstName = firstName.charAt(0).toUpperCase() + firstName.slice(1);
+      }
+      const rawAvatar = String(meta.avatar_url || meta.picture || '').trim();
+      const avatarUrl = /^https?:\/\//i.test(rawAvatar) ? rawAvatar : '';
+      const initial = (firstName || displayName || 'G').charAt(0).toUpperCase();
+      return { firstName, displayName, avatarUrl, initial };
+    }
+
+    function setAvatar(user) {
+      const els = getEls();
+      if (!els || !els.avatar) return false;
+      const info = getUserDisplayInfo(user);
+      els.avatar.innerHTML = '';
+      if (info.avatarUrl) {
+        const img = document.createElement('img');
+        img.src = info.avatarUrl;
+        img.alt = info.displayName || 'Profil';
+        img.referrerPolicy = 'no-referrer';
+        img.onerror = () => {
+          if (els.avatar) {
+            els.avatar.innerHTML = '';
+            els.avatar.textContent = info.initial;
+          }
+        };
+        els.avatar.appendChild(img);
+      } else {
+        els.avatar.textContent = info.initial;
+      }
+      return true;
+    }
+
+    function setCopy(title, subtitle, animate = true) {
+      const els = getEls();
+      if (!els || !els.title || !els.subtitle) return;
+      const same = els.title.textContent === title && els.subtitle.textContent === subtitle;
+      if (same) return;
+      if (animate && els.copy) {
+        els.copy.classList.add('is-swapping');
+        schedule(() => {
+          if (els.title) els.title.textContent = title;
+          if (els.subtitle) els.subtitle.textContent = subtitle;
+          if (els.copy) els.copy.classList.remove('is-swapping');
+        }, 140);
+      } else {
+        els.title.textContent = title;
+        els.subtitle.textContent = subtitle;
+      }
+    }
+
+    function setStatus(text) {
+      const els = getEls();
+      if (!els || !els.status) return;
+      els.status.textContent = text;
+    }
+
+    function setProgress(pct) {
+      const els = getEls();
+      if (!els || !els.fill) return;
+      const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+      els.fill.classList.add('is-controlled');
+      if (clamped >= 100) {
+        els.fill.classList.add('is-done');
+        els.fill.style.width = '100%';
+      } else {
+        els.fill.classList.remove('is-done');
+        els.fill.style.width = `${clamped}%`;
+      }
+    }
+
+    function setStep(stepKey, stepState) {
+      const els = getEls();
+      if (!els || !els.stepper) return;
+      const item = els.stepper.querySelector(`.splash-step[data-step="${stepKey}"]`);
+      if (item) item.setAttribute('data-state', stepState);
+    }
+
+    function resetSteps(activeStep = 'auth') {
+      const order = ['auth', 'sync', 'ready'];
+      const activeIdx = order.indexOf(activeStep);
+      order.forEach((key, idx) => {
+        if (activeIdx === -1) {
+          setStep(key, 'pending');
+        } else if (idx < activeIdx) {
+          setStep(key, 'done');
+        } else if (idx === activeIdx) {
+          setStep(key, 'active');
+        } else {
+          setStep(key, 'pending');
+        }
+      });
+    }
+
+    function clearOAuthPendingFlag() {
+      try {
+        sessionStorage.removeItem(OAUTH_PENDING_STORAGE_KEY);
+      } catch (err) {}
+      document.documentElement.classList.remove('loader-oauth-boot');
+    }
+
+    function markOAuthPendingFlag() {
+      try {
+        sessionStorage.setItem(OAUTH_PENDING_STORAGE_KEY, String(Date.now()));
+      } catch (err) {}
+    }
+
+    function show(mode = 'launch', opts = {}) {
+      const els = getEls();
+      if (!els) return;
+      clearTimers();
+
+      visible = true;
+      currentMode = mode;
+      shownAt = Date.now();
+      completed = false;
+
+      els.root.classList.remove('is-dormant', 'is-hidden', 'is-success', 'has-avatar', 'is-entering');
+      els.root.classList.add('is-active');
+      els.root.setAttribute('data-mode', mode);
+      els.root.setAttribute('aria-hidden', 'false');
+      if (els.fill) {
+        els.fill.classList.remove('is-done');
+      }
+
+      if (!opts.isBoot) {
+        void els.root.offsetWidth;
+        els.root.classList.add('is-entering');
+      }
+
+      if (mode === 'launch') {
+        setCopy('GrowFlow', 'Arus Kas & Portofolio Investasi', false);
+        setStatus('Menyiapkan ruang finansial...');
+        setProgress(24);
+        schedule(() => {
+          if (!visible || completed || currentMode !== 'launch') return;
+          setProgress(56);
+          setStatus('Memuat arus kas & portofolio...');
+        }, 320);
+        schedule(() => {
+          if (!visible || completed || currentMode !== 'launch') return;
+          setProgress(82);
+          setStatus('Menyinkronkan ringkasan...');
+        }, 680);
+        safetyTimer = setTimeout(() => {
+          if (visible && !completed && currentMode === 'launch') {
+            completeLaunch(state.auth.user || null);
+          }
+        }, 2600);
+      } else if (mode === 'oauth-redirect') {
+        markOAuthPendingFlag();
+        setCopy('Menghubungkan Akun', 'Membuka halaman login Google yang aman', !opts.isBoot);
+        setStatus('Mengarahkan ke autentikasi Google...');
+        setProgress(32);
+        schedule(() => {
+          if (!visible || completed || currentMode !== 'oauth-redirect') return;
+          setProgress(64);
+          setStatus('Menunggu respon Google...');
+        }, 650);
+        safetyTimer = setTimeout(() => {
+          if (visible && currentMode === 'oauth-redirect') {
+            clearOAuthPendingFlag();
+            state.auth.busy = false;
+            if (state.activeTab === 'data') renderDataTab();
+            hide({ revealApp: false });
+          }
+        }, 12000);
+      } else if (mode === 'oauth-callback') {
+        setCopy('Masuk ke GrowFlow', 'Menyinkronkan akun & data keuangan Anda', !opts.isBoot);
+        resetSteps('auth');
+        setStatus('Memverifikasi sesi Google...');
+        setProgress(26);
+        safetyTimer = setTimeout(() => {
+          if (visible && !completed && currentMode === 'oauth-callback') {
+            clearOAuthPendingFlag();
+            hide({ revealApp: true });
+          }
+        }, 9500);
+      } else if (mode === 'logout') {
+        clearOAuthPendingFlag();
+        setCopy('Keluar dari Akun', 'Membersihkan data lokal perangkat dengan aman', !opts.isBoot);
+        setStatus('Menutup sesi...');
+        setProgress(48);
+        safetyTimer = setTimeout(() => {
+          if (visible && currentMode === 'logout') {
+            hide({ revealApp: true });
+          }
+        }, 3500);
+      }
+    }
+
+    function markOAuthVerified(user) {
+      if (!visible || currentMode !== 'oauth-callback' || completed) return;
+      setStep('auth', 'done');
+      setStep('sync', 'active');
+      setProgress(58);
+      const info = getUserDisplayInfo(user);
+      setStatus(info.firstName ? `Memuat data ${info.firstName} dari cloud...` : 'Menyinkronkan arus kas & portofolio...');
+    }
+
+    function markOAuthSynced() {
+      if (!visible || currentMode !== 'oauth-callback' || completed) return;
+      setStep('auth', 'done');
+      setStep('sync', 'done');
+      setStep('ready', 'active');
+      setProgress(86);
+      setStatus('Menyiapkan dashboard Anda...');
+    }
+
+    function completeWithWelcome(user) {
+      const els = getEls();
+      if (!els || !visible) {
+        clearOAuthPendingFlag();
+        return Promise.resolve();
+      }
+      if (completed) return waitUntilHidden();
+      completed = true;
+      clearTimers();
+      clearOAuthPendingFlag();
+
+      const elapsed = Date.now() - shownAt;
+      const minWait = Math.max(0, 480 - elapsed);
+
+      return new Promise((resolve) => {
+        hideWaiters.push(resolve);
+        schedule(() => {
+          setStep('auth', 'done');
+          setStep('sync', 'done');
+          setStep('ready', 'done');
+          setProgress(100);
+
+          const hasUser = Boolean(user);
+          if (hasUser) {
+            setAvatar(user);
+            els.root.classList.add('has-avatar');
+          }
+          els.root.classList.add('is-success');
+
+          const info = getUserDisplayInfo(user);
+          const welcomeTitle = info.firstName ? `Selamat datang, ${info.firstName}!` : 'Selamat datang!';
+          setCopy(welcomeTitle, 'Data keuangan & portofolio siap digunakan', true);
+          setStatus('Akun Google terhubung');
+
+          schedule(() => {
+            hide({ revealApp: true });
+          }, 760);
+        }, minWait);
+      });
+    }
+
+    function completeLaunch(user) {
+      const els = getEls();
+      if (!els || !visible || currentMode !== 'launch') return Promise.resolve();
+      if (completed) return waitUntilHidden();
+      completed = true;
+      clearTimers();
+
+      const elapsed = Date.now() - shownAt;
+      const minWait = Math.max(0, 920 - elapsed);
+
+      return new Promise((resolve) => {
+        hideWaiters.push(resolve);
+        schedule(() => {
+          setProgress(100);
+          if (user) {
+            const info = getUserDisplayInfo(user);
+            els.root.classList.add('is-success');
+            setStatus(info.firstName ? `Selamat datang kembali, ${info.firstName}` : 'Siap digunakan');
+            schedule(() => {
+              hide({ revealApp: true });
+            }, 420);
+          } else {
+            setStatus('Siap digunakan');
+            schedule(() => {
+              hide({ revealApp: true });
+            }, 240);
+          }
+        }, minWait);
+      });
+    }
+
+    function completeLogout() {
+      if (!visible || currentMode !== 'logout') return Promise.resolve();
+      if (completed) return waitUntilHidden();
+      completed = true;
+      clearTimers();
+      setProgress(100);
+      setStatus('Sesi ditutup dengan aman');
+      return new Promise((resolve) => {
+        hideWaiters.push(resolve);
+        schedule(() => {
+          hide({ revealApp: true });
+        }, 320);
+      });
+    }
+
+    function hide(opts = {}) {
+      const els = getEls();
+      clearTimers();
+      clearOAuthPendingFlag();
+      visible = false;
+      completed = true;
+
+      if (!els) {
+        resolveWaiters();
+        return;
+      }
+
+      const revealApp = opts.revealApp !== false;
+      const immediate = Boolean(opts.immediate);
+
+      if (immediate) {
+        els.root.classList.add('is-hidden', 'is-dormant');
+        els.root.classList.remove('is-active', 'is-entering', 'is-success', 'has-avatar');
+        els.root.setAttribute('aria-hidden', 'true');
+        resolveWaiters();
+        return;
+      }
+
+      els.root.classList.add('is-hidden');
+      els.root.setAttribute('aria-hidden', 'true');
+
+      if (revealApp && els.shell) {
+        els.shell.classList.remove('is-revealing');
+        void els.shell.offsetWidth;
+        els.shell.classList.add('is-revealing');
+        setTimeout(() => {
+          if (els.shell) els.shell.classList.remove('is-revealing');
+        }, 500);
+      }
+
+      setTimeout(() => {
+        if (!visible && els.root) {
+          els.root.classList.add('is-dormant');
+          els.root.classList.remove('is-active', 'is-entering', 'is-success', 'has-avatar');
+        }
+        resolveWaiters();
+      }, 450);
+    }
+
+    function boot() {
+      const bootMode = document.documentElement.dataset.loaderBoot || 'launch';
+      if (bootMode === 'skip') {
+        hide({ revealApp: false, immediate: true });
+        return 'skip';
+      }
+      if (bootMode === 'oauth-callback') {
+        show('oauth-callback', { isBoot: true });
+        return 'oauth-callback';
+      }
+      show('launch', { isBoot: true });
+      return 'launch';
+    }
+
+    return {
+      boot,
+      show,
+      hide,
+      setCopy,
+      setStatus,
+      setProgress,
+      setStep,
+      markOAuthVerified,
+      markOAuthSynced,
+      completeWithWelcome,
+      completeLaunch,
+      completeLogout,
+      waitUntilHidden,
+      clearOAuthPendingFlag,
+      isVisible: () => visible,
+      getMode: () => currentMode
+    };
+  })();
+
+  window.GrowFlowLoader = AppLoader;
+
+  function hasOAuthReturnParamsInUrl() {
+    try {
+      const url = new URL(window.location.href);
+      return url.searchParams.has('code')
+        || (url.hash && (url.hash.includes('access_token=') || url.hash.includes('refresh_token=')));
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function hasOAuthErrorParamInUrl() {
+    try {
+      const url = new URL(window.location.href);
+      return url.searchParams.has('error');
+    } catch (err) {
+      return false;
+    }
+  }
+
   function cleanAuthUrlParams() {
     try {
       const url = new URL(window.location.href);
@@ -1956,26 +2418,56 @@
     cleanAuthUrlParams();
     if (state.activeTab === 'data') renderDataTab();
 
+    const isOAuthLoader = AppLoader.isVisible() && AppLoader.getMode() === 'oauth-callback';
+    const isLaunchLoader = AppLoader.isVisible() && AppLoader.getMode() === 'launch';
+
     if (isNewSession) {
+      if (isOAuthLoader) {
+        AppLoader.markOAuthVerified(user);
+      }
       if (window.ChatAIUI && typeof window.ChatAIUI.reset === 'function') {
         window.ChatAIUI.reset({ userId: user.id });
       }
       try {
-        await Promise.allSettled([
-          pullStateFromCloud({ isInitialLogin: true }),
+        const syncTasks = [
+          pullStateFromCloud({ isInitialLogin: true, silentToast: isOAuthLoader }),
           fetchAccessProfile()
+        ];
+        if (window.AssetJournalStore && typeof window.AssetJournalStore.pullFromCloud === 'function') {
+          syncTasks.push(window.AssetJournalStore.pullFromCloud());
+        }
+        const allSync = Promise.allSettled(syncTasks);
+        const waitCapMs = isOAuthLoader ? 7000 : 1200;
+        await Promise.race([
+          allSync,
+          new Promise((resolve) => setTimeout(resolve, waitCapMs))
         ]);
         subscribeRealtime(user.id);
-        if (window.AssetJournalStore) {
-          window.AssetJournalStore.pullFromCloud();
+        if (window.AssetJournalStore && typeof window.AssetJournalStore.subscribeRealtime === 'function') {
           window.AssetJournalStore.subscribeRealtime(user.id);
         }
         touchUserActivity(true);
+
+        if (isOAuthLoader) {
+          AppLoader.markOAuthSynced();
+          renderAll();
+          await AppLoader.completeWithWelcome(user);
+        } else if (isLaunchLoader) {
+          await AppLoader.completeLaunch(user);
+        }
       } finally {
+        if (AppLoader.isVisible()) {
+          await AppLoader.waitUntilHidden();
+        }
         if (window.GrowFlowOnboarding && typeof window.GrowFlowOnboarding.maybeStartForUser === 'function') {
           window.GrowFlowOnboarding.maybeStartForUser(user);
         }
       }
+    } else if (isOAuthLoader) {
+      AppLoader.markOAuthSynced();
+      await AppLoader.completeWithWelcome(user);
+    } else if (isLaunchLoader) {
+      await AppLoader.completeLaunch(user);
     }
   }
 
@@ -1990,6 +2482,8 @@
     }
     state.auth.busy = true;
     if (state.activeTab === 'data') renderDataTab();
+    AppLoader.show('oauth-redirect');
+    await new Promise((resolve) => setTimeout(resolve, 260));
     try {
       const { error } = await supabaseClient.auth.signInWithOAuth({
         provider: 'google',
@@ -2002,6 +2496,8 @@
     } catch (err) {
       console.warn('Google login error:', err);
       state.auth.busy = false;
+      AppLoader.clearOAuthPendingFlag();
+      AppLoader.hide({ revealApp: false });
       if (state.activeTab === 'data') renderDataTab();
       showToast('Gagal membuka login Google. Coba lagi.');
     }
@@ -2083,6 +2579,7 @@
     pendingCloudSync = false;
     state.auth.busy = true;
     if (state.activeTab === 'data') renderDataTab();
+    AppLoader.show('logout');
 
     try {
       await supabaseClient.auth.signOut();
@@ -2100,14 +2597,29 @@
 
     clearLocalUserDataOnSignOut();
     renderAll();
+    await AppLoader.completeLogout();
     showToast('Berhasil keluar — data lokal perangkat dibersihkan');
   }
 
   async function initSupabaseAuth() {
+    const hadOAuthError = hasOAuthErrorParamInUrl();
+    if (hadOAuthError) {
+      cleanAuthUrlParams();
+      AppLoader.clearOAuthPendingFlag();
+      if (AppLoader.isVisible() && AppLoader.getMode() === 'oauth-callback') {
+        AppLoader.hide({ revealApp: true });
+      }
+      showToast('Login Google dibatalkan');
+    }
+
     if (!window.supabase || typeof window.supabase.createClient !== 'function') {
       state.auth.ready = true;
       state.auth.syncStatus = 'local';
       if (state.activeTab === 'data') renderDataTab();
+      if (AppLoader.isVisible()) {
+        if (AppLoader.getMode() === 'launch') AppLoader.completeLaunch(null);
+        else AppLoader.hide({ revealApp: true });
+      }
       return;
     }
 
@@ -2157,6 +2669,14 @@
         state.auth.syncStatus = 'local';
         if (state.activeTab === 'data') renderDataTab();
         if (state.activeTab === 'ai' && window.ChatAIUI) window.ChatAIUI.render();
+        if (AppLoader.isVisible()) {
+          if (AppLoader.getMode() === 'launch') {
+            AppLoader.completeLaunch(null);
+          } else if (AppLoader.getMode() === 'oauth-callback' && !hasOAuthReturnParamsInUrl()) {
+            AppLoader.clearOAuthPendingFlag();
+            AppLoader.hide({ revealApp: true });
+          }
+        }
       }
     } catch (err) {
       console.warn('Supabase init error:', err);
@@ -2164,6 +2684,10 @@
       state.auth.syncStatus = 'local';
       if (state.activeTab === 'data') renderDataTab();
       if (state.activeTab === 'ai' && window.ChatAIUI) window.ChatAIUI.render();
+      if (AppLoader.isVisible()) {
+        if (AppLoader.getMode() === 'launch') AppLoader.completeLaunch(null);
+        else AppLoader.hide({ revealApp: true });
+      }
     }
   }
 
@@ -8568,12 +9092,15 @@
           Masuk dengan Google ke <strong>GrowFlow</strong> untuk menyimpan &amp; menyinkronkan data keuangan Anda secara realtime antar perangkat. Data lokal yang sudah Anda catat akan otomatis dimigrasi saat pertama kali login.
         </p>
         <button type="button" class="btn-google-login" data-action="google-login" ${state.auth.busy ? 'disabled' : ''}>
-          <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-          </svg>
+          ${state.auth.busy
+            ? '<span class="btn-google-spinner" aria-hidden="true"></span>'
+            : `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+              </svg>`
+          }
           <span>${state.auth.busy ? 'Menghubungkan ke Google...' : 'Masuk dengan Google'}</span>
         </button>
       </section>
@@ -12994,22 +13521,9 @@
   }
 
   function dismissSplashScreen() {
-    const splash = document.getElementById('splash-screen');
-    if (!splash) return;
-    if (document.documentElement.classList.contains('no-splash')) {
-      if (splash.parentNode) splash.parentNode.removeChild(splash);
-      return;
+    if (AppLoader.isVisible() && AppLoader.getMode() === 'launch') {
+      AppLoader.completeLaunch(state.auth.user || null);
     }
-    const fill = document.getElementById('splash-progress-fill');
-    requestAnimationFrame(() => {
-      if (fill) fill.classList.add('is-done');
-    });
-    setTimeout(() => {
-      splash.classList.add('is-hidden');
-      setTimeout(() => {
-        if (splash.parentNode) splash.parentNode.removeChild(splash);
-      }, 380);
-    }, 360);
   }
 
   function buildAiFinancialContext() {
@@ -13767,6 +14281,7 @@
   }
 
   function init() {
+    AppLoader.boot();
     try {
       const savedTab = sessionStorage.getItem('my_cashflow_active_tab');
       if (['overview', 'cashflow', 'ai', 'analytics', 'data'].includes(savedTab)) {
@@ -13981,9 +14496,16 @@
     if (window.AssetJournalStore && window.AssetJournalStore.fetchUsPricesForAsset) {
       window.AssetJournalStore.fetchUsPricesForAsset(false);
     }
+    window.addEventListener('pageshow', (event) => {
+      if (event && event.persisted && AppLoader.isVisible() && AppLoader.getMode() === 'oauth-redirect') {
+        state.auth.busy = false;
+        AppLoader.clearOAuthPendingFlag();
+        AppLoader.hide({ revealApp: false, immediate: true });
+        if (state.activeTab === 'data') renderDataTab();
+      }
+    });
     initSupabaseAuth();
     registerSW();
-    dismissSplashScreen();
   }
 
   if (document.readyState === 'loading') {
