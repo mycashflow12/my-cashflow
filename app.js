@@ -120,6 +120,7 @@
     hideZeroInstruments: false,
     hideZeroAllocations: false,
     includeRdpuInEmergency: false,
+    includeCashEmergencyInTotalAssets: true,
     selectedMonthId: null,
     cashflowViewMode: 'grid', // 'single' | 'grid' (desktop toggle; mobile always single)
     cashflowPanel: 'list',    // 'list' (Daftar) | 'calendar' (Kalender Arus Kas)
@@ -203,6 +204,7 @@
   const HIDE_ZERO_INSTRUMENTS_STORAGE_KEY = 'my_cashflow_hide_zero_instruments_v1';
   const HIDE_ZERO_ALLOCATIONS_STORAGE_KEY = 'my_cashflow_hide_zero_allocations_v1';
   const INCLUDE_RDPU_EMERGENCY_STORAGE_KEY = 'my_cashflow_include_rdpu_emergency_v1';
+  const INCLUDE_CASH_EMERGENCY_IN_TOTAL_STORAGE_KEY = 'my_cashflow_include_cash_emergency_in_total_v1';
   const STANDARD_HOME_INVESTMENT_NAMES = ['Saham ID', 'US Stock', 'US ETF', 'RDPU', 'Gold', 'Bonds', 'BTC'];
   const SIM_PREFS_STORAGE_KEY = 'my_cashflow_sim_prefs_v1';
   const ANALYTICS_PREFS_STORAGE_KEY = 'my_cashflow_analytics_prefs_v1';
@@ -1369,10 +1371,17 @@
         if (remoteInit && typeof remoteInit.includeRdpuInEmergency === 'boolean') {
           state.includeRdpuInEmergency = remoteInit.includeRdpuInEmergency;
         }
+        if (remoteInit && typeof remoteInit.includeCashEmergencyInTotalAssets === 'boolean') {
+          state.includeCashEmergencyInTotalAssets = remoteInit.includeCashEmergencyInTotalAssets;
+        }
         try {
           localStorage.setItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY, state.hideZeroInstruments ? '1' : '0');
           localStorage.setItem(HIDE_ZERO_ALLOCATIONS_STORAGE_KEY, state.hideZeroAllocations ? '1' : '0');
           localStorage.setItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY, state.includeRdpuInEmergency ? '1' : '0');
+          localStorage.setItem(
+            INCLUDE_CASH_EMERGENCY_IN_TOTAL_STORAGE_KEY,
+            state.includeCashEmergencyInTotalAssets !== false ? '1' : '0'
+          );
         } catch (err) {}
         const yr = parseInt(remoteSettings.sim_years, 10);
         if (isFinite(yr)) state.sim.years = Math.min(SIM_MAX_YEARS, Math.max(1, yr));
@@ -1461,6 +1470,7 @@
       normalizedInitForCloud.hideZeroInstruments = Boolean(state.hideZeroInstruments);
       normalizedInitForCloud.hideZeroAllocations = Boolean(state.hideZeroAllocations);
       normalizedInitForCloud.includeRdpuInEmergency = Boolean(state.includeRdpuInEmergency);
+      normalizedInitForCloud.includeCashEmergencyInTotalAssets = state.includeCashEmergencyInTotalAssets !== false;
       const settingsPayload = {
         user_id: userId,
         initial_assets: normalizedInitForCloud,
@@ -2514,6 +2524,7 @@
       localStorage.removeItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY);
       localStorage.removeItem(HIDE_ZERO_ALLOCATIONS_STORAGE_KEY);
       localStorage.removeItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY);
+      localStorage.removeItem(INCLUDE_CASH_EMERGENCY_IN_TOTAL_STORAGE_KEY);
       localStorage.removeItem(SIM_PREFS_STORAGE_KEY);
       localStorage.removeItem(ANALYTICS_PREFS_STORAGE_KEY);
       localStorage.removeItem(FX_URL_STORAGE_KEY);
@@ -2524,6 +2535,7 @@
     state.hideZeroInstruments = false;
     state.hideZeroAllocations = false;
     state.includeRdpuInEmergency = false;
+    state.includeCashEmergencyInTotalAssets = true;
     state.analytics.saveRateTargetPct = 20;
     state.analytics.runwayTargetMonths = 6;
     state.fx.customUrl = DEFAULT_FX_URL;
@@ -3968,16 +3980,24 @@
     );
 
     // Single Source of Truth untuk Total Aset (Kekayaan Bersih):
-    // Total Aset = Portofolio Investasi + (Dana Darurat + Sisa Kas) + Target Keuangan Aktif
+    // Total Aset = Portofolio Investasi + (opsional: Dana Darurat + Sisa Kas) + Target Keuangan Aktif
+    const includeCashEmergency = state.includeCashEmergencyInTotalAssets !== false;
     const liveNetWorthInvest = Math.round(totalInvestmentValueIdr);
     const liveNetWorthCashEmergency = Math.round(emTotalIdr + Math.round(totalCashWithInitial));
     const liveNetWorthGoals = Math.max(0, Math.round(Number(goalsSummary && goalsSummary.totalActiveValue) || 0));
-    const totalEquityCurrent = Math.round(
+    const totalEquityFull = Math.round(
       liveNetWorthInvest + liveNetWorthCashEmergency + liveNetWorthGoals
+    );
+    const totalEquityCurrent = Math.round(
+      liveNetWorthInvest + (includeCashEmergency ? liveNetWorthCashEmergency : 0) + liveNetWorthGoals
+    );
+    const totalModalFull = Math.max(
+      0,
+      Math.round(totalInvestmentModalIdr + liveNetWorthCashEmergency + liveNetWorthGoals)
     );
     const totalModalCurrent = Math.max(
       0,
-      Math.round(totalInvestmentModalIdr + liveNetWorthCashEmergency + liveNetWorthGoals)
+      Math.round(totalInvestmentModalIdr + (includeCashEmergency ? liveNetWorthCashEmergency : 0) + liveNetWorthGoals)
     );
     const totalAssetPnl = computeTotalAssetPnl(
       totalEquityCurrent,
@@ -4022,8 +4042,8 @@
       let explicitPtPnl;
       if (idx === liveIdx) {
         if (idx === monthlySeries.length - 1) {
-          modal = totalAssetPnl.totalModal;
-          equity = totalAssetPnl.totalEquity;
+          modal = totalModalFull;
+          equity = totalEquityFull;
         } else {
           equity = Math.round(modal + totalLiveDelta);
         }
@@ -4100,18 +4120,21 @@
     // Enrich monthlySeries with Total Aset (Kekayaan Bersih) & 3-komponen rincian untuk grafik Home
     monthlySeries.forEach((s, idx) => {
       if (idx === liveIdx) {
+        s.netWorthFull = totalEquityFull;
         s.netWorth = totalEquityCurrent;
         s.netWorthInvest = liveNetWorthInvest;
         s.netWorthCashEmergency = liveNetWorthCashEmergency;
         s.netWorthGoals = liveNetWorthGoals;
       } else {
-        const nwTotal = Math.round(Number(s.equity != null ? s.equity : s.cumulative) || 0);
+        const nwFull = Math.round(Number(s.equity != null ? s.equity : s.cumulative) || 0);
         const nwInvest = Math.max(0, Math.round(Number(s.portfolioEquity != null ? s.portfolioEquity : s.cumulativePortfolioInvestModal) || 0));
         const nwGoals = Math.max(0, Math.round(Number(s.cumulativeGoals) || 0));
-        s.netWorth = nwTotal;
+        const nwCashEm = Math.round(nwFull - nwInvest - nwGoals);
+        s.netWorthFull = nwFull;
+        s.netWorth = includeCashEmergency ? nwFull : Math.round(nwInvest + nwGoals);
         s.netWorthInvest = nwInvest;
         s.netWorthGoals = nwGoals;
-        s.netWorthCashEmergency = Math.round(nwTotal - nwInvest - nwGoals);
+        s.netWorthCashEmergency = nwCashEm;
       }
     });
 
@@ -4119,6 +4142,8 @@
     const avgSaveRate = totalIncomeAll > 0 ? monthlyAccumulated / totalIncomeAll : 0;
     return {
       totalPortfolio: totalEquityCurrent,
+      totalPortfolioFull: totalEquityFull,
+      includeCashEmergencyInTotalAssets: includeCashEmergency,
       totalModalAll: totalModalCurrent,
       totalInvestmentModalIdr,
       totalInvestmentValueIdr,
@@ -4823,10 +4848,14 @@
         <!-- Interactive Full-Height Hit Columns -->
         ${points.map((p) => {
           const deltaInfo = computeNetWorthDeltaInfo(points, p.i);
+          const includeCashEm = state.includeCashEmergencyInTotalAssets !== false;
+          const cashEmTitlePart = includeCashEm
+            ? ` • Kas &amp; Darurat ${escapeHtml(maskOverviewMoney(formatRpCompact(p.netWorthCashEmergency)))}`
+            : '';
           return `
             <rect class="chart-hit chart-hit-networth" data-networth-chart-idx="${p.i}" x="${(p.x - slot / 2).toFixed(1)}" y="${padT}"
               width="${slot.toFixed(1)}" height="${(H - padT).toFixed(1)}" fill="transparent" style="cursor:pointer">
-              <title>${escapeHtml(chartAxisLabel(p, true))} — Total Aset ${escapeHtml(maskOverviewMoney(formatRp(p.netWorth)))} (${escapeHtml(deltaInfo.text)}) | Investasi ${escapeHtml(maskOverviewMoney(formatRpCompact(p.netWorthInvest)))} • Kas &amp; Darurat ${escapeHtml(maskOverviewMoney(formatRpCompact(p.netWorthCashEmergency)))} • Target ${escapeHtml(maskOverviewMoney(formatRpCompact(p.netWorthGoals)))}</title>
+              <title>${escapeHtml(chartAxisLabel(p, true))} — Total Aset ${escapeHtml(maskOverviewMoney(formatRp(p.netWorth)))} (${escapeHtml(deltaInfo.text)}) | Investasi ${escapeHtml(maskOverviewMoney(formatRpCompact(p.netWorthInvest)))}${cashEmTitlePart} • Target ${escapeHtml(maskOverviewMoney(formatRpCompact(p.netWorthGoals)))}</title>
             </rect>
           `;
         }).join('')}
@@ -5494,6 +5523,7 @@
     const list = Array.isArray(series) ? series : [];
     const pt = list[idx];
     if (!pt) return '';
+    const includeCashEm = state.includeCashEmergencyInTotalAssets !== false;
     const nwVal = Math.round(Number(pt.netWorth != null ? pt.netWorth : (pt.equity != null ? pt.equity : pt.cumulative)) || 0);
     const nwInvest = Math.round(Number(pt.netWorthInvest != null ? pt.netWorthInvest : pt.portfolioEquity) || 0);
     const nwGoals = Math.round(Number(pt.netWorthGoals != null ? pt.netWorthGoals : pt.cumulativeGoals) || 0);
@@ -5514,8 +5544,10 @@
       </div>
       <div class="nw-readout-breakdown tabular" data-ro="nw-breakdown">
         <span>Investasi <strong data-ro="nw-invest">${escapeHtml(maskOverviewMoney(formatRpCompact(nwInvest)))}</strong></span>
-        <span class="nw-bd-dot" aria-hidden="true">•</span>
-        <span>Kas &amp; Darurat <strong data-ro="nw-cashem">${escapeHtml(maskOverviewMoney(formatRpCompact(nwCashEm)))}</strong></span>
+        ${includeCashEm ? `
+          <span class="nw-bd-dot" aria-hidden="true">•</span>
+          <span>Kas &amp; Darurat <strong data-ro="nw-cashem">${escapeHtml(maskOverviewMoney(formatRpCompact(nwCashEm)))}</strong></span>
+        ` : ''}
         <span class="nw-bd-dot" aria-hidden="true">•</span>
         <span>Target <strong data-ro="nw-goals">${escapeHtml(maskOverviewMoney(formatRpCompact(nwGoals)))}</strong></span>
       </div>
@@ -5524,8 +5556,10 @@
 
   function updateNetWorthReadoutInPlace(elReadout, series, idx) {
     if (!elReadout || !Array.isArray(series) || !series[idx]) return;
+    const includeCashEm = state.includeCashEmergencyInTotalAssets !== false;
     const elMonth = elReadout.querySelector('[data-ro="nw-month"]');
-    if (!elMonth) {
+    const elCashEmCheck = elReadout.querySelector('[data-ro="nw-cashem"]');
+    if (!elMonth || Boolean(elCashEmCheck) !== includeCashEm) {
       elReadout.innerHTML = renderNetWorthReadoutHtml(series, idx);
       return;
     }
@@ -6317,6 +6351,7 @@
       if (len >= 13) return 'is-long';
       return '';
     };
+    const includeCashEmergency = state.includeCashEmergencyInTotalAssets !== false;
     const heroAmountText = maskOverviewMoney(formatRp(summary.totalPortfolio));
 
     const totalPnl = summary.totalAssetPnl || computeTotalAssetPnl(
@@ -6343,7 +6378,10 @@
               <span class="hero-icon-box" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
               </span>
-              <span class="hero-label">Total Aset</span>
+              <div class="hero-title-stack">
+                <span class="hero-label">Total Aset</span>
+                ${!includeCashEmergency ? '<span class="hero-scope-note">Tanpa Kas &amp; Darurat</span>' : ''}
+              </div>
             </div>
             <button type="button" class="hero-fx-pill tabular" data-action="refresh-fx" title="Ketuk untuk perbarui kurs USD/IDR">
               <span>${escapeHtml(fxPillText)}</span>
@@ -6487,23 +6525,28 @@
               ? Number(summary.totalPortfolio)
               : 0;
 
-            const renderInstrumentCard = (inst) => {
+            const renderInstrumentCard = (inst, opts = {}) => {
+              const isExcludedFromTotal = Boolean(opts.isExcludedFromTotal);
               const safeAmt = getSafeAmount(inst);
-              const ratio = safeTotalPortfolio > 0 ? (safeAmt / safeTotalPortfolio) : 0;
+              const ratio = !isExcludedFromTotal && safeTotalPortfolio > 0 ? (safeAmt / safeTotalPortfolio) : 0;
               const isUnifiedEm = Boolean(inst.isUnifiedEmergency);
               const isInvAsset = isPortfolioInvestmentAsset(inst);
               const isClickableAsset = isUnifiedEm || isInvAsset || (window.AssetJournalStore && window.AssetJournalStore.isSupportedAssetName(inst.name));
               const isMutedZero = !inst.isCash && inst.type !== 'cash' && isZeroInstrument(inst);
-              const cardClass = inst.isCash
+              const baseCardClass = inst.isCash
                 ? (inst.isDeficit ? 'instrument-card is-cash is-deficit' : 'instrument-card is-cash')
                 : (isClickableAsset
                   ? (isMutedZero ? 'instrument-card is-investment is-muted' : 'instrument-card is-investment')
                   : (isMutedZero ? 'instrument-card is-muted' : 'instrument-card'));
+              const cardClass = isExcludedFromTotal ? `${baseCardClass} is-excluded-total` : baseCardClass;
               const primaryValStr = maskOverviewMoney(formatRp(safeAmt));
               const valLenClass = primaryValStr.length >= 15 ? 'is-xlong' : (primaryValStr.length >= 13 ? 'is-long' : '');
               const arrowIconHtml = isClickableAsset
                 ? '<span class="instrument-arrow" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg></span>'
                 : '';
+              const pctChipHtml = isExcludedFromTotal
+                ? '<span class="pct-chip is-excluded tabular" title="Tidak dihitung dalam Total Aset">—</span>'
+                : `<span class="pct-chip tabular">${escapeHtml(formatPct(ratio))}</span>`;
               return `
                 <div class="${cardClass}"${isClickableAsset ? ` role="button" tabindex="0" data-action="open-asset-detail" data-asset-name="${escapeHtml(inst.name)}"` : ''}>
                   <div class="instrument-top">
@@ -6536,7 +6579,7 @@
                     ` : `
                       <span class="instrument-val ${valLenClass} tabular">${escapeHtml(primaryValStr)}</span>
                     `)}
-                    <span class="pct-chip tabular">${escapeHtml(formatPct(ratio))}</span>
+                    ${pctChipHtml}
                   </div>
                 </div>
               `;
@@ -6588,10 +6631,12 @@
               `;
             };
 
+            const showCashEmergencyGroup = visibleCashEmergency.length > 0 || !includeCashEmergency;
+
             return `
             <div class="instrument-groups">
-              ${visibleCashEmergency.length ? `
-                <div class="instrument-group" data-onboarding-target="cash-emergency">
+              ${showCashEmergencyGroup ? `
+                <div class="instrument-group ${!includeCashEmergency ? 'is-excluded-group' : ''}" data-onboarding-target="cash-emergency">
                   <div class="instrument-group-head">
                     <span class="instrument-group-title">
                       <span class="instrument-group-badge is-emergency" aria-hidden="true">
@@ -6599,11 +6644,29 @@
                       </span>
                       <span>Kas &amp; Dana Darurat</span>
                     </span>
-                    <span class="instrument-group-subtotal tabular">${escapeHtml(maskOverviewMoney(formatRp(cashEmergencySubtotal)))}</span>
+                    <span class="instrument-group-subtotal ${!includeCashEmergency ? 'is-excluded' : ''} tabular" title="${includeCashEmergency ? 'Termasuk dalam Total Aset' : 'Tidak dihitung dalam Total Aset'}">${escapeHtml(maskOverviewMoney(formatRp(cashEmergencySubtotal)))}</span>
                   </div>
-                  <div class="instrument-grid is-two-col">
-                    ${visibleCashEmergency.map(renderInstrumentCard).join('')}
+                  <div class="instrument-group-subbar">
+                    <button type="button"
+                      class="zero-toggle-btn ${includeCashEmergency ? 'is-active' : ''}"
+                      data-action="toggle-include-cash-emergency"
+                      role="switch"
+                      aria-checked="${includeCashEmergency ? 'true' : 'false'}"
+                      title="Hitung atau kecualikan saldo Kas &amp; Dana Darurat dari Total Aset">
+                      <span class="zero-toggle-track" aria-hidden="true"><span class="zero-toggle-thumb"></span></span>
+                      <span class="zero-toggle-label">Hitung ke Total Aset</span>
+                    </button>
+                    ${!includeCashEmergency ? '<span class="instrument-excluded-note">Di luar Total Aset</span>' : ''}
                   </div>
+                  ${visibleCashEmergency.length ? `
+                    <div class="instrument-grid is-two-col">
+                      ${visibleCashEmergency.map((inst) => renderInstrumentCard(inst, { isExcludedFromTotal: !includeCashEmergency })).join('')}
+                    </div>
+                  ` : `
+                    <div class="goal-empty-strip">
+                      <span>Saldo Kas &amp; Dana Darurat saat ini Rp 0 (disembunyikan).</span>
+                    </div>
+                  `}
                 </div>
               ` : ''}
               ${visibleInvestments.length ? `
@@ -6618,7 +6681,7 @@
                     <span class="instrument-group-subtotal tabular">${escapeHtml(maskOverviewMoney(formatRp(investmentSubtotal)))}</span>
                   </div>
                   <div class="instrument-grid">
-                    ${visibleInvestments.map(renderInstrumentCard).join('')}
+                    ${visibleInvestments.map((inst) => renderInstrumentCard(inst)).join('')}
                   </div>
                 </div>
               ` : ''}
@@ -8069,8 +8132,9 @@
     const momIncome = computeMoMIndicator(currPt ? currPt.income : 0, prevPt ? prevPt.income : null, { invertGood: false });
     const momInvest = computeMoMIndicator(currPt ? currPt.investedOnly : 0, prevPt ? prevPt.investedOnly : null, { invertGood: false });
     const momExpense = computeMoMIndicator(currPt ? currPt.expenses : 0, prevPt ? prevPt.expenses : null, { invertGood: true });
-    const currEquity = currPt ? (currPt.equity != null ? currPt.equity : currPt.cumulative) : 0;
-    const prevEquity = prevPt ? (prevPt.equity != null ? prevPt.equity : prevPt.cumulative) : null;
+    const includeCashEmergencyInTotal = state.includeCashEmergencyInTotalAssets !== false;
+    const currEquity = currPt ? (currPt.netWorth != null ? currPt.netWorth : (currPt.equity != null ? currPt.equity : currPt.cumulative)) : 0;
+    const prevEquity = prevPt ? (prevPt.netWorth != null ? prevPt.netWorth : (prevPt.equity != null ? prevPt.equity : prevPt.cumulative)) : null;
     const momAccum = computeMoMIndicator(currEquity, prevEquity, { invertGood: false });
 
     // Runway Dana Darurat calculation (gabungan seluruh sub-kantong: Dana Darurat IDR + USD Cash + Pos Lainnya, opsional + RDPU)
@@ -8206,7 +8270,7 @@
         <div class="stat-card">
           <div class="stat-label">Total Aset</div>
           <div class="stat-value blue tabular">${escapeHtml(maskAnalyticsMoney(formatRpCompact(summary.totalPortfolio)))}</div>
-          <div class="stat-sub">${totalMonths} bulan tercatat</div>
+          <div class="stat-sub">${includeCashEmergencyInTotal ? `${totalMonths} bulan tercatat` : 'Tanpa Kas &amp; Darurat'}</div>
           ${showMoM ? `<div class="stat-mom ${momAccum.toneClass} tabular">${escapeHtml(momAccum.text)}</div>` : ''}
         </div>
       </div>
@@ -13246,6 +13310,17 @@
         } catch (err) {}
         scheduleCloudSync();
         renderOverview();
+      } else if (action === 'toggle-include-cash-emergency') {
+        state.includeCashEmergencyInTotalAssets = state.includeCashEmergencyInTotalAssets === false;
+        try {
+          localStorage.setItem(
+            INCLUDE_CASH_EMERGENCY_IN_TOTAL_STORAGE_KEY,
+            state.includeCashEmergencyInTotalAssets ? '1' : '0'
+          );
+        } catch (err) {}
+        scheduleCloudSync();
+        renderOverview();
+        if (state.activeTab === 'analytics') renderAnalytics();
       } else if (action === 'toggle-hide-zero-allocations') {
         state.hideZeroAllocations = !state.hideZeroAllocations;
         try {
@@ -13643,6 +13718,7 @@
     });
 
     const summary = computePortfolioSummary();
+    const includeCashEmergencyInTotalAssets = state.includeCashEmergencyInTotalAssets !== false;
     const totalPort = Number(summary.totalPortfolio) || 0;
     const instruments = (Array.isArray(summary.instruments) ? summary.instruments : []).map((inst) => {
       const value = Math.round(Number(inst.amount) || 0);
@@ -13653,6 +13729,9 @@
         ? Math.round(inst.btcLiveMeta.totalEquityIdr)
         : value;
       const pnl = equity - modal;
+      const isExcludedCashEm = !includeCashEmergencyInTotalAssets && (
+        inst.isCash || inst.type === 'cash' || isEmergencyCategoryInstrument(inst)
+      );
       return {
         name: inst.name,
         type: inst.type || 'other',
@@ -13661,7 +13740,7 @@
         equityIdr: equity,
         pnlIdr: pnl,
         pnlPct: modal > 0 ? Math.round((pnl / modal) * 1000) / 10 : 0,
-        sharePct: totalPort > 0 ? Math.round((value / totalPort) * 1000) / 10 : 0
+        sharePct: !isExcludedCashEm && totalPort > 0 ? Math.round((value / totalPort) * 1000) / 10 : 0
       };
     });
 
@@ -13841,6 +13920,8 @@
       recentMonths,
       portfolio: {
         totalPortfolioIdr: Math.round(totalPort),
+        totalPortfolioFullIdr: Math.round(Number(summary.totalPortfolioFull) || totalPort),
+        includeCashEmergencyInTotalAssets,
         totalInvestModalIdr: Math.round(Number(summary.totalInvestModalIdr) || 0),
         totalInvestEquityIdr: Math.round(Number(summary.totalInvestEquityIdr) || 0),
         totalInvestPnlIdr: Math.round(Number(summary.totalInvestPnlIdr) || 0),
@@ -14291,6 +14372,8 @@
       state.hideZeroInstruments = localStorage.getItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY) === '1';
       state.hideZeroAllocations = localStorage.getItem(HIDE_ZERO_ALLOCATIONS_STORAGE_KEY) === '1';
       state.includeRdpuInEmergency = localStorage.getItem(INCLUDE_RDPU_EMERGENCY_STORAGE_KEY) === '1';
+      const savedIncludeCashEm = localStorage.getItem(INCLUDE_CASH_EMERGENCY_IN_TOTAL_STORAGE_KEY);
+      state.includeCashEmergencyInTotalAssets = savedIncludeCashEm === null ? true : savedIncludeCashEm === '1';
     } catch (err) {
       // ignore storage errors
     }

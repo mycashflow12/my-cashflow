@@ -1,15 +1,15 @@
-const CACHE_NAME = 'growflow-pwa-v153';
+const CACHE_NAME = 'growflow-pwa-v154';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=141',
+  './styles.css?v=142',
   './idx-stocks.js?v=1',
   './us-stocks.js?v=1',
   './asset-journal-store.js?v=132',
   './asset-detail-ui.js?v=131',
   './chat-ai.js?v=130',
   './onboarding.js?v=8',
-  './app.js?v=144',
+  './app.js?v=145',
   './manifest.webmanifest?v=8',
   './favicon.ico?v=3',
   './icons/favicon.png?v=3',
