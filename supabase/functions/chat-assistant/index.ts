@@ -219,8 +219,12 @@ Balas SELALU dengan JSON valid berbentuk:
       "unit": "item | Lot | Shares | BTC | Gram | Unit | USD | setoran",
       "price_per_unit": 0,
       "fee_idr": 0,
+      "fee_usd": 0,
       "currency": "IDR" | "USD",
       "total_amount": 0,
+      "total_usd": 0,
+      "total_idr": 0,
+      "fx_rate_idr": 0,
       "note": "Catatan singkat opsional (untuk income: sumber/keterangan pemasukan, cth: Transfer dari klien, Dividen BBCA, Hadiah wisuda; untuk expense: detail item/menu/merchant seperti 'Sate ayam', 'Kopi Kenangan', 'Pertamax'; untuk setor_target: keterangan setoran jika ada)"
     }
   ]
@@ -303,6 +307,13 @@ Panduan Analisis Emiten (portfolio.holdings), Bobot Alokasi (weightPct, portfoli
 
 Panduan transaksi aset & umum:
 - Untuk Saham ID, 1 Lot = 100 lembar; pastikan "quantity" dalam satuan Lot dan "total_amount" dalam Rupiah (IDR).
+- **ATURAN WAJIB US Stock & US ETF ("instrument": "US Stock" atau "US ETF"):**
+  - WAJIB set \`"currency": "USD"\` dan \`"unit": "Shares"\`.
+  - Nominal transaksi **WAJIB dalam Dollar AS (USD)** dengan angka desimal yang akurat (JANGAN dibulatkan ke bilangan bulat dan JANGAN memasukkan angka Rupiah ke \`total_amount\` atau \`total_usd\`):
+    - Jika dari screenshot / pesan dalam USD (cth: beli \`0,19 VGT\`, Harga Rata-Rata \`$107,2252\`, Jumlah \`$20,38\`, Biaya \`$0,06\` + Pajak \`$0,03\` = \`$0,09\`, Total Pembelian \`$20,47\`): isi \`"quantity": 0.19\`, \`"price_per_unit": 107.2252\`, \`"fee_usd": 0.09\`, \`"total_usd": 20.47\`, \`"total_amount": 20.47\`, \`"fx_rate_idr": usdToIdrRate\` (dari context), dan \`"total_idr": Math.round(20.47 * usdToIdrRate)\`.
+    - Jika user menuliskan nominal pembelian dalam Rupiah (cth: *"beli US ETF VOO 500rb"* atau *"beli NVDA 1,5jt"*): **langsung konversikan ke USD** menggunakan kurs \`usdToIdrRate\` dari context! Isi \`"currency": "USD"\`, \`"total_usd": Number((nominalIdr / usdToIdrRate).toFixed(2))\`, \`"total_amount": total_usd\`, \`"total_idr": nominalIdr\`, \`"fx_rate_idr": usdToIdrRate\`.
+    - Di \`"reply"\`, sebutkan nominal dalam **USD** (beserta estimasi Rupiah sesuai \`usdToIdrRate\` dari context) dan arahkan user untuk memeriksa/menekan tombol **Simpan ke Jurnal** (jangan mengklaim sudah tersimpan otomatis sebelum user menekan tombol simpan).
+- Untuk **USD Cash** (\`"instrument": "USD Cash"\`), set \`"currency": "USD"\`, \`"unit": "USD"\`, \`"total_usd"\` = nominal Dollar AS, \`"quantity"\` = nominal Dollar AS, \`"fx_rate_idr": usdToIdrRate\`, dan \`"total_idr"\` dalam Rupiah.
 - Jika tanggal tidak disebutkan atau tidak terlihat di gambar, gunakan tanggal hari ini dari context.
 - Jangan pernah mengarang angka yang tidak ada di context, teks pesan, atau gambar.
 - Jika user menyapa (cth: "halo", "hai", "kamu bisa apa?") atau meminta perkenalan, awali dengan "Halo! Saya GrowFlow AI, asisten keuangan & portofolio pintar milik GrowFlow..." dan jelaskan secara ringkas kemampuanmu termasuk:
@@ -1315,6 +1326,39 @@ Deno.serve(async (req: Request) => {
     const hasGoalDepositVerb = /\b(setor|nabung|tabung|menabung|cicil|nyicil|mencicil|sisihkan|top\s*up|topup|alokasi(?:kan)?|tambah)\b/i;
     const hasExplicitPortfolioAsset = /\b(saham|bbca|bmri|bbri|tlkm|bni|bbni|asii|goto|antm|btc|bitcoin|eth|kripto|crypto|etf|voo|qqq|vti|schd|spy|nvda|aapl|msft|tsla|emas|gold|antam|obligasi|sbn|ori|sbr|usd\s*cash|dana\s*darurat)\b/i;
 
+    const contextUsdRate = (() => {
+      const n = Number((context as Record<string, unknown>)?.usdToIdrRate ?? 16000);
+      return Number.isFinite(n) && n >= 1000 ? Math.round(n) : 16000;
+    })();
+
+    const normalizeAssetInstrument = (rawInst: unknown): string => {
+      const str = String(rawInst ?? '').trim();
+      if (!str) return 'Saham ID';
+      const lower = str.toLowerCase();
+      if (lower === 'saham id') return 'Saham ID';
+      if (lower === 'us stock') return 'US Stock';
+      if (lower === 'us etf') return 'US ETF';
+      if (lower === 'btc') return 'BTC';
+      if (lower === 'gold') return 'Gold';
+      if (lower === 'rdpu') return 'RDPU';
+      if (lower === 'bonds') return 'Bonds';
+      if (lower === 'usd cash') return 'USD Cash';
+      if (lower === 'dana darurat') return 'Dana Darurat';
+      if (lower.includes('btc') || lower.includes('bitcoin') || lower.includes('kripto') || lower.includes('crypto')) return 'BTC';
+      if (lower.includes('etf')) return 'US ETF';
+      if (lower.includes('us') && (lower.includes('stock') || lower.includes('saham'))) return 'US Stock';
+      if (lower.includes('saham') || lower.includes('idx') || lower.includes('ihsg')) return 'Saham ID';
+      if (lower.includes('emas') || lower.includes('gold')) return 'Gold';
+      if (lower.includes('rdpu') || lower.includes('reksa')) return 'RDPU';
+      if (lower.includes('bond') || lower.includes('obligasi') || lower.includes('sbn') || lower.includes('ori') || lower.includes('sbr')) return 'Bonds';
+      if (lower.includes('usd') || lower.includes('dolar')) return 'USD Cash';
+      if (lower.includes('darurat')) return 'Dana Darurat';
+      return 'Saham ID';
+    };
+
+    const isUsdAssetInstrument = (inst: string): boolean =>
+      inst === 'US Stock' || inst === 'US ETF' || inst === 'USD Cash';
+
     const sanitizeTx = (raw: Record<string, unknown>): Record<string, unknown> => {
       const tx = { ...raw };
       const rawType = String(tx.type ?? tx.tx_type ?? '').toLowerCase().trim();
@@ -1353,13 +1397,13 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      const amountVal = Number(tx.total_amount ?? tx.amount ?? tx.total_idr ?? 0);
-      const safeAmount = Number.isFinite(amountVal) && amountVal > 0 ? Math.round(amountVal) : 0;
+      const rawAmountVal = Number(tx.total_amount ?? tx.amount ?? tx.total_idr ?? 0);
+      const safeIdrAmount = Number.isFinite(rawAmountVal) && rawAmountVal > 0 ? Math.round(rawAmountVal) : 0;
       const noteVal = String(tx.note ?? tx.notes ?? '').trim();
 
       tx.type = txType;
-      tx.total_amount = safeAmount;
-      tx.amount = safeAmount;
+      tx.total_amount = safeIdrAmount;
+      tx.amount = safeIdrAmount;
       tx.note = noteVal;
       tx.notes = noteVal;
       if (!tx.date || !/^\d{4}-\d{2}-\d{2}/.test(String(tx.date))) {
@@ -1400,6 +1444,107 @@ Deno.serve(async (req: Request) => {
         tx.quantity = 1;
         tx.unit = 'setoran';
         tx.currency = 'IDR';
+      } else if (txType === 'asset_buy') {
+        const instrument = normalizeAssetInstrument(tx.instrument ?? tx.asset_name ?? tx.category);
+        tx.instrument = instrument;
+        if (isUsdAssetInstrument(instrument)) {
+          const rawFx = Number(tx.fx_rate_idr ?? 0);
+          const fxRate = Number.isFinite(rawFx) && rawFx >= 1000 ? Math.round(rawFx) : contextUsdRate;
+          const rawQty = Number(tx.quantity ?? tx.lot ?? tx.qty ?? 1);
+          let qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1;
+          const rawPrice = Number(tx.price_per_unit ?? 0);
+          let price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
+          const rawTotalUsd = Number(tx.total_usd ?? 0);
+          const rawTotalIdr = Number(tx.total_idr ?? 0);
+          const rawCurrency = String(tx.currency ?? '').trim().toUpperCase();
+
+          const hasExplicitUsdCue = /\$|\busd\b|\bdollar\b|\bdolar\b/i.test(message);
+          const hasExplicitIdrCue = !hasExplicitUsdCue && /(?:rp\.?\s*\d|\d\s*(?:jt|juta|rb|ribu|k)\b)/i.test(message);
+          const hintIdrAmt = !imageBase64 && hasExplicitIdrCue ? parseIdrAmount(message) : 0;
+          const expectedUsd = price > 0 && qty > 0 ? price * qty : 0;
+          const ratioLooksIdr =
+            expectedUsd > 0 &&
+            Number.isFinite(rawAmountVal) &&
+            rawAmountVal > 0 &&
+            rawAmountVal / expectedUsd >= fxRate * 0.45 &&
+            rawAmountVal / expectedUsd <= fxRate * 1.65;
+
+          let totalUsd = 0;
+          let totalIdr = 0;
+          if (Number.isFinite(rawTotalUsd) && rawTotalUsd > 0) {
+            totalUsd = Math.round(rawTotalUsd * 10000) / 10000;
+            totalIdr = Number.isFinite(rawTotalIdr) && rawTotalIdr > 0
+              ? Math.round(rawTotalIdr)
+              : Math.round(totalUsd * fxRate);
+          } else if (Number.isFinite(rawAmountVal) && rawAmountVal > 0) {
+            const amountIsIdr =
+              rawCurrency === 'IDR' ||
+              (hintIdrAmt > 0 && Math.abs(rawAmountVal - hintIdrAmt) <= 1) ||
+              ratioLooksIdr;
+            if (amountIsIdr) {
+              totalIdr = Math.round(rawAmountVal);
+              totalUsd = Math.round((totalIdr / fxRate) * 100) / 100;
+            } else {
+              totalUsd = Math.round(rawAmountVal * 10000) / 10000;
+              totalIdr = Number.isFinite(rawTotalIdr) && rawTotalIdr > 0
+                ? Math.round(rawTotalIdr)
+                : Math.round(totalUsd * fxRate);
+            }
+          } else if (Number.isFinite(rawTotalIdr) && rawTotalIdr > 0) {
+            totalIdr = Math.round(rawTotalIdr);
+            totalUsd = Math.round((totalIdr / fxRate) * 100) / 100;
+          } else if (expectedUsd > 0) {
+            totalUsd = Math.round(expectedUsd * 10000) / 10000;
+            totalIdr = Math.round(totalUsd * fxRate);
+          }
+
+          if (
+            price > 0 &&
+            qty > 0 &&
+            totalIdr > 0 &&
+            totalUsd > 0 &&
+            Math.abs((qty * price) - totalIdr) / totalIdr < 0.15 &&
+            Math.abs((qty * price) - totalUsd) / totalUsd > 10
+          ) {
+            price = Math.round((price / fxRate) * 10000) / 10000;
+          }
+
+          const rawFeeUsd = Number(tx.fee_usd ?? 0);
+          const rawFeeIdr = Number(tx.fee_idr ?? tx.fee ?? 0);
+          let feeUsd = 0;
+          let feeIdr = 0;
+          if (Number.isFinite(rawFeeUsd) && rawFeeUsd > 0) {
+            feeUsd = Math.round(rawFeeUsd * 10000) / 10000;
+            feeIdr = Math.round(feeUsd * fxRate);
+          } else if (Number.isFinite(rawFeeIdr) && rawFeeIdr > 0 && rawFeeIdr < 100 && rawCurrency === 'USD') {
+            feeUsd = Math.round(rawFeeIdr * 10000) / 10000;
+            feeIdr = Math.round(feeUsd * fxRate);
+          } else if (Number.isFinite(rawFeeIdr) && rawFeeIdr > 0) {
+            feeIdr = Math.round(rawFeeIdr);
+            feeUsd = Math.round((feeIdr / fxRate) * 10000) / 10000;
+          }
+
+          if (instrument === 'USD Cash') {
+            if (totalUsd > 0) qty = Math.round(totalUsd * 10000) / 10000;
+            tx.unit = 'USD';
+          } else {
+            tx.unit = 'Shares';
+          }
+
+          tx.quantity = qty;
+          tx.price_per_unit = price;
+          tx.currency = 'USD';
+          tx.fx_rate_idr = fxRate;
+          tx.total_usd = totalUsd;
+          tx.total_idr = totalIdr;
+          tx.total_amount = totalUsd;
+          tx.amount = totalUsd;
+          tx.fee_usd = feeUsd;
+          tx.fee_idr = feeIdr;
+        } else {
+          tx.currency = 'IDR';
+          tx.total_idr = safeIdrAmount;
+        }
       } else if (txType === 'expense') {
         const rawCat = String(tx.category ?? '').trim();
         const rawItem = String(tx.item_name ?? '').trim();

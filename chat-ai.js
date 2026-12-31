@@ -261,6 +261,68 @@
     return 'Saham ID';
   }
 
+  function isUsdAssetInstrument(instrument) {
+    return instrument === 'US Stock' || instrument === 'US ETF' || instrument === 'USD Cash';
+  }
+
+  function isUsdAssetTx(tx) {
+    return Boolean(tx && tx.type === 'asset_buy' && isUsdAssetInstrument(tx.categoryOrInstrument));
+  }
+
+  function formatUsd(val, maxDec) {
+    const num = Number(val) || 0;
+    const dec = typeof maxDec === 'number' ? maxDec : 2;
+    const sign = num < 0 ? '-' : '';
+    return sign + '$' + Math.abs(num).toLocaleString('en-US', {
+      minimumFractionDigits: Math.min(2, dec),
+      maximumFractionDigits: dec
+    });
+  }
+
+  function parseFlexibleUsdNumber(rawStr) {
+    const s = String(rawStr || '').trim().replace(/\s+/g, '');
+    if (!s) return NaN;
+    const hasComma = s.includes(',');
+    const hasDot = s.includes('.');
+    let normalized = s;
+    if (hasComma && hasDot) {
+      if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+        normalized = s.replace(/\./g, '').replace(',', '.');
+      } else {
+        normalized = s.replace(/,/g, '');
+      }
+    } else if (hasComma) {
+      const parts = s.split(',');
+      if (parts.length === 2 && parts[1].length >= 1 && parts[1].length <= 2) {
+        normalized = parts[0] + '.' + parts[1];
+      } else {
+        normalized = s.replace(/,/g, '');
+      }
+    }
+    const n = parseFloat(normalized);
+    return isFinite(n) ? n : NaN;
+  }
+
+  function extractMatchingUsdFromText(text, approxInt) {
+    const str = String(text || '');
+    if (!str) return null;
+    const re = /(?:\$\s*(\d[\d.,]*)|\bUSD\s*(\d[\d.,]*)|(\d[\d.,]*)\s*USD\b)/gi;
+    let m;
+    while ((m = re.exec(str)) !== null) {
+      const token = m[1] || m[2] || m[3] || '';
+      const val = parseFlexibleUsdNumber(token);
+      if (!isFinite(val) || val <= 0) continue;
+      if (approxInt > 0) {
+        if (Math.round(val) === approxInt && !Number.isInteger(val)) {
+          return Math.round(val * 10000) / 10000;
+        }
+      } else if (val < 0.5) {
+        return Math.round(val * 10000) / 10000;
+      }
+    }
+    return null;
+  }
+
   function isGenericIncomeLabel(raw) {
     const str = String(raw || '').trim();
     if (!str) return true;
@@ -466,8 +528,9 @@
     }, str);
   }
 
-  function normalizeTransaction(raw, userHint) {
+  function normalizeTransaction(raw, userHint, options) {
     if (!raw || typeof raw !== 'object') return null;
+    const opts = options || {};
     const rawType = String(raw.type || raw.tx_type || '').toLowerCase().trim();
     let type = 'expense';
     if (rawType === 'income' || rawType === 'pemasukan' || rawType === 'uang_masuk' || rawType === 'transfer_masuk') {
@@ -484,6 +547,8 @@
     let note = String(raw.note ?? raw.notes ?? '').trim();
     const combinedText = [raw.category, raw.pos, rawItemName, note].filter(Boolean).join(' ');
     const hintText = String(userHint || '').trim();
+    const replyText = String(opts.replyText || '').trim();
+    const isSingleTx = Boolean(opts.singleTx);
     const activeGoals = getActiveGoalsList();
 
     // HIGHEST-PRIORITY GUARD: never let a deposit/installment to an active Financial Target be misrouted as asset_buy (even for RDPU or Bonds targets) or expense
@@ -555,23 +620,138 @@
       note = rawExpenseCategory;
     }
     const quantityNum = Number(raw.quantity ?? raw.lot ?? raw.qty ?? 1);
-    const quantity = isGoal ? 1 : (isFinite(quantityNum) && quantityNum > 0 ? quantityNum : 1);
-    const unit = isGoal
+    let quantity = isGoal ? 1 : (isFinite(quantityNum) && quantityNum > 0 ? quantityNum : 1);
+    let unit = isGoal
       ? 'setoran'
       : String(raw.unit || (isAsset ? defaultUnitForInstrument(categoryOrInstrument) : (isIncome ? 'transaksi' : 'item'))).trim();
 
-    const totalNum = Number(raw.total_amount ?? raw.amount ?? raw.total_idr ?? 0);
-    const totalAmount = isFinite(totalNum) && totalNum > 0 ? Math.round(totalNum) : 0;
-
+    const rawTotalNum = Number(raw.total_amount ?? raw.amount ?? raw.total_idr ?? 0);
     const priceNum = Number(raw.price_per_unit ?? 0);
-    const pricePerUnit = isFinite(priceNum) && priceNum > 0 ? priceNum : 0;
-    const feeNum = Number(raw.fee_idr ?? raw.fee ?? 0);
-    const feeIdr = isFinite(feeNum) && feeNum >= 0 ? Math.round(feeNum) : 0;
-    const currency = (isIncome || isGoal)
-      ? 'IDR'
-      : (String(raw.currency || (['US Stock', 'US ETF', 'USD Cash'].includes(categoryOrInstrument) ? 'USD' : 'IDR')).toUpperCase() === 'USD' ? 'USD' : 'IDR');
-    const fxNum = Number(raw.fx_rate_idr ?? hooks.getUsdRate());
-    const fxRateIdr = isFinite(fxNum) && fxNum > 0 ? fxNum : hooks.getUsdRate();
+    let pricePerUnit = isFinite(priceNum) && priceNum > 0 ? priceNum : 0;
+    const rawFxNum = Number(raw.fx_rate_idr ?? 0);
+    const liveFxRate = Number(hooks.getUsdRate()) || 16000;
+    const fxRateIdr = isFinite(rawFxNum) && rawFxNum >= 1000 ? Math.round(rawFxNum) : Math.round(liveFxRate);
+
+    const isUsdAsset = isAsset && isUsdAssetInstrument(categoryOrInstrument);
+    let totalAmount = isFinite(rawTotalNum) && rawTotalNum > 0 ? Math.round(rawTotalNum) : 0;
+    let totalUsd = 0;
+    let feeIdr = 0;
+    let feeUsd = 0;
+    let feeIncludedInTotal = false;
+    let currency = 'IDR';
+
+    if (isUsdAsset) {
+      currency = 'USD';
+      const rawCurrency = String(raw.currency || '').trim().toUpperCase();
+      const rawTotalUsdNum = Number(raw.total_usd ?? 0);
+      const rawTotalIdrNum = Number(raw.total_idr ?? 0);
+
+      const hasExplicitUsdCue = /\$|\busd\b|\bdollar\b|\bdolar\b/i.test(hintText);
+      const hasExplicitIdrCue = !hasExplicitUsdCue && /(?:rp\.?\s*\d|\d\s*(?:jt|juta|rb|ribu|k)\b)/i.test(hintText);
+      const hintIdrAmt = hasExplicitIdrCue ? parseIdrAmountFromText(hintText) : 0;
+      const expectedUsd = pricePerUnit > 0 && quantity > 0 ? pricePerUnit * quantity : 0;
+      const ratioLooksIdr =
+        expectedUsd > 0 &&
+        isFinite(rawTotalNum) &&
+        rawTotalNum > 0 &&
+        rawTotalNum / expectedUsd >= fxRateIdr * 0.45 &&
+        rawTotalNum / expectedUsd <= fxRateIdr * 1.65;
+
+      if (isFinite(rawTotalUsdNum) && rawTotalUsdNum > 0) {
+        totalUsd = Math.round(rawTotalUsdNum * 10000) / 10000;
+        totalAmount = isFinite(rawTotalIdrNum) && rawTotalIdrNum > 0
+          ? Math.round(rawTotalIdrNum)
+          : Math.round(totalUsd * fxRateIdr);
+      } else if (isFinite(rawTotalNum) && rawTotalNum > 0) {
+        const amountIsIdr =
+          rawCurrency === 'IDR' ||
+          (hintIdrAmt > 0 && Math.abs(rawTotalNum - hintIdrAmt) <= 1) ||
+          ratioLooksIdr;
+        if (amountIsIdr) {
+          totalAmount = Math.round(rawTotalNum);
+          totalUsd = Math.round((totalAmount / fxRateIdr) * 100) / 100;
+        } else {
+          let resolvedUsd = Math.round(rawTotalNum * 10000) / 10000;
+          // Backward compatibility: if an older edge function rounded e.g. $20.47 -> 20, recover exact cents from hint/reply
+          if (Number.isInteger(resolvedUsd)) {
+            const recovered =
+              extractMatchingUsdFromText(hintText, resolvedUsd) ||
+              (isSingleTx ? extractMatchingUsdFromText(replyText, resolvedUsd) : null);
+            if (recovered !== null && recovered > 0) {
+              resolvedUsd = recovered;
+            }
+          }
+          totalUsd = resolvedUsd;
+          totalAmount = isFinite(rawTotalIdrNum) && rawTotalIdrNum > 0
+            ? Math.round(rawTotalIdrNum)
+            : Math.round(totalUsd * fxRateIdr);
+        }
+      } else if (isFinite(rawTotalIdrNum) && rawTotalIdrNum > 0) {
+        totalAmount = Math.round(rawTotalIdrNum);
+        totalUsd = Math.round((totalAmount / fxRateIdr) * 100) / 100;
+      } else {
+        const recoveredTiny =
+          extractMatchingUsdFromText(hintText, 0) ||
+          (isSingleTx ? extractMatchingUsdFromText(replyText, 0) : null);
+        if (recoveredTiny !== null && recoveredTiny > 0) {
+          totalUsd = recoveredTiny;
+          totalAmount = Math.round(totalUsd * fxRateIdr);
+        } else if (expectedUsd > 0) {
+          totalUsd = Math.round(expectedUsd * 10000) / 10000;
+          totalAmount = Math.round(totalUsd * fxRateIdr);
+        }
+      }
+
+      if (
+        pricePerUnit > 0 &&
+        quantity > 0 &&
+        totalAmount > 0 &&
+        totalUsd > 0 &&
+        Math.abs((quantity * pricePerUnit) - totalAmount) / totalAmount < 0.15 &&
+        Math.abs((quantity * pricePerUnit) - totalUsd) / totalUsd > 10
+      ) {
+        pricePerUnit = Math.round((pricePerUnit / fxRateIdr) * 10000) / 10000;
+      }
+
+      const rawFeeUsd = Number(raw.fee_usd ?? 0);
+      const rawFeeIdr = Number(raw.fee_idr ?? raw.fee ?? 0);
+      if (isFinite(rawFeeUsd) && rawFeeUsd > 0) {
+        feeUsd = Math.round(rawFeeUsd * 10000) / 10000;
+        feeIdr = Math.round(feeUsd * fxRateIdr);
+      } else if (isFinite(rawFeeIdr) && rawFeeIdr > 0 && rawFeeIdr < 100 && rawCurrency === 'USD') {
+        feeUsd = Math.round(rawFeeIdr * 10000) / 10000;
+        feeIdr = Math.round(feeUsd * fxRateIdr);
+      } else if (isFinite(rawFeeIdr) && rawFeeIdr > 0) {
+        feeIdr = Math.round(rawFeeIdr);
+        feeUsd = Math.round((feeIdr / fxRateIdr) * 10000) / 10000;
+      }
+
+      if (feeUsd > 0 && totalUsd > 0) {
+        const expUsd = pricePerUnit > 0 && quantity > 0 ? pricePerUnit * quantity : 0;
+        const diffSubtotal = expUsd > 0 ? Math.abs(expUsd - totalUsd) : Infinity;
+        const diffWithFee = expUsd > 0 ? Math.abs((expUsd + feeUsd) - totalUsd) : Infinity;
+        const subTol = Math.max(0.02, feeUsd * 0.45);
+        if (expUsd > 0 && diffSubtotal <= subTol && diffSubtotal < diffWithFee) {
+          totalUsd = Math.round((totalUsd + feeUsd) * 10000) / 10000;
+          totalAmount = Math.round(totalUsd * fxRateIdr);
+          feeIncludedInTotal = true;
+        } else if (totalUsd > feeUsd) {
+          feeIncludedInTotal = true;
+        }
+      }
+
+      if (categoryOrInstrument === 'USD Cash') {
+        if (totalUsd > 0) quantity = Math.round(totalUsd * 10000) / 10000;
+        unit = 'USD';
+      } else {
+        unit = 'Shares';
+      }
+    } else {
+      const feeNum = Number(raw.fee_idr ?? raw.fee ?? 0);
+      feeIdr = isFinite(feeNum) && feeNum >= 0 ? Math.round(feeNum) : 0;
+      currency = 'IDR';
+    }
+
     if (isIncome && !note && rawItemName && !isGenericIncomeLabel(rawItemName) && rawItemName.toLowerCase() !== categoryOrInstrument.toLowerCase()) {
       note = rawItemName;
     }
@@ -586,8 +766,11 @@
       quantity,
       unit,
       totalAmount,
+      totalUsd,
       pricePerUnit,
       feeIdr,
+      feeUsd,
+      feeIncludedInTotal,
       currency,
       fxRateIdr,
       note,
@@ -833,6 +1016,16 @@
           </div>
         `;
       } else if (tx.type === 'asset_buy') {
+        const isUsdEdit = isUsdAssetTx(tx);
+        const qtyLabel = (tx.categoryOrInstrument === 'US Stock' || tx.categoryOrInstrument === 'US ETF')
+          ? 'Jumlah / Shares'
+          : (tx.categoryOrInstrument === 'USD Cash'
+            ? 'Jumlah (USD)'
+            : (tx.categoryOrInstrument === 'Saham ID' ? 'Jumlah / Lot' : 'Jumlah'));
+        const editFxVal = Math.round(Number(tx.fxRateIdr) >= 1000 ? Number(tx.fxRateIdr) : (Number(hooks.getUsdRate()) || 16000));
+        const editUsdVal = Number(tx.totalUsd) > 0
+          ? tx.totalUsd
+          : (tx.totalAmount > 0 && editFxVal > 0 ? Math.round((tx.totalAmount / editFxVal) * 100) / 100 : '');
         editBodyHtml = `
           <div class="ai-tx-edit-row">
             <div class="ai-tx-edit-group">
@@ -856,14 +1049,14 @@
             </div>
             <div class="ai-tx-edit-group">
               <label>Instrumen</label>
-              <select name="categoryOrInstrument">
+              <select name="categoryOrInstrument" data-ai-tx-inst-select="${esc(msgId)}" data-tx-id="${esc(tx.id)}">
                 ${ASSET_INSTRUMENTS.map((inst) => `<option value="${esc(inst)}" ${tx.categoryOrInstrument === inst ? 'selected' : ''}>${esc(inst)}</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="ai-tx-edit-row">
             <div class="ai-tx-edit-group">
-              <label>Jumlah / Lot</label>
+              <label>${esc(qtyLabel)}</label>
               <input type="number" name="quantity" step="any" min="0.00000001" value="${esc(tx.quantity)}" required />
             </div>
             <div class="ai-tx-edit-group">
@@ -871,16 +1064,36 @@
               <input type="text" name="unit" value="${esc(tx.unit)}" placeholder="Lot / Shares / BTC" />
             </div>
           </div>
-          <div class="ai-tx-edit-row">
-            <div class="ai-tx-edit-group">
-              <label>Total Nominal (Rp)</label>
-              <input type="number" name="totalAmount" step="1" min="1" value="${esc(tx.totalAmount)}" required />
+          ${isUsdEdit ? `
+            <div class="ai-tx-edit-row">
+              <div class="ai-tx-edit-group">
+                <label>Total Nominal ($)</label>
+                <input type="number" name="totalUsd" step="any" min="0.01" value="${esc(editUsdVal)}" placeholder="cth: 20.47" required />
+              </div>
+              <div class="ai-tx-edit-group">
+                <label>Kurs (Rp / USD)</label>
+                <input type="number" name="fxRateIdr" step="1" min="1000" value="${esc(editFxVal)}" required />
+              </div>
             </div>
-            <div class="ai-tx-edit-group">
-              <label>Catatan (opsional)</label>
-              <input type="text" name="note" value="${esc(tx.note)}" placeholder="Catatan tambahan" />
+            <div class="ai-tx-edit-row is-single">
+              <div class="ai-tx-edit-group">
+                <label>Catatan (opsional)</label>
+                <input type="text" name="note" value="${esc(tx.note)}" placeholder="Catatan tambahan" />
+                <span class="ai-tx-fx-hint tabular" data-ai-usd-preview>Setara ≈ ${esc(hooks.formatRp(tx.totalAmount))}</span>
+              </div>
             </div>
-          </div>
+          ` : `
+            <div class="ai-tx-edit-row">
+              <div class="ai-tx-edit-group">
+                <label>Total Nominal (Rp)</label>
+                <input type="number" name="totalAmount" step="1" min="1" value="${esc(tx.totalAmount)}" required />
+              </div>
+              <div class="ai-tx-edit-group">
+                <label>Catatan (opsional)</label>
+                <input type="text" name="note" value="${esc(tx.note)}" placeholder="Catatan tambahan" />
+              </div>
+            </div>
+          `}
         `;
       } else if (tx.type === 'setor_target') {
         const activeGoals = getActiveGoalsList();
@@ -992,6 +1205,18 @@
         ${tx.note ? `<p class="ai-tx-note">Catatan: ${esc(tx.note)}</p>` : ''}
       `;
     } else if (tx.type === 'asset_buy') {
+      const isUsdView = isUsdAssetTx(tx);
+      const qtyFieldLabel = (tx.categoryOrInstrument === 'US Stock' || tx.categoryOrInstrument === 'US ETF')
+        ? 'Jumlah / Shares'
+        : (tx.categoryOrInstrument === 'USD Cash'
+          ? 'Jumlah'
+          : (tx.categoryOrInstrument === 'Saham ID' ? 'Jumlah / Lot' : 'Jumlah'));
+      const totalDisplayHtml = isUsdView
+        ? `<div class="ai-tx-total-stack">
+            <span class="ai-tx-total tabular">${esc(formatUsd(tx.totalUsd, 2))}</span>
+            <span class="ai-tx-total-sub tabular">≈ ${esc(hooks.formatRp(tx.totalAmount))} · Kurs ${esc(hooks.formatRp(tx.fxRateIdr))}</span>
+          </div>`
+        : `<span class="ai-tx-total tabular">${esc(hooks.formatRp(tx.totalAmount))}</span>`;
       gridHtml = `
         <div class="ai-tx-grid">
           <div class="ai-tx-field">
@@ -1003,7 +1228,7 @@
             <span class="ai-tx-value" title="${esc(tx.categoryOrInstrument)}">${esc(tx.categoryOrInstrument || '-')}</span>
           </div>
           <div class="ai-tx-field">
-            <span class="ai-tx-label">Jumlah / Lot</span>
+            <span class="ai-tx-label">${esc(qtyFieldLabel)}</span>
             <span class="ai-tx-value tabular">${esc(formatQuantityDisplay(tx))}</span>
           </div>
           <div class="ai-tx-field">
@@ -1012,7 +1237,7 @@
           </div>
           <div class="ai-tx-field is-full">
             <span class="ai-tx-label">Total Nominal</span>
-            <span class="ai-tx-total tabular">${esc(hooks.formatRp(tx.totalAmount))}</span>
+            ${totalDisplayHtml}
           </div>
         </div>
         ${tx.note ? `<p class="ai-tx-note">Catatan: ${esc(tx.note)}</p>` : ''}
@@ -1100,11 +1325,17 @@
 
   function getAssetBuyBalanceCheck(tx) {
     if (!tx || tx.type !== 'asset_buy' || tx.saved) {
-      return { locked: false, kind: 'asset_buy', isZero: false, instrumentName: '', itemLabel: '', availableIdr: 0, neededIdr: 0, message: '', ctaAction: 'go-cashflow', ctaLabel: 'Atur Alokasi di Cashflow →' };
+      return { locked: false, kind: 'asset_buy', isZero: false, isUsd: false, neededUsd: 0, instrumentName: '', itemLabel: '', availableIdr: 0, neededIdr: 0, message: '', ctaAction: 'go-cashflow', ctaLabel: 'Atur Alokasi di Cashflow →' };
     }
     const instrumentName = String(tx.categoryOrInstrument || 'Saham ID').trim();
     const itemLabel = String(tx.itemName || instrumentName).trim() || instrumentName;
-    const neededIdr = Math.max(0, Math.round(Number(tx.totalAmount) || 0));
+    const isUsd = isUsdAssetTx(tx);
+    const neededUsd = isUsd ? Math.max(0, Number(tx.totalUsd) || 0) : 0;
+    const extraFeeIdr = (!tx.feeIncludedInTotal && Number(tx.feeIdr) > 0) ? Math.round(Number(tx.feeIdr)) : 0;
+    const neededIdr = Math.max(0, Math.round(Number(tx.totalAmount) || 0) + extraFeeIdr);
+    const neededLabel = (isUsd && neededUsd > 0)
+      ? `${formatUsd(neededUsd, 2)} (${hooks.formatRp(neededIdr)})`
+      : hooks.formatRp(neededIdr);
     const bal = (typeof hooks.getInstrumentBalance === 'function'
       ? hooks.getInstrumentBalance(instrumentName)
       : null) || { availableIdr: 0, allocatedIdr: 0 };
@@ -1115,6 +1346,8 @@
         locked: true,
         kind: 'asset_buy',
         isZero: true,
+        isUsd,
+        neededUsd,
         instrumentName,
         itemLabel,
         availableIdr: 0,
@@ -1129,16 +1362,18 @@
         locked: true,
         kind: 'asset_buy',
         isZero: false,
+        isUsd,
+        neededUsd,
         instrumentName,
         itemLabel,
         availableIdr,
         neededIdr,
         ctaAction: 'go-cashflow',
         ctaLabel: 'Atur Alokasi di Cashflow →',
-        message: `Saldo alokasi ${instrumentName} tidak cukup (Tersedia: ${hooks.formatRp(availableIdr)}, Butuh: ${hooks.formatRp(neededIdr)}). Tambah alokasi di menu Cashflow dulu.`
+        message: `Saldo alokasi ${instrumentName} tidak cukup (Tersedia: ${hooks.formatRp(availableIdr)}, Butuh: ${neededLabel}). Tambah alokasi di menu Cashflow dulu.`
       };
     }
-    return { locked: false, kind: 'asset_buy', isZero: false, instrumentName, itemLabel, availableIdr, neededIdr, message: '', ctaAction: 'go-cashflow', ctaLabel: 'Atur Alokasi di Cashflow →' };
+    return { locked: false, kind: 'asset_buy', isZero: false, isUsd, neededUsd, instrumentName, itemLabel, availableIdr, neededIdr, message: '', ctaAction: 'go-cashflow', ctaLabel: 'Atur Alokasi di Cashflow →' };
   }
 
   function getGoalDepositCheck(tx) {
@@ -1226,6 +1461,9 @@
 
   function buildBlockedTransactionReply(blockedChecks) {
     if (!Array.isArray(blockedChecks) || blockedChecks.length === 0) return '';
+    const formatNeeded = (b) => (b.isUsd && b.neededUsd > 0)
+      ? `${formatUsd(b.neededUsd, 2)} (${hooks.formatRp(b.neededIdr)})`
+      : hooks.formatRp(b.neededIdr);
     if (blockedChecks.length === 1) {
       const b = blockedChecks[0];
       if (b.kind === 'setor_target') {
@@ -1234,7 +1472,7 @@
         }
         return `**Sisa Kas riil** Anda tidak cukup untuk menyetor **${hooks.formatRp(b.neededIdr)}** ke target **${b.itemLabel}** (Sisa Kas saat ini: **${hooks.formatRp(b.availableIdr)}**). Silakan sesuaikan nominal setoran atau periksa pemasukan/kas di menu Cashflow terlebih dahulu.`;
       }
-      return `Saldo alokasi **${b.instrumentName}** Anda tidak cukup untuk membeli **${b.itemLabel}** sebesar **${hooks.formatRp(b.neededIdr)}** (Tersedia: **${hooks.formatRp(b.availableIdr)}**). Silakan periksa dan isi kembali alokasi dana di menu Cashflow terlebih dahulu.`;
+      return `Saldo alokasi **${b.instrumentName}** Anda tidak cukup untuk membeli **${b.itemLabel}** sebesar **${formatNeeded(b)}** (Tersedia: **${hooks.formatRp(b.availableIdr)}**). Silakan periksa dan isi kembali alokasi dana di menu Cashflow terlebih dahulu.`;
     }
     const lines = blockedChecks.map((b) => {
       if (b.kind === 'setor_target') {
@@ -1243,7 +1481,7 @@
         }
         return `- **Setor Target ${b.itemLabel}**: nominal **${hooks.formatRp(b.neededIdr)}**, Sisa Kas saat ini **${hooks.formatRp(b.availableIdr)}**`;
       }
-      return `- **${b.instrumentName}** (${b.itemLabel}): butuh **${hooks.formatRp(b.neededIdr)}**, tersedia **${hooks.formatRp(b.availableIdr)}**`;
+      return `- **${b.instrumentName}** (${b.itemLabel}): butuh **${formatNeeded(b)}**, tersedia **${hooks.formatRp(b.availableIdr)}**`;
     });
     return `Beberapa transaksi belum dapat diproses karena kendala saldo/target:\n${lines.join('\n')}`;
   }
@@ -1728,7 +1966,7 @@
         ? data.transactions
         : (data && data.transaction ? [data.transaction] : []);
       const normalizedTxs = rawList
-        .map((item) => normalizeTransaction(item, userMsg.text))
+        .map((item) => normalizeTransaction(item, userMsg.text, { replyText, singleTx: rawList.length === 1 }))
         .filter(Boolean);
 
       if (normalizedTxs.length === 0 && !image) {
@@ -1789,7 +2027,13 @@
     const tx = findMsgTransaction(msgId, txId);
     if (!tx || tx.saved || tx.isSaving) return;
 
-    if (!tx.totalAmount || tx.totalAmount <= 0) {
+    if (isUsdAssetTx(tx)) {
+      if (!tx.totalUsd || tx.totalUsd <= 0 || !tx.totalAmount || tx.totalAmount <= 0) {
+        tx.errorMessage = 'Total nominal harus lebih besar dari $0.00. Klik Edit untuk melengkapi.';
+        render();
+        return;
+      }
+    } else if (!tx.totalAmount || tx.totalAmount <= 0) {
       tx.errorMessage = 'Total nominal harus lebih besar dari Rp 0. Klik Edit untuk melengkapi.';
       render();
       return;
@@ -1964,8 +2208,20 @@
           const fd = new FormData(form);
           const curDate = String(fd.get('date') || '').slice(0, 10);
           if (/^\d{4}-\d{2}-\d{2}$/.test(curDate)) tx.date = curDate;
-          const curTotal = Math.round(Number(fd.get('totalAmount') || 0));
-          if (isFinite(curTotal) && curTotal > 0) tx.totalAmount = curTotal;
+          const curFx = Math.round(Number(fd.get('fxRateIdr') || 0));
+          if (isFinite(curFx) && curFx >= 1000) tx.fxRateIdr = curFx;
+          const curUsdRaw = fd.get('totalUsd');
+          if (curUsdRaw !== null && curUsdRaw !== '') {
+            const curUsd = Number(curUsdRaw);
+            if (isFinite(curUsd) && curUsd > 0) {
+              const effFx = tx.fxRateIdr >= 1000 ? tx.fxRateIdr : (Number(hooks.getUsdRate()) || 16000);
+              tx.totalUsd = Math.round(curUsd * 10000) / 10000;
+              tx.totalAmount = Math.round(tx.totalUsd * effFx);
+            }
+          } else {
+            const curTotal = Math.round(Number(fd.get('totalAmount') || 0));
+            if (isFinite(curTotal) && curTotal > 0) tx.totalAmount = curTotal;
+          }
           const curNote = fd.get('note');
           if (typeof curNote === 'string') tx.note = curNote.trim();
         }
@@ -1985,6 +2241,7 @@
           tx.itemName = tx.categoryOrInstrument;
           tx.unit = 'transaksi';
           tx.currency = 'IDR';
+          tx.totalUsd = 0;
         } else if (nextType === 'setor_target') {
           const activeGoals = getActiveGoalsList();
           const matched =
@@ -1998,9 +2255,21 @@
           tx.quantity = 1;
           tx.unit = 'setoran';
           tx.currency = 'IDR';
+          tx.totalUsd = 0;
         } else if (nextType === 'asset_buy') {
           tx.categoryOrInstrument = normalizeInstrument(tx.categoryOrInstrument);
           tx.unit = defaultUnitForInstrument(tx.categoryOrInstrument);
+          if (isUsdAssetInstrument(tx.categoryOrInstrument)) {
+            const effFx = tx.fxRateIdr >= 1000 ? tx.fxRateIdr : Math.round(Number(hooks.getUsdRate()) || 16000);
+            tx.fxRateIdr = effFx;
+            tx.currency = 'USD';
+            if (!(tx.totalUsd > 0) && tx.totalAmount > 0) {
+              tx.totalUsd = Math.round((tx.totalAmount / effFx) * 100) / 100;
+            }
+          } else {
+            tx.currency = 'IDR';
+            tx.totalUsd = 0;
+          }
         } else {
           if (ASSET_INSTRUMENTS.includes(tx.categoryOrInstrument) || INCOME_POS_OPTIONS.includes(tx.categoryOrInstrument)) {
             tx.categoryOrInstrument = 'Lainnya';
@@ -2008,6 +2277,62 @@
             tx.categoryOrInstrument = normalizeExpenseCategory(tx.categoryOrInstrument, `${tx.itemName || ''} ${tx.note || ''}`);
           }
           tx.unit = 'item';
+          tx.currency = 'IDR';
+          tx.totalUsd = 0;
+        }
+        render();
+      });
+    });
+
+    root.querySelectorAll('[data-ai-tx-inst-select]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const msgId = sel.getAttribute('data-ai-tx-inst-select');
+        const txId = sel.getAttribute('data-tx-id');
+        const tx = findMsgTransaction(msgId, txId);
+        if (!tx || tx.type !== 'asset_buy') return;
+        const form = sel.closest('form');
+        const wasUsd = isUsdAssetInstrument(tx.categoryOrInstrument);
+        if (form) {
+          const fd = new FormData(form);
+          const curDate = String(fd.get('date') || '').slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(curDate)) tx.date = curDate;
+          const curItem = String(fd.get('itemName') || '').trim();
+          if (curItem) tx.itemName = curItem;
+          const curQty = Number(fd.get('quantity') || 0);
+          if (isFinite(curQty) && curQty > 0) tx.quantity = curQty;
+          const curFx = Math.round(Number(fd.get('fxRateIdr') || 0));
+          if (isFinite(curFx) && curFx >= 1000) tx.fxRateIdr = curFx;
+          const curNote = fd.get('note');
+          if (typeof curNote === 'string') tx.note = curNote.trim();
+          if (wasUsd) {
+            const curUsd = Number(fd.get('totalUsd') || 0);
+            const effFx = tx.fxRateIdr >= 1000 ? tx.fxRateIdr : Math.round(Number(hooks.getUsdRate()) || 16000);
+            if (isFinite(curUsd) && curUsd > 0) {
+              tx.totalUsd = Math.round(curUsd * 10000) / 10000;
+              tx.totalAmount = Math.round(tx.totalUsd * effFx);
+            }
+          } else {
+            const curTotal = Math.round(Number(fd.get('totalAmount') || 0));
+            if (isFinite(curTotal) && curTotal > 0) tx.totalAmount = curTotal;
+          }
+        }
+        const nextInst = normalizeInstrument(sel.value);
+        const nextIsUsd = isUsdAssetInstrument(nextInst);
+        tx.categoryOrInstrument = nextInst;
+        tx.unit = defaultUnitForInstrument(nextInst);
+        if (nextIsUsd) {
+          const effFx = tx.fxRateIdr >= 1000 ? tx.fxRateIdr : Math.round(Number(hooks.getUsdRate()) || 16000);
+          tx.fxRateIdr = effFx;
+          tx.currency = 'USD';
+          if (!wasUsd || !(tx.totalUsd > 0)) {
+            tx.totalUsd = tx.totalAmount > 0 ? Math.round((tx.totalAmount / effFx) * 100) / 100 : 0;
+          }
+          if (nextInst === 'USD Cash' && tx.totalUsd > 0) {
+            tx.quantity = tx.totalUsd;
+          }
+        } else {
+          tx.currency = 'IDR';
+          tx.totalUsd = 0;
         }
         render();
       });
@@ -2016,6 +2341,19 @@
     root.querySelectorAll('[data-ai-tx-form]').forEach((form) => {
       const catInput = form.querySelector('input[name="categoryOrInstrument"]');
       const pillButtons = form.querySelectorAll('[data-ai-income-pill]');
+      const usdInput = form.querySelector('input[name="totalUsd"]');
+      const fxInput = form.querySelector('input[name="fxRateIdr"]');
+      const usdPreviewEl = form.querySelector('[data-ai-usd-preview]');
+
+      const syncUsdPreview = () => {
+        if (!usdInput || !usdPreviewEl) return;
+        const u = Number(usdInput.value || 0);
+        const fx = Math.round(Number((fxInput && fxInput.value) || hooks.getUsdRate() || 16000));
+        const estIdr = (isFinite(u) && u > 0 && isFinite(fx) && fx >= 1000) ? Math.round(u * fx) : 0;
+        usdPreviewEl.textContent = `Setara ≈ ${hooks.formatRp(estIdr)}`;
+      };
+      if (usdInput) usdInput.addEventListener('input', syncUsdPreview);
+      if (fxInput) fxInput.addEventListener('input', syncUsdPreview);
 
       const syncActivePills = () => {
         if (!catInput || pillButtons.length === 0) return;
@@ -2060,8 +2398,10 @@
         const nextGoalId = String(fd.get('goalId') || '').trim();
         const nextQty = Number(fd.get('quantity') || 1);
         const nextUnit = String(fd.get('unit') || '').trim();
-        const nextTotal = Math.round(Number(fd.get('totalAmount') || 0));
         const nextNote = String(fd.get('note') || '').trim();
+
+        const prevQty = Number(tx.quantity) || 0;
+        const prevTotalUsd = Number(tx.totalUsd) || 0;
 
         tx.type = nextType;
         tx.date = /^\d{4}-\d{2}-\d{2}$/.test(nextDate) ? nextDate : todayIso();
@@ -2071,6 +2411,12 @@
           tx.quantity = 1;
           tx.unit = 'transaksi';
           tx.currency = 'IDR';
+          tx.totalUsd = 0;
+          tx.feeUsd = 0;
+          tx.feeIdr = 0;
+          tx.feeIncludedInTotal = false;
+          const nextTotal = Math.round(Number(fd.get('totalAmount') || 0));
+          tx.totalAmount = isFinite(nextTotal) && nextTotal > 0 ? nextTotal : 0;
         } else if (nextType === 'setor_target') {
           const activeGoals = getActiveGoalsList();
           const matched =
@@ -2082,18 +2428,68 @@
           tx.quantity = 1;
           tx.unit = 'setoran';
           tx.currency = 'IDR';
+          tx.totalUsd = 0;
+          tx.feeUsd = 0;
+          tx.feeIdr = 0;
+          tx.feeIncludedInTotal = false;
+          const nextTotal = Math.round(Number(fd.get('totalAmount') || 0));
+          tx.totalAmount = isFinite(nextTotal) && nextTotal > 0 ? nextTotal : 0;
         } else if (nextType === 'asset_buy') {
           tx.itemName = nextItem || tx.itemName;
           tx.categoryOrInstrument = normalizeInstrument(nextCat);
           tx.quantity = isFinite(nextQty) && nextQty > 0 ? nextQty : 1;
           tx.unit = nextUnit || defaultUnitForInstrument(tx.categoryOrInstrument);
+          if (isUsdAssetInstrument(tx.categoryOrInstrument)) {
+            const nextFxRaw = Math.round(Number(fd.get('fxRateIdr') || 0));
+            const effFx = isFinite(nextFxRaw) && nextFxRaw >= 1000
+              ? nextFxRaw
+              : Math.round(tx.fxRateIdr >= 1000 ? tx.fxRateIdr : (Number(hooks.getUsdRate()) || 16000));
+            const nextUsdRaw = Number(fd.get('totalUsd') || 0);
+            const nextUsd = isFinite(nextUsdRaw) && nextUsdRaw > 0
+              ? Math.round(nextUsdRaw * 10000) / 10000
+              : 0;
+            tx.currency = 'USD';
+            tx.fxRateIdr = effFx;
+            tx.totalUsd = nextUsd;
+            tx.totalAmount = nextUsd > 0 ? Math.round(nextUsd * effFx) : 0;
+            if (tx.categoryOrInstrument === 'USD Cash' && nextUsd > 0) {
+              tx.quantity = nextUsd;
+              tx.unit = 'USD';
+              tx.pricePerUnit = effFx;
+            } else {
+              const usdChanged = Math.abs(nextUsd - prevTotalUsd) > 1e-6;
+              const qtyChanged = Math.abs(tx.quantity - prevQty) > 1e-8;
+              if (usdChanged || qtyChanged) {
+                tx.feeUsd = 0;
+                tx.feeIdr = 0;
+                tx.feeIncludedInTotal = false;
+                tx.pricePerUnit = tx.quantity > 0 && nextUsd > 0
+                  ? Math.round((nextUsd / tx.quantity) * 10000) / 10000
+                  : 0;
+              } else if (tx.feeUsd > 0) {
+                tx.feeIdr = Math.round(tx.feeUsd * effFx);
+              }
+            }
+          } else {
+            tx.currency = 'IDR';
+            tx.totalUsd = 0;
+            tx.feeUsd = 0;
+            const nextTotal = Math.round(Number(fd.get('totalAmount') || 0));
+            tx.totalAmount = isFinite(nextTotal) && nextTotal > 0 ? nextTotal : 0;
+          }
         } else {
           tx.itemName = nextItem || tx.itemName;
           tx.categoryOrInstrument = normalizeExpenseCategory(nextCat, `${nextItem} ${nextNote}`);
           tx.quantity = isFinite(nextQty) && nextQty > 0 ? nextQty : 1;
           tx.unit = nextUnit || 'item';
+          tx.currency = 'IDR';
+          tx.totalUsd = 0;
+          tx.feeUsd = 0;
+          tx.feeIdr = 0;
+          tx.feeIncludedInTotal = false;
+          const nextTotal = Math.round(Number(fd.get('totalAmount') || 0));
+          tx.totalAmount = isFinite(nextTotal) && nextTotal > 0 ? nextTotal : 0;
         }
-        tx.totalAmount = isFinite(nextTotal) && nextTotal > 0 ? nextTotal : 0;
         tx.note = nextNote;
         tx.isEditing = false;
         tx.errorMessage = '';

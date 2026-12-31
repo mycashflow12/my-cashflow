@@ -14429,13 +14429,39 @@
       return { ok: false, error: 'Modul Jurnal Aset tidak tersedia.' };
     }
     const assetName = String(tx.categoryOrInstrument || 'Saham ID').trim();
-    const quantity = Math.max(0.00000001, Number(tx.quantity) || 1);
-    const totalIdr = Math.round(Number(tx.totalAmount) || 0);
-    const feeIdr = Math.max(0, Math.round(Number(tx.feeIdr) || 0));
+    const isUsdAsset = ['US Stock', 'US ETF', 'USD Cash'].includes(assetName);
+    const fxRate = Number(tx.fxRateIdr) >= 1000
+      ? Math.round(Number(tx.fxRateIdr))
+      : Math.round(Number(state.fx.rate) || 16000);
+    let quantity = Math.max(0.00000001, Number(tx.quantity) || 1);
 
-    if (!Number.isFinite(totalIdr) || totalIdr <= 0) {
-      return { ok: false, error: 'Nominal pembelian harus lebih dari Rp 0.' };
+    let totalUsd = isUsdAsset ? Math.max(0, Number(tx.totalUsd) || 0) : 0;
+    let grandTotalIdr = Math.round(Number(tx.totalAmount) || 0);
+    if (isUsdAsset) {
+      if (totalUsd > 0 && grandTotalIdr <= 0) {
+        grandTotalIdr = Math.round(totalUsd * fxRate);
+      } else if (grandTotalIdr > 0 && totalUsd <= 0 && fxRate > 0) {
+        totalUsd = Math.round((grandTotalIdr / fxRate) * 10000) / 10000;
+      }
     }
+
+    const rawFeeUsd = isUsdAsset ? Math.max(0, Number(tx.feeUsd) || 0) : 0;
+    const feeIdr = rawFeeUsd > 0
+      ? Math.round(rawFeeUsd * fxRate)
+      : Math.max(0, Math.round(Number(tx.feeIdr) || 0));
+
+    if (!Number.isFinite(grandTotalIdr) || grandTotalIdr <= 0 || (isUsdAsset && totalUsd <= 0)) {
+      return {
+        ok: false,
+        error: isUsdAsset
+          ? 'Nominal pembelian harus lebih dari $0.00.'
+          : 'Nominal pembelian harus lebih dari Rp 0.'
+      };
+    }
+
+    const feeAlreadyIncluded = Boolean(tx.feeIncludedInTotal) && feeIdr > 0 && grandTotalIdr > feeIdr;
+    const baseTotalIdr = feeAlreadyIncluded ? (grandTotalIdr - feeIdr) : grandTotalIdr;
+    const neededTotalIdr = baseTotalIdr + feeIdr;
 
     // Hard guard: verify remaining allocation balance before persisting to localStorage / Supabase
     const bal = getAiInstrumentAvailableBalance(assetName);
@@ -14445,25 +14471,30 @@
         error: `Alokasi dana ${assetName} masih Rp 0. Isi terlebih dahulu di menu Cashflow sebelum mencatat pembelian.`
       };
     }
-    const neededTotalIdr = totalIdr + feeIdr;
     if (bal.availableIdr < neededTotalIdr) {
+      const neededText = (isUsdAsset && totalUsd > 0)
+        ? `${formatUsdAmountSimple(totalUsd)} (${formatRp(neededTotalIdr)})`
+        : formatRp(neededTotalIdr);
       return {
         ok: false,
-        error: `Saldo alokasi ${assetName} tidak cukup (Tersedia: ${formatRp(bal.availableIdr)}, Butuh: ${formatRp(neededTotalIdr)}). Tambah alokasi di menu Cashflow dulu.`
+        error: `Saldo alokasi ${assetName} tidak cukup (Tersedia: ${formatRp(bal.availableIdr)}, Butuh: ${neededText}). Tambah alokasi di menu Cashflow dulu.`
       };
     }
 
-    const isUsdAsset = ['US Stock', 'US ETF', 'USD Cash'].includes(assetName);
-    const fxRate = Number(tx.fxRateIdr) > 0 ? Number(tx.fxRateIdr) : (state.fx.rate || 16000);
-
     let pricePerUnit = Number(tx.pricePerUnit) || 0;
-    if (pricePerUnit <= 0 && totalIdr > 0 && quantity > 0) {
+    if (assetName === 'USD Cash') {
+      quantity = totalUsd > 0 ? Math.round(totalUsd * 10000) / 10000 : quantity;
+      pricePerUnit = fxRate;
+    } else if (pricePerUnit <= 0 && baseTotalIdr > 0 && quantity > 0) {
       if (assetName === 'Saham ID') {
-        pricePerUnit = Math.round(totalIdr / (quantity * 100));
+        pricePerUnit = Math.round(baseTotalIdr / (quantity * 100));
       } else if (isUsdAsset) {
-        pricePerUnit = Math.round((totalIdr / (quantity * fxRate)) * 10000) / 10000;
+        const baseUsd = feeAlreadyIncluded && rawFeeUsd > 0
+          ? Math.max(0, totalUsd - rawFeeUsd)
+          : (totalUsd > 0 ? totalUsd : (baseTotalIdr / fxRate));
+        pricePerUnit = Math.round((baseUsd / quantity) * 10000) / 10000;
       } else {
-        pricePerUnit = Math.round((totalIdr / quantity) * 100) / 100;
+        pricePerUnit = Math.round((baseTotalIdr / quantity) * 100) / 100;
       }
     }
 
@@ -14474,7 +14505,7 @@
       quantity,
       price_per_unit: pricePerUnit,
       fx_rate_idr: isUsdAsset ? fxRate : 1,
-      total_idr: totalIdr,
+      total_idr: baseTotalIdr,
       fee_idr: feeIdr,
       currency: isUsdAsset ? 'USD' : 'IDR',
       tx_date: tx.date,
@@ -14483,6 +14514,9 @@
 
     if (!res || !res.ok) {
       return { ok: false, error: (res && res.error && res.error.message) || 'Gagal menyimpan ke Jurnal Aset.' };
+    }
+    if ((assetName === 'US Stock' || assetName === 'US ETF') && res.entry && res.entry.ticker && typeof window.AssetJournalStore.fetchUsStockPrice === 'function') {
+      window.AssetJournalStore.fetchUsStockPrice(res.entry.ticker).catch(() => {});
     }
     return {
       ok: true,
