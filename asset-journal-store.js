@@ -324,9 +324,15 @@
   let manualPrices = {}; // key: `${assetName}::${tickerKey}` -> number
   let pendingQueue = { upserts: [], deletes: [] };
   let realtimeChannel = null;
+  let realtimeUserId = null;
+  let realtimeStatus = 'disconnected'; // 'disconnected' | 'subscribing' | 'SUBSCRIBED' | 'CHANNEL_ERROR' | 'TIMED_OUT' | 'CLOSED'
   let lastLocalPushAt = 0;
   let remotePullTimer = null;
   let syncBusy = false;
+  let flushPromise = null;
+  let syncRetryTimer = null;
+  let syncRetryAttempt = 0;
+  let lastSyncError = null;
   let btcRefreshTimer = null;
   let idxRefreshTimer = null;
   let usRefreshTimer = null;
@@ -366,6 +372,8 @@
     getAssetAllocation: () => 0,
     onChange: () => {},
     onMarketPriceChange: () => {},
+    onSyncStatusChange: () => {},
+    onPriceOverridesChange: () => {},
     onToast: () => {}
   };
 
@@ -566,6 +574,7 @@
       bondPricePcts[key] = Math.round(num * 1000) / 1000;
     }
     saveBondPricePcts();
+    hooks.onPriceOverridesChange();
     hooks.onChange();
   }
 
@@ -799,6 +808,7 @@
       };
     }
     saveRdpuCalibrations();
+    hooks.onPriceOverridesChange();
     hooks.onChange();
   }
 
@@ -1631,12 +1641,61 @@
     }
   }
 
+  function clearSyncRetryTimer() {
+    if (syncRetryTimer) {
+      clearTimeout(syncRetryTimer);
+      syncRetryTimer = null;
+    }
+  }
+
+  function getSyncStatus() {
+    const upserts = pendingQueue.upserts.length;
+    const deletes = pendingQueue.deletes.length;
+    return {
+      pendingCount: upserts + deletes,
+      upserts,
+      deletes,
+      syncing: syncBusy,
+      lastError: lastSyncError,
+      realtimeStatus
+    };
+  }
+
+  function notifySyncStatus() {
+    try {
+      hooks.onSyncStatusChange(getSyncStatus());
+    } catch (err) {}
+  }
+
+  function schedulePendingSyncRetry() {
+    if (pendingQueue.upserts.length === 0 && pendingQueue.deletes.length === 0) {
+      clearSyncRetryTimer();
+      syncRetryAttempt = 0;
+      return;
+    }
+    if (!isOnline() || !hooks.getSupabase() || !hooks.getUser()) return;
+    if (syncRetryTimer) return;
+    const delays = [5000, 12000, 25000, 45000];
+    const delayMs = delays[Math.min(syncRetryAttempt, delays.length - 1)];
+    syncRetryAttempt += 1;
+    syncRetryTimer = setTimeout(() => {
+      syncRetryTimer = null;
+      if (isOnline() && hooks.getSupabase() && hooks.getUser() && (pendingQueue.upserts.length > 0 || pendingQueue.deletes.length > 0)) {
+        flushPendingSync().then((ok) => {
+          if (ok) pullFromCloud();
+        });
+      }
+    }, delayMs);
+  }
+
   function queueUpsert(id) {
     pendingQueue.deletes = pendingQueue.deletes.filter((x) => x !== id);
     if (!pendingQueue.upserts.includes(id)) {
       pendingQueue.upserts.push(id);
     }
     saveLocal();
+    notifySyncStatus();
+    schedulePendingSyncRetry();
   }
 
   function queueDelete(id) {
@@ -1645,6 +1704,8 @@
       pendingQueue.deletes.push(id);
     }
     saveLocal();
+    notifySyncStatus();
+    schedulePendingSyncRetry();
   }
 
   function isOnline() {
@@ -1656,52 +1717,113 @@
   // --------------------------------------------------------------------------
 
   async function flushPendingSync() {
+    if (flushPromise) return flushPromise;
     const supabase = hooks.getSupabase();
     const user = hooks.getUser();
-    if (!supabase || !user || !isOnline() || syncBusy) return false;
-    if (pendingQueue.upserts.length === 0 && pendingQueue.deletes.length === 0) return true;
-
-    syncBusy = true;
-    try {
-      const userId = user.id;
-
-      // 1. Process pending upserts
-      if (pendingQueue.upserts.length > 0) {
-        const rowsToPush = pendingQueue.upserts
-          .map((id) => entries.find((e) => e.id === id))
-          .filter(Boolean)
-          .map((e) => toSupabaseRow(e, userId));
-
-        if (rowsToPush.length > 0) {
-          const { error } = await supabase
-            .from('asset_journal')
-            .upsert(rowsToPush, { onConflict: 'id' });
-          if (error) throw error;
-        }
-        pendingQueue.upserts = [];
-      }
-
-      // 2. Process pending deletes
-      if (pendingQueue.deletes.length > 0) {
-        const idsToDelete = [...pendingQueue.deletes];
-        const { error } = await supabase
-          .from('asset_journal')
-          .delete()
-          .eq('user_id', userId)
-          .in('id', idsToDelete);
-        if (error) throw error;
-        pendingQueue.deletes = [];
-      }
-
-      lastLocalPushAt = Date.now();
-      saveLocal();
+    if (!supabase || !user || !isOnline()) return false;
+    if (pendingQueue.upserts.length === 0 && pendingQueue.deletes.length === 0) {
+      lastSyncError = null;
+      syncRetryAttempt = 0;
+      clearSyncRetryTimer();
       return true;
-    } catch (err) {
-      console.warn('[AssetJournalStore] flushPendingSync failed:', err);
-      return false;
-    } finally {
-      syncBusy = false;
     }
+
+    clearSyncRetryTimer();
+    syncBusy = true;
+    notifySyncStatus();
+
+    flushPromise = (async () => {
+      let hadError = false;
+      let firstErrorMsg = null;
+      try {
+        const userId = user.id;
+
+        // 1. Process pending upserts (fast batch first, per-row fallback so one bad row never poisons others)
+        if (pendingQueue.upserts.length > 0) {
+          const validIds = [];
+          const rowsToPush = [];
+          pendingQueue.upserts.forEach((id) => {
+            const found = entries.find((e) => e.id === id);
+            if (found) {
+              validIds.push(id);
+              rowsToPush.push(toSupabaseRow(found, userId));
+            }
+          });
+
+          if (rowsToPush.length === 0) {
+            pendingQueue.upserts = [];
+          } else {
+            const { error: batchErr } = await supabase
+              .from('asset_journal')
+              .upsert(rowsToPush, { onConflict: 'id' });
+            if (!batchErr) {
+              pendingQueue.upserts = pendingQueue.upserts.filter((id) => !validIds.includes(id));
+              lastLocalPushAt = Date.now();
+            } else {
+              console.warn('[AssetJournalStore] batch upsert failed, retrying per-row:', batchErr);
+              const failedIds = [];
+              for (let i = 0; i < rowsToPush.length; i += 1) {
+                const row = rowsToPush[i];
+                const { error: rowErr } = await supabase
+                  .from('asset_journal')
+                  .upsert(row, { onConflict: 'id' });
+                if (rowErr) {
+                  hadError = true;
+                  if (!firstErrorMsg) firstErrorMsg = rowErr.message || String(rowErr);
+                  failedIds.push(row.id);
+                  console.warn('[AssetJournalStore] row upsert failed:', row.asset_name, row.id, rowErr);
+                } else {
+                  lastLocalPushAt = Date.now();
+                }
+              }
+              const succeededSet = new Set(validIds.filter((id) => !failedIds.includes(id)));
+              pendingQueue.upserts = pendingQueue.upserts.filter((id) => !succeededSet.has(id) && entries.some((e) => e.id === id));
+            }
+          }
+        }
+
+        // 2. Process pending deletes independently so an upsert error never blocks deletes
+        if (pendingQueue.deletes.length > 0) {
+          const idsToDelete = [...pendingQueue.deletes];
+          const { error: delErr } = await supabase
+            .from('asset_journal')
+            .delete()
+            .eq('user_id', userId)
+            .in('id', idsToDelete);
+          if (!delErr) {
+            pendingQueue.deletes = pendingQueue.deletes.filter((id) => !idsToDelete.includes(id));
+            lastLocalPushAt = Date.now();
+          } else {
+            hadError = true;
+            if (!firstErrorMsg) firstErrorMsg = delErr.message || String(delErr);
+            console.warn('[AssetJournalStore] pending delete failed:', delErr);
+          }
+        }
+
+        if (!hadError) {
+          lastSyncError = null;
+          syncRetryAttempt = 0;
+        } else {
+          lastSyncError = firstErrorMsg || 'Gagal menyinkronkan jurnal aset';
+        }
+        saveLocal();
+        return !hadError;
+      } catch (err) {
+        console.warn('[AssetJournalStore] flushPendingSync failed:', err);
+        lastSyncError = (err && err.message) ? err.message : 'Gagal menyinkronkan jurnal aset';
+        saveLocal();
+        return false;
+      } finally {
+        syncBusy = false;
+        flushPromise = null;
+        notifySyncStatus();
+        if (pendingQueue.upserts.length > 0 || pendingQueue.deletes.length > 0) {
+          schedulePendingSyncRetry();
+        }
+      }
+    })();
+
+    return flushPromise;
   }
 
   async function pullFromCloud() {
@@ -1709,8 +1831,8 @@
     const user = hooks.getUser();
     if (!supabase || !user || !isOnline()) return false;
 
-    // First push any offline pending mutations so cloud doesn't overwrite them
-    if (pendingQueue.upserts.length > 0 || pendingQueue.deletes.length > 0) {
+    // First push any offline/queued mutations (and await any in-flight flush) so cloud doesn't overwrite them
+    if (flushPromise || pendingQueue.upserts.length > 0 || pendingQueue.deletes.length > 0) {
       await flushPendingSync();
     }
 
@@ -1726,15 +1848,22 @@
 
       const remoteList = Array.isArray(data) ? data.map(normalizeEntry) : [];
 
-      // If cloud is empty but local has unsynced entries (e.g. created before login), push them up
+      // If cloud is empty but local has pre-login (unowned) entries, migrate ONLY those up.
+      // Entries that already carry user.id were previously synced and deleted on another device — never resurrect them.
       if (remoteList.length === 0 && entries.length > 0) {
-        entries.forEach((e) => {
-          e.user_id = user.id;
-          queueUpsert(e.id);
-        });
-        await flushPendingSync();
-        hooks.onChange();
-        return true;
+        const pendingUpsertSetCheck = new Set(pendingQueue.upserts);
+        const unownedLocal = entries.filter((e) => !e.user_id || pendingUpsertSetCheck.has(e.id));
+        if (unownedLocal.length > 0) {
+          unownedLocal.forEach((e) => {
+            e.user_id = user.id;
+            queueUpsert(e.id);
+          });
+          entries = unownedLocal;
+          await flushPendingSync();
+          hooks.onChange();
+          notifySyncStatus();
+          return true;
+        }
       }
 
       // Keep any still-pending local upserts merged on top
@@ -1754,12 +1883,18 @@
       });
 
       entries = Array.from(mergedMap.values());
+      if (pendingQueue.upserts.length === 0 && pendingQueue.deletes.length === 0) {
+        lastSyncError = null;
+      }
       hydrateRdpuSipFromEntries();
       saveLocal();
       hooks.onChange();
+      notifySyncStatus();
       return true;
     } catch (err) {
       console.warn('[AssetJournalStore] pullFromCloud failed:', err);
+      lastSyncError = (err && err.message) ? err.message : 'Gagal memuat jurnal aset dari cloud';
+      notifySyncStatus();
       return false;
     }
   }
@@ -1772,12 +1907,17 @@
       } catch (err) {}
     }
     realtimeChannel = null;
+    realtimeUserId = null;
+    realtimeStatus = 'disconnected';
   }
 
   function subscribeRealtime(userId) {
     unsubscribeRealtime();
     const supabase = hooks.getSupabase();
     if (!supabase || !userId) return;
+
+    realtimeUserId = userId;
+    realtimeStatus = 'subscribing';
 
     const onRemoteChange = () => {
       if (Date.now() - lastLocalPushAt < 1800 || syncBusy) return;
@@ -1798,10 +1938,75 @@
         { event: '*', schema: 'public', table: 'asset_journal', filter: `user_id=eq.${userId}` },
         onRemoteChange
       )
-      .subscribe();
+      .subscribe((status) => {
+        realtimeStatus = status || 'disconnected';
+      });
+  }
+
+  function ensureRealtimeSubscribed(userId) {
+    if (!userId) return;
+    if (!realtimeChannel || realtimeUserId !== userId || realtimeStatus !== 'SUBSCRIBED') {
+      subscribeRealtime(userId);
+    }
+  }
+
+  function exportPriceOverrides() {
+    return {
+      manualPrices: { ...manualPrices },
+      rdpuCalibrations: JSON.parse(JSON.stringify(rdpuCalibrations || {})),
+      bondPricePcts: { ...bondPricePcts }
+    };
+  }
+
+  function importPriceOverrides(raw) {
+    if (!raw || typeof raw !== 'object') return false;
+    let changed = false;
+    if (raw.manualPrices && typeof raw.manualPrices === 'object' && !Array.isArray(raw.manualPrices)) {
+      const nextManual = {};
+      Object.keys(raw.manualPrices).forEach((k) => {
+        const num = Number(raw.manualPrices[k]);
+        if (isFinite(num) && num >= 0) nextManual[k] = num;
+      });
+      manualPrices = nextManual;
+      saveManualPrices();
+      changed = true;
+    }
+    if (raw.rdpuCalibrations && typeof raw.rdpuCalibrations === 'object' && !Array.isArray(raw.rdpuCalibrations)) {
+      const nextCal = {};
+      Object.keys(raw.rdpuCalibrations).forEach((k) => {
+        const item = raw.rdpuCalibrations[k];
+        if (item && typeof item === 'object' && isFinite(Number(item.valueIdr)) && Number(item.valueIdr) >= 0) {
+          nextCal[k] = {
+            valueIdr: Math.round(Number(item.valueIdr)),
+            dateIso: String(item.dateIso || getTodayIso()),
+            offsetIdr: Math.round(Number(item.offsetIdr) || 0)
+          };
+        }
+      });
+      rdpuCalibrations = nextCal;
+      saveRdpuCalibrations();
+      changed = true;
+    }
+    if (raw.bondPricePcts && typeof raw.bondPricePcts === 'object' && !Array.isArray(raw.bondPricePcts)) {
+      const nextBond = {};
+      Object.keys(raw.bondPricePcts).forEach((k) => {
+        const num = Number(raw.bondPricePcts[k]);
+        if (isFinite(num) && num > 0 && Math.abs(num - 100) > 1e-6) {
+          nextBond[k] = Math.round(num * 1000) / 1000;
+        }
+      });
+      bondPricePcts = nextBond;
+      saveBondPricePcts();
+      changed = true;
+    }
+    if (changed) {
+      hooks.onChange();
+    }
+    return changed;
   }
 
   function clearLocalOnSignOut() {
+    clearSyncRetryTimer();
     unsubscribeRealtime();
     entries = [];
     manualPrices = {};
@@ -1809,6 +2014,8 @@
     rdpuSipConfig = null;
     bondPricePcts = {};
     pendingQueue = { upserts: [], deletes: [] };
+    lastSyncError = null;
+    syncRetryAttempt = 0;
     try {
       localStorage.removeItem(JOURNAL_STORAGE_KEY);
       localStorage.removeItem(PRICES_STORAGE_KEY);
@@ -1818,6 +2025,7 @@
       localStorage.removeItem(BOND_PRICE_PCT_STORAGE_KEY);
     } catch (err) {}
     hooks.onChange();
+    notifySyncStatus();
   }
 
   // --------------------------------------------------------------------------
@@ -1846,9 +2054,14 @@
           .insert(toSupabaseRow(entry, user.id));
         if (error) throw error;
         lastLocalPushAt = Date.now();
+        if (pendingQueue.upserts.length === 0 && pendingQueue.deletes.length === 0) {
+          lastSyncError = null;
+        }
+        notifySyncStatus();
         return { ok: true, synced: true, entry };
       } catch (err) {
         console.warn('[AssetJournalStore] createTransaction cloud error:', err);
+        lastSyncError = (err && err.message) ? err.message : 'Gagal menyimpan transaksi ke cloud';
         queueUpsert(entry.id);
         return { ok: true, synced: false, entry, error: err };
       }
@@ -1895,9 +2108,14 @@
           if (insertErr) throw insertErr;
         }
         lastLocalPushAt = Date.now();
+        if (pendingQueue.upserts.length === 0 && pendingQueue.deletes.length === 0) {
+          lastSyncError = null;
+        }
+        notifySyncStatus();
         return { ok: true, synced: true, entry: updated };
       } catch (err) {
         console.warn('[AssetJournalStore] updateTransaction cloud error:', err);
+        lastSyncError = (err && err.message) ? err.message : 'Gagal memperbarui transaksi di cloud';
         queueUpsert(updated.id);
         return { ok: true, synced: false, entry: updated, error: err };
       }
@@ -1908,12 +2126,15 @@
   }
 
   async function clearAllTransactions() {
+    clearSyncRetryTimer();
     entries = [];
     manualPrices = {};
     rdpuCalibrations = {};
     rdpuSipConfig = null;
     bondPricePcts = {};
     pendingQueue = { upserts: [], deletes: [] };
+    lastSyncError = null;
+    syncRetryAttempt = 0;
     try {
       localStorage.removeItem(JOURNAL_STORAGE_KEY);
       localStorage.removeItem(PRICES_STORAGE_KEY);
@@ -1923,6 +2144,7 @@
       localStorage.removeItem(BOND_PRICE_PCT_STORAGE_KEY);
     } catch (err) {}
     hooks.onChange();
+    notifySyncStatus();
 
     const supabase = hooks.getSupabase();
     const user = hooks.getUser();
@@ -1937,6 +2159,8 @@
         return { ok: true, synced: true };
       } catch (err) {
         console.warn('[AssetJournalStore] clearAllTransactions cloud error:', err);
+        lastSyncError = (err && err.message) ? err.message : 'Gagal menghapus jurnal aset di cloud';
+        notifySyncStatus();
         return { ok: false, synced: false, error: err };
       }
     }
@@ -1962,9 +2186,14 @@
           .eq('user_id', user.id);
         if (error) throw error;
         lastLocalPushAt = Date.now();
+        if (pendingQueue.upserts.length === 0 && pendingQueue.deletes.length === 0) {
+          lastSyncError = null;
+        }
+        notifySyncStatus();
         return { ok: true, synced: true };
       } catch (err) {
         console.warn('[AssetJournalStore] deleteTransaction cloud error:', err);
+        lastSyncError = (err && err.message) ? err.message : 'Gagal menghapus transaksi di cloud';
         queueDelete(id);
         return { ok: true, synced: false, error: err };
       }
@@ -2005,9 +2234,14 @@
           .upsert(toSupabaseRow(entry, user.id), { onConflict: 'id' });
         if (error) throw error;
         lastLocalPushAt = Date.now();
+        if (pendingQueue.upserts.length === 0 && pendingQueue.deletes.length === 0) {
+          lastSyncError = null;
+        }
+        notifySyncStatus();
         return { ok: true, synced: true, entry };
       } catch (err) {
         console.warn('[AssetJournalStore] restoreTransaction cloud error:', err);
+        lastSyncError = (err && err.message) ? err.message : 'Gagal memulihkan transaksi ke cloud';
         queueUpsert(entry.id);
         return { ok: true, synced: false, entry, error: err };
       }
@@ -2036,6 +2270,7 @@
       manualPrices[key] = num;
     }
     saveManualPrices();
+    hooks.onPriceOverridesChange();
     hooks.onChange();
   }
 
@@ -2777,8 +3012,12 @@
     computeAssetPortfolio,
     pullFromCloud,
     flushPendingSync,
+    getSyncStatus,
     subscribeRealtime,
+    ensureRealtimeSubscribed,
     unsubscribeRealtime,
+    exportPriceOverrides,
+    importPriceOverrides,
     clearLocalOnSignOut
   };
 })(window);

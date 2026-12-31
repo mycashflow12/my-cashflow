@@ -1244,16 +1244,78 @@
 
   const SUPABASE_URL = 'https://yvfwwlzzeplqroywhesu.supabase.co';
   const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_9aemzwYWlyr_tTIAq_abKQ_hxQNTxHG';
+  const PENDING_CLOUD_SYNC_STORAGE_KEY = 'my_cashflow_pending_cloud_sync_v1';
+  const RESUME_SYNC_THROTTLE_MS = 8000;
 
   let supabaseClient = null;
   let realtimeChannel = null;
+  let realtimeUserId = null;
+  let realtimeStatus = 'disconnected';
   let cloudSyncTimer = null;
+  let cloudRetryTimer = null;
+  let cloudRetryAttempt = 0;
   let remotePullTimer = null;
   let isApplyingRemote = false;
   let isPushingCloud = false;
   let pendingCloudSync = false;
   let lastLocalPushAt = 0;
+  let lastResumeSyncAt = 0;
+  let resumeSyncInFlight = false;
   let activeAuthUserId = null;
+
+  function loadPersistedPendingCloudSync(userId) {
+    if (!userId) return false;
+    try {
+      const raw = localStorage.getItem(PENDING_CLOUD_SYNC_STORAGE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && parsed.pending && parsed.userId === userId);
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function setPendingCloudSync(flag, userIdOverride = null) {
+    pendingCloudSync = Boolean(flag);
+    const uidVal = userIdOverride || (state.auth && state.auth.user ? state.auth.user.id : activeAuthUserId);
+    try {
+      if (pendingCloudSync && uidVal) {
+        localStorage.setItem(PENDING_CLOUD_SYNC_STORAGE_KEY, JSON.stringify({
+          pending: true,
+          userId: uidVal,
+          updatedAt: new Date().toISOString()
+        }));
+      } else if (!pendingCloudSync) {
+        localStorage.removeItem(PENDING_CLOUD_SYNC_STORAGE_KEY);
+      }
+    } catch (err) {}
+  }
+
+  function clearCloudRetryTimer() {
+    if (cloudRetryTimer) {
+      clearTimeout(cloudRetryTimer);
+      cloudRetryTimer = null;
+    }
+  }
+
+  function scheduleCloudRetry() {
+    if (!pendingCloudSync || !supabaseClient || !state.auth.user) {
+      clearCloudRetryTimer();
+      cloudRetryAttempt = 0;
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (cloudRetryTimer) return;
+    const delays = [5000, 12000, 25000, 45000];
+    const delayMs = delays[Math.min(cloudRetryAttempt, delays.length - 1)];
+    cloudRetryAttempt += 1;
+    cloudRetryTimer = setTimeout(() => {
+      cloudRetryTimer = null;
+      if (pendingCloudSync && supabaseClient && state.auth.user && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        pushStateToCloud();
+      }
+    }, delayMs);
+  }
 
   function getOAuthRedirectUrl() {
     return window.location.origin + window.location.pathname;
@@ -1374,6 +1436,15 @@
         if (remoteInit && typeof remoteInit.includeCashEmergencyInTotalAssets === 'boolean') {
           state.includeCashEmergencyInTotalAssets = remoteInit.includeCashEmergencyInTotalAssets;
         }
+        if (
+          remoteInit
+          && remoteInit.assetPriceOverrides
+          && typeof remoteInit.assetPriceOverrides === 'object'
+          && window.AssetJournalStore
+          && typeof window.AssetJournalStore.importPriceOverrides === 'function'
+        ) {
+          window.AssetJournalStore.importPriceOverrides(remoteInit.assetPriceOverrides);
+        }
         try {
           localStorage.setItem(HIDE_ZERO_INSTRUMENTS_STORAGE_KEY, state.hideZeroInstruments ? '1' : '0');
           localStorage.setItem(HIDE_ZERO_ALLOCATIONS_STORAGE_KEY, state.hideZeroAllocations ? '1' : '0');
@@ -1428,7 +1499,8 @@
 
   function scheduleCloudSync() {
     if (!supabaseClient || !state.auth.user || isApplyingRemote) return;
-    pendingCloudSync = true;
+    setPendingCloudSync(true);
+    clearCloudRetryTimer();
     if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
     cloudSyncTimer = setTimeout(() => {
       cloudSyncTimer = null;
@@ -1436,21 +1508,39 @@
     }, 450);
   }
 
+  function flushPendingCloudNow() {
+    if (!supabaseClient || !state.auth.user) return false;
+    if (cloudSyncTimer) {
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = null;
+    }
+    if (pendingCloudSync && !isPushingCloud && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      pushStateToCloud();
+      return true;
+    }
+    return false;
+  }
+
   async function pushStateToCloud(opts = {}) {
     if (!supabaseClient || !state.auth.user) return false;
+    if (cloudSyncTimer) {
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = null;
+    }
+    clearCloudRetryTimer();
     if (isPushingCloud) {
-      pendingCloudSync = true;
+      setPendingCloudSync(true);
       return false;
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      pendingCloudSync = true;
+      setPendingCloudSync(true);
       state.auth.syncStatus = 'offline';
       if (state.activeTab === 'data') renderDataTab();
       return false;
     }
 
     isPushingCloud = true;
-    pendingCloudSync = false;
+    setPendingCloudSync(false);
     state.auth.syncStatus = 'syncing';
     state.auth.syncError = null;
     if (state.activeTab === 'data') renderDataTab();
@@ -1471,6 +1561,9 @@
       normalizedInitForCloud.hideZeroAllocations = Boolean(state.hideZeroAllocations);
       normalizedInitForCloud.includeRdpuInEmergency = Boolean(state.includeRdpuInEmergency);
       normalizedInitForCloud.includeCashEmergencyInTotalAssets = state.includeCashEmergencyInTotalAssets !== false;
+      if (window.AssetJournalStore && typeof window.AssetJournalStore.exportPriceOverrides === 'function') {
+        normalizedInitForCloud.assetPriceOverrides = window.AssetJournalStore.exportPriceOverrides();
+      }
       const settingsPayload = {
         user_id: userId,
         initial_assets: normalizedInitForCloud,
@@ -1527,6 +1620,7 @@
       }
 
       lastLocalPushAt = Date.now();
+      cloudRetryAttempt = 0;
       state.auth.syncStatus = 'synced';
       state.auth.lastSyncedAt = new Date().toISOString();
       state.auth.syncError = null;
@@ -1534,7 +1628,7 @@
       return true;
     } catch (err) {
       console.warn('Gagal sinkronisasi ke Supabase:', err);
-      pendingCloudSync = true;
+      setPendingCloudSync(true);
       state.auth.syncStatus = (typeof navigator !== 'undefined' && navigator.onLine === false) ? 'offline' : 'error';
       state.auth.syncError = (err && err.message) ? err.message : 'Gagal menyinkronkan data';
       if (opts.showErrorToast) showToast('Sinkronisasi tertunda — data tetap tersimpan lokal');
@@ -1542,15 +1636,33 @@
     } finally {
       isPushingCloud = false;
       if (state.activeTab === 'data') renderDataTab();
-      if (pendingCloudSync && typeof navigator !== 'undefined' && navigator.onLine !== false && state.auth.syncStatus === 'synced') {
-        scheduleCloudSync();
+      if (pendingCloudSync && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        if (state.auth.syncStatus === 'synced') {
+          scheduleCloudSync();
+        } else {
+          scheduleCloudRetry();
+        }
       }
     }
   }
 
   async function pullStateFromCloud(opts = {}) {
-    if (!supabaseClient || !state.auth.user) return;
+    if (!supabaseClient || !state.auth.user) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      state.auth.syncStatus = 'offline';
+      if (state.activeTab === 'data') renderDataTab();
+      return false;
+    }
     const userId = state.auth.user.id;
+
+    // Never overwrite unsynced local changes before pushing them up first
+    if ((pendingCloudSync || cloudSyncTimer) && !opts.skipFlush) {
+      const pushed = await pushStateToCloud({ showErrorToast: Boolean(opts.manual) });
+      if (!pushed && !opts.forceOverwriteLocal) {
+        return false;
+      }
+    }
+
     state.auth.syncStatus = 'syncing';
     state.auth.syncError = null;
     if (state.activeTab === 'data') renderDataTab();
@@ -1584,7 +1696,7 @@
         state.auth.lastSyncedAt = new Date().toISOString();
         if (opts.isInitialLogin && !opts.silentToast) {
           showToast('Data berhasil disinkronkan dari cloud');
-        } else if (opts.manual) {
+        } else if (opts.manual && !opts.suppressToast) {
           showToast('Data cloud sudah terbaru');
         }
       } else {
@@ -1624,16 +1736,18 @@
           renderAll();
           if (opts.isInitialLogin && !opts.silentToast) {
             showToast('Akun Google terhubung ke cloud');
-          } else if (opts.manual) {
+          } else if (opts.manual && !opts.suppressToast) {
             showToast('Data cloud sudah terbaru');
           }
         }
       }
+      return true;
     } catch (err) {
       console.warn('Gagal memuat data dari Supabase:', err);
       state.auth.syncStatus = (typeof navigator !== 'undefined' && navigator.onLine === false) ? 'offline' : 'error';
       state.auth.syncError = (err && err.message) ? err.message : 'Gagal memuat data cloud';
-      if (opts.manual) showToast('Gagal terhubung ke cloud — menampilkan data lokal');
+      if (opts.manual && !opts.suppressToast) showToast('Gagal terhubung ke cloud — menampilkan data lokal');
+      return false;
     } finally {
       if (state.activeTab === 'data') renderDataTab();
     }
@@ -1646,11 +1760,16 @@
       } catch (err) {}
     }
     realtimeChannel = null;
+    realtimeUserId = null;
+    realtimeStatus = 'disconnected';
   }
 
   function subscribeRealtime(userId) {
     unsubscribeRealtime();
     if (!supabaseClient || !userId) return;
+
+    realtimeUserId = userId;
+    realtimeStatus = 'subscribing';
 
     const onRemoteChange = () => {
       // Ignore echoes immediately following our own push
@@ -1683,7 +1802,83 @@
           fetchAccessProfile({ silent: true });
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        realtimeStatus = status || 'disconnected';
+      });
+  }
+
+  function ensureRealtimeSubscribed(userId) {
+    if (!userId || !supabaseClient) return;
+    if (!realtimeChannel || realtimeUserId !== userId || realtimeStatus !== 'SUBSCRIBED') {
+      subscribeRealtime(userId);
+    }
+    if (window.AssetJournalStore && typeof window.AssetJournalStore.ensureRealtimeSubscribed === 'function') {
+      window.AssetJournalStore.ensureRealtimeSubscribed(userId);
+    }
+  }
+
+  async function syncAllWithCloud(opts = {}) {
+    if (!supabaseClient || !state.auth.user) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (opts.manual) showToast('Sedang offline — sinkronisasi berjalan otomatis saat online');
+      return false;
+    }
+
+    const now = Date.now();
+    if (opts.throttled && (resumeSyncInFlight || (now - lastResumeSyncAt) < RESUME_SYNC_THROTTLE_MS)) {
+      return false;
+    }
+    if (resumeSyncInFlight && !opts.manual) return false;
+
+    resumeSyncInFlight = true;
+    lastResumeSyncAt = now;
+    const userId = state.auth.user.id;
+
+    try {
+      ensureRealtimeSubscribed(userId);
+
+      const stateSyncOk = await pullStateFromCloud({
+        isInitialLogin: false,
+        manual: Boolean(opts.manual),
+        suppressToast: true
+      });
+
+      let journalSyncOk = true;
+      if (window.AssetJournalStore && typeof window.AssetJournalStore.pullFromCloud === 'function') {
+        journalSyncOk = await window.AssetJournalStore.pullFromCloud();
+      }
+
+      if (opts.refreshPrices !== false) {
+        const forcePrices = Boolean(opts.forceRefreshPrices);
+        fetchUsdToIdr(forcePrices);
+        if (window.AssetJournalStore) {
+          if (window.AssetJournalStore.fetchBtcIdrPrice) window.AssetJournalStore.fetchBtcIdrPrice(forcePrices);
+          if (window.AssetJournalStore.fetchIdxPricesForAsset) window.AssetJournalStore.fetchIdxPricesForAsset(forcePrices);
+          if (window.AssetJournalStore.fetchUsPricesForAsset) window.AssetJournalStore.fetchUsPricesForAsset(forcePrices);
+        }
+      }
+
+      const jStatus = (window.AssetJournalStore && typeof window.AssetJournalStore.getSyncStatus === 'function')
+        ? window.AssetJournalStore.getSyncStatus()
+        : { pendingCount: 0, lastError: null };
+
+      if (opts.manual) {
+        if (stateSyncOk && journalSyncOk && jStatus.pendingCount === 0) {
+          showToast('Semua data & harga pasar sudah tersinkron terbaru');
+        } else if (jStatus.pendingCount > 0) {
+          showToast(`Masih ada ${jStatus.pendingCount} transaksi jurnal menunggu sinkronisasi cloud`, { force: true, duration: 4000 });
+        } else {
+          showToast('Sebagian data belum tersinkron — coba lagi beberapa saat', { force: true });
+        }
+      } else if (opts.toastOnSuccess && stateSyncOk && journalSyncOk && jStatus.pendingCount === 0) {
+        showToast(opts.toastOnSuccess);
+      }
+
+      return Boolean(stateSyncOk && journalSyncOk && jStatus.pendingCount === 0);
+    } finally {
+      resumeSyncInFlight = false;
+      if (state.activeTab === 'data') renderDataTab();
+    }
   }
 
   // ==========================================================================
@@ -2432,6 +2627,9 @@
     const isLaunchLoader = AppLoader.isVisible() && AppLoader.getMode() === 'launch';
 
     if (isNewSession) {
+      if (loadPersistedPendingCloudSync(user.id)) {
+        pendingCloudSync = true;
+      }
       if (isOAuthLoader) {
         AppLoader.markOAuthVerified(user);
       }
@@ -2530,6 +2728,7 @@
       localStorage.removeItem(FX_URL_STORAGE_KEY);
       localStorage.removeItem(EQUITY_SNAPSHOTS_STORAGE_KEY);
       localStorage.removeItem(PORTFOLIO_EQUITY_SNAPSHOTS_STORAGE_KEY);
+      localStorage.removeItem(PENDING_CLOUD_SYNC_STORAGE_KEY);
     } catch (err) {}
     state.hideBalance = false;
     state.hideZeroInstruments = false;
@@ -2587,8 +2786,9 @@
       clearTimeout(cloudSyncTimer);
       cloudSyncTimer = null;
     }
+    clearCloudRetryTimer();
     unsubscribeRealtime();
-    pendingCloudSync = false;
+    setPendingCloudSync(false);
     state.auth.busy = true;
     if (state.activeTab === 'data') renderDataTab();
     AppLoader.show('logout');
@@ -2647,7 +2847,11 @@
 
       supabaseClient.auth.onAuthStateChange((event, session) => {
         if (session && session.user) {
+          const alreadyActive = activeAuthUserId === session.user.id;
           handleSignedInUser(session.user);
+          if (alreadyActive && event === 'TOKEN_REFRESHED') {
+            syncAllWithCloud({ throttled: true, refreshPrices: false });
+          }
         } else if (event === 'SIGNED_OUT') {
           const hadSignedInUser = Boolean(activeAuthUserId || state.auth.user);
           activeAuthUserId = null;
@@ -9041,22 +9245,32 @@
   function renderAuthCard() {
     const user = state.auth.user;
     const status = state.auth.syncStatus;
+    const journalSync = (window.AssetJournalStore && typeof window.AssetJournalStore.getSyncStatus === 'function')
+      ? window.AssetJournalStore.getSyncStatus()
+      : { pendingCount: 0, syncing: false, lastError: null };
+    const isSyncingNow = status === 'syncing' || Boolean(journalSync.syncing) || resumeSyncInFlight;
+    const hasPendingJournal = Number(journalSync.pendingCount) > 0;
+    const hasPendingAny = Boolean(pendingCloudSync) || hasPendingJournal;
+    const syncErrorMsg = state.auth.syncError || journalSync.lastError || null;
 
     let badgeClass = 'is-local';
     let badgeText = 'Mode Lokal';
     if (user) {
-      if (status === 'syncing') {
+      if (isSyncingNow) {
         badgeClass = 'is-syncing';
         badgeText = 'Menyinkronkan...';
+      } else if (status === 'offline' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        badgeClass = 'is-offline';
+        badgeText = hasPendingJournal ? `Offline (${journalSync.pendingCount} Antre)` : 'Offline (Antre Sync)';
+      } else if (status === 'error' || (hasPendingJournal && journalSync.lastError)) {
+        badgeClass = 'is-error';
+        badgeText = hasPendingJournal ? `Gagal Sync (${journalSync.pendingCount})` : 'Gagal Sync';
+      } else if (hasPendingAny) {
+        badgeClass = 'is-offline';
+        badgeText = hasPendingJournal ? `Antre Sync (${journalSync.pendingCount})` : 'Menunggu Sync';
       } else if (status === 'synced') {
         badgeClass = 'is-synced';
         badgeText = 'Tersinkron Cloud';
-      } else if (status === 'offline') {
-        badgeClass = 'is-offline';
-        badgeText = 'Offline (Antre Sync)';
-      } else if (status === 'error') {
-        badgeClass = 'is-error';
-        badgeText = 'Gagal Sync';
       } else {
         badgeClass = 'is-synced';
         badgeText = 'Terhubung';
@@ -9103,6 +9317,13 @@
         `;
       }
 
+      const pendingMetaNote = hasPendingJournal
+        ? ` <strong>${journalSync.pendingCount} transaksi jurnal</strong> belum tersinkron ke cloud — ketuk <em>Sinkronkan Sekarang</em>.`
+        : (pendingCloudSync ? ' Ada perubahan lokal menunggu sinkronisasi ke cloud.' : '');
+      const errorMetaNote = syncErrorMsg && (status === 'error' || hasPendingJournal)
+        ? ` Detail: ${escapeHtml(String(syncErrorMsg).slice(0, 120))}.`
+        : '';
+
       return `
         <section class="card" data-onboarding-target="account-cloud">
           <div class="section-head">
@@ -9130,11 +9351,11 @@
             </button>
           </div>
           <p class="auth-sync-meta">
-            Data otomatis tersinkron secara realtime dan dilindungi akses privat (hanya akun Anda yang dapat mengakses).${lastSync ? ` Terakhir sinkron: <strong class="tabular">${escapeHtml(lastSync)}</strong>.` : ''}
+            Data otomatis tersinkron secara realtime dan dilindungi akses privat (hanya akun Anda yang dapat mengakses).${lastSync ? ` Terakhir sinkron: <strong class="tabular">${escapeHtml(lastSync)}</strong>.` : ''}${pendingMetaNote}${errorMetaNote}
           </p>
           <div class="auth-actions-row">
-            <button type="button" class="btn-secondary auth-sync-btn" data-action="sync-cloud-now" ${status === 'syncing' || state.auth.busy ? 'disabled' : ''}>
-              ${status === 'syncing' ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}
+            <button type="button" class="btn-secondary auth-sync-btn" data-action="sync-cloud-now" ${isSyncingNow || state.auth.busy ? 'disabled' : ''}>
+              ${isSyncingNow ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}
             </button>
           </div>
         </section>
@@ -13406,14 +13627,7 @@
         openGoalHistoryModal();
       } else if (action === 'sync-cloud-now') {
         if (state.auth.user) {
-          if (pendingCloudSync) {
-            pushStateToCloud({ toast: 'Data berhasil disinkronkan ke cloud', showErrorToast: true });
-          } else {
-            pullStateFromCloud({ manual: true });
-          }
-          if (window.AssetJournalStore) {
-            window.AssetJournalStore.pullFromCloud();
-          }
+          syncAllWithCloud({ manual: true, forceRefreshPrices: true });
         }
       } else if (action === 'google-logout') {
         openModal(`
@@ -13540,26 +13754,28 @@
     });
 
     window.addEventListener('online', () => {
-      fetchUsdToIdr(false);
-      if (window.AssetJournalStore && window.AssetJournalStore.fetchBtcIdrPrice) {
-        window.AssetJournalStore.fetchBtcIdrPrice(false);
-      }
-      if (window.AssetJournalStore && window.AssetJournalStore.fetchIdxPricesForAsset) {
-        window.AssetJournalStore.fetchIdxPricesForAsset(false);
-      }
-      if (window.AssetJournalStore && window.AssetJournalStore.fetchUsPricesForAsset) {
-        window.AssetJournalStore.fetchUsPricesForAsset(false);
-      }
       if (state.auth.user) {
-        if (pendingCloudSync) {
-          pushStateToCloud({ toast: 'Kembali online — data tersinkron ke cloud' });
-        } else {
-          pullStateFromCloud({ isInitialLogin: false, manual: false });
+        const hadPending = Boolean(pendingCloudSync) || (
+          window.AssetJournalStore
+          && typeof window.AssetJournalStore.getSyncStatus === 'function'
+          && window.AssetJournalStore.getSyncStatus().pendingCount > 0
+        );
+        syncAllWithCloud({
+          manual: false,
+          refreshPrices: true,
+          forceRefreshPrices: false,
+          toastOnSuccess: hadPending ? 'Kembali online — data tersinkron ke cloud' : null
+        });
+      } else {
+        fetchUsdToIdr(false);
+        if (window.AssetJournalStore && window.AssetJournalStore.fetchBtcIdrPrice) {
+          window.AssetJournalStore.fetchBtcIdrPrice(false);
         }
-        if (window.AssetJournalStore) {
-          window.AssetJournalStore.flushPendingSync().then(() => {
-            window.AssetJournalStore.pullFromCloud();
-          });
+        if (window.AssetJournalStore && window.AssetJournalStore.fetchIdxPricesForAsset) {
+          window.AssetJournalStore.fetchIdxPricesForAsset(false);
+        }
+        if (window.AssetJournalStore && window.AssetJournalStore.fetchUsPricesForAsset) {
+          window.AssetJournalStore.fetchUsPricesForAsset(false);
         }
       }
     });
@@ -14398,6 +14614,8 @@
             renderAnalytics();
           } else if (state.activeTab === 'ai' && window.ChatAIUI) {
             window.ChatAIUI.render();
+          } else if (state.activeTab === 'data') {
+            renderDataTab();
           }
         },
         onMarketPriceChange: () => {
@@ -14408,6 +14626,14 @@
           } else if (state.activeTab === 'analytics') {
             renderAnalytics();
           }
+        },
+        onSyncStatusChange: () => {
+          if (state.activeTab === 'data') {
+            renderDataTab();
+          }
+        },
+        onPriceOverridesChange: () => {
+          scheduleCloudSync();
         },
         onToast: showToast
       });
@@ -14563,6 +14789,32 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         touchUserActivity(false);
+        if (state.auth.user) {
+          syncAllWithCloud({ throttled: true, refreshPrices: true, forceRefreshPrices: false });
+        } else {
+          fetchUsdToIdr(false);
+          if (window.AssetJournalStore) {
+            if (window.AssetJournalStore.fetchBtcIdrPrice) window.AssetJournalStore.fetchBtcIdrPrice(false);
+            if (window.AssetJournalStore.fetchIdxPricesForAsset) window.AssetJournalStore.fetchIdxPricesForAsset(false);
+            if (window.AssetJournalStore.fetchUsPricesForAsset) window.AssetJournalStore.fetchUsPricesForAsset(false);
+          }
+        }
+      } else if (document.visibilityState === 'hidden') {
+        flushPendingCloudNow();
+        if (window.AssetJournalStore && typeof window.AssetJournalStore.flushPendingSync === 'function') {
+          window.AssetJournalStore.flushPendingSync();
+        }
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (state.auth.user) {
+        syncAllWithCloud({ throttled: true, refreshPrices: true, forceRefreshPrices: false });
+      }
+    });
+    window.addEventListener('pagehide', () => {
+      flushPendingCloudNow();
+      if (window.AssetJournalStore && typeof window.AssetJournalStore.flushPendingSync === 'function') {
+        window.AssetJournalStore.flushPendingSync();
       }
     });
     document.addEventListener('pointerdown', () => {
@@ -14585,6 +14837,9 @@
         AppLoader.clearOAuthPendingFlag();
         AppLoader.hide({ revealApp: false, immediate: true });
         if (state.activeTab === 'data') renderDataTab();
+      }
+      if (event && event.persisted && state.auth.user) {
+        syncAllWithCloud({ throttled: true, refreshPrices: true, forceRefreshPrices: false });
       }
     });
     initSupabaseAuth();

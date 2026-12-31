@@ -3534,14 +3534,25 @@
           note: noteText
         };
 
+        let res = null;
         if (isEdit) {
-          await store.updateTransaction(editTx.id, payload);
+          res = await store.updateTransaction(editTx.id, payload);
         } else {
-          await store.createTransaction(payload);
+          res = await store.createTransaction(payload);
         }
 
         ctx.closeModal();
         render();
+        if (res && res.ok) {
+          const msg = isEdit ? 'Pemakaian Dana Darurat diperbarui' : 'Pemakaian Dana Darurat dicatat';
+          if (res.synced) {
+            ctx.showToast(`${msg} & tersinkron ke cloud`);
+          } else if (ctx.getAuthUser && ctx.getAuthUser()) {
+            ctx.showToast(`${msg} (tersimpan lokal — menunggu sync cloud)`, { force: true, duration: 4000 });
+          } else {
+            ctx.showToast(`${msg} (tersimpan lokal)`);
+          }
+        }
       });
     }
   }
