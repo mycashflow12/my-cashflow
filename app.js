@@ -10767,6 +10767,48 @@
 
   let numericAutofillSeq = 0;
 
+  function isNumericNominalInput(inp) {
+    if (!inp || inp.tagName !== 'INPUT') return false;
+    if (inp.readOnly || inp.disabled) return false;
+    const im = (inp.getAttribute('inputmode') || '').toLowerCase();
+    const tp = (inp.getAttribute('type') || '').toLowerCase();
+    return im === 'numeric' || im === 'decimal' || tp === 'number';
+  }
+
+  function clearLeadingZeroOnFocus(inp) {
+    if (!isNumericNominalInput(inp)) return;
+    if (inp.value.trim() === '0') {
+      inp.dataset.gfZeroRestorable = '1';
+      inp.value = '';
+    }
+  }
+
+  function restoreClearedZeroOnBlur(inp) {
+    if (!inp || inp.tagName !== 'INPUT') return;
+    if (inp.dataset.gfZeroRestorable !== '1') return;
+    delete inp.dataset.gfZeroRestorable;
+    if (inp.value.trim() === '') {
+      inp.value = '0';
+    }
+  }
+
+  function stripLeadingZeroOnInput(inp) {
+    if (!isNumericNominalInput(inp)) return;
+    const tp = (inp.getAttribute('type') || 'text').toLowerCase();
+    if (tp === 'number') return;
+    const raw = String(inp.value || '');
+    if (!/^0+\d/.test(raw)) return;
+    const sel = inp.selectionStart;
+    const next = raw.replace(/^0+(?=\d)/, '');
+    inp.value = next;
+    if (sel != null && document.activeElement === inp && typeof inp.setSelectionRange === 'function') {
+      const nextPos = Math.max(0, sel - (raw.length - next.length));
+      try {
+        inp.setSelectionRange(nextPos, nextPos);
+      } catch (_) {}
+    }
+  }
+
   function applyNoAutofillToNumericInput(inp) {
     if (!inp || inp.tagName !== 'INPUT') return;
     const im = (inp.getAttribute('inputmode') || '').toLowerCase();
@@ -13668,8 +13710,21 @@
     document.addEventListener('focusin', (e) => {
       if (e.target && e.target.tagName === 'INPUT') {
         applyNoAutofillToNumericInput(e.target);
+        clearLeadingZeroOnFocus(e.target);
       }
     });
+
+    document.addEventListener('focusout', (e) => {
+      if (e.target && e.target.tagName === 'INPUT') {
+        restoreClearedZeroOnBlur(e.target);
+      }
+    });
+
+    document.addEventListener('input', (e) => {
+      if (e.target && e.target.tagName === 'INPUT') {
+        stripLeadingZeroOnInput(e.target);
+      }
+    }, true);
 
     document.addEventListener('input', (e) => {
       if (e.target && e.target.classList && e.target.classList.contains('initial-cash-input')) {
