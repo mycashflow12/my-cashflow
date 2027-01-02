@@ -306,7 +306,7 @@ Panduan Analisis Emiten (portfolio.holdings), Bobot Alokasi (weightPct, portfoli
 - Untuk pertanyaan terkait **Dana Darurat** dan **Runway**, selalu rujuk langsung **emergencyFundTotal**, **runwayMonths**, **runwayTargetMonths**, dan **includeRdpuInEmergency** (serta rincian emergencyFund). Jika includeRdpuInEmergency bernilai true, sebutkan bahwa angka Dana Darurat & Runway sudah menyertakan saldo RDPU (emergencyFund.rdpuAmountIdr), namun RDPU tetap terhitung sebagai instrumen Investasi pada total aset/bobot portofolio (portfolio.totalPortfolioIdr) tanpa double counting.
 
 Panduan transaksi aset & umum:
-- Untuk Saham ID, 1 Lot = 100 lembar; pastikan "quantity" dalam satuan Lot dan "total_amount" dalam Rupiah (IDR).
+- Untuk Saham ID, 1 Lot = 100 lembar; pastikan "quantity" dalam satuan Lot, "price_per_unit" adalah harga PER LEMBAR dalam Rupiah (BUKAN per Lot dan BUKAN total nominal), dan "total_amount" dalam Rupiah (IDR) = quantity × 100 × price_per_unit.
 - **ATURAN WAJIB US Stock & US ETF ("instrument": "US Stock" atau "US ETF"):**
   - WAJIB set \`"currency": "USD"\` dan \`"unit": "Shares"\`.
   - Nominal transaksi **WAJIB dalam Dollar AS (USD)** dengan angka desimal yang akurat (JANGAN dibulatkan ke bilangan bulat dan JANGAN memasukkan angka Rupiah ke \`total_amount\` atau \`total_usd\`):
@@ -1544,6 +1544,25 @@ Deno.serve(async (req: Request) => {
         } else {
           tx.currency = 'IDR';
           tx.total_idr = safeIdrAmount;
+          const rawQty = Number(tx.quantity ?? tx.lot ?? tx.qty ?? 1);
+          const qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1;
+          const rawPrice = Number(tx.price_per_unit ?? 0);
+          let price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
+          if (safeIdrAmount > 0 && qty > 0) {
+            if (instrument === 'Saham ID') {
+              const expectedIdr = qty * 100 * price;
+              if (price <= 0 || Math.abs(expectedIdr - safeIdrAmount) / safeIdrAmount > 0.15) {
+                price = Math.round(safeIdrAmount / (qty * 100));
+              }
+              tx.price_per_unit = price;
+            } else if (instrument === 'BTC' || instrument === 'Gold') {
+              const expectedIdr = qty * price;
+              if (price <= 0 || Math.abs(expectedIdr - safeIdrAmount) / safeIdrAmount > 0.15) {
+                price = Math.round((safeIdrAmount / qty) * 100) / 100;
+              }
+              tx.price_per_unit = price;
+            }
+          }
         }
       } else if (txType === 'expense') {
         const rawCat = String(tx.category ?? '').trim();

@@ -1519,10 +1519,12 @@
     const action = ['buy', 'sell', 'dividend'].includes(raw.action_type) ? raw.action_type : 'buy';
     const ticker = normalizeTicker(cfg.name, raw.ticker);
     const qty = Math.max(0, toNum(raw.quantity, 0));
-    const price = Math.max(0, toNum(raw.price_per_unit, 0));
+    let price = Math.max(0, toNum(raw.price_per_unit, 0));
     const fx = Math.max(0, toNum(raw.fx_rate_idr, cfg.currency === 'USD' ? DEFAULT_USD_RATE : 1));
     const fee = Math.max(0, toNum(raw.fee_idr, 0));
     let totalIdr = Math.max(0, toNum(raw.total_idr, 0));
+    const note = String(raw.note || '').trim();
+    const isWithdraw = WITHDRAW_TAG_RE.test(note);
 
     if (totalIdr <= 0 && action !== 'dividend') {
       if (cfg.group === 'saham_id') {
@@ -1533,6 +1535,31 @@
         totalIdr = Math.round(qty * (price || fx || DEFAULT_USD_RATE));
       } else {
         totalIdr = Math.round(qty * price);
+      }
+    } else if (!isWithdraw && action !== 'dividend' && totalIdr > 0 && qty > 0) {
+      // Self-heal inconsistent price_per_unit (e.g. Saham ID saved as per-lot instead of per-lembar)
+      if (cfg.group === 'saham_id') {
+        const expectedTotal = qty * 100 * price;
+        if (price <= 0 || Math.abs(expectedTotal - totalIdr) / totalIdr > 0.15) {
+          const derived = totalIdr / (qty * 100);
+          price = derived >= 1 ? Math.round(derived) : Math.round(derived * 100) / 100;
+        }
+      } else if (cfg.group === 'unit_idr') {
+        const expectedTotal = qty * price;
+        if (price <= 0 || Math.abs(expectedTotal - totalIdr) / totalIdr > 0.15) {
+          price = Math.round((totalIdr / qty) * 100) / 100;
+        }
+      } else if (cfg.group === 'us_equity') {
+        const effFx = fx > 1000 ? fx : DEFAULT_USD_RATE;
+        const expectedTotal = qty * price * effFx;
+        if (price <= 0 || (fx > 1000 && Math.abs(expectedTotal - totalIdr) / totalIdr > 0.25)) {
+          price = Math.round(((totalIdr / effFx) / qty) * 10000) / 10000;
+        }
+      } else if (cfg.subGroup === 'usd_cash') {
+        const expectedTotal = qty * price;
+        if (price <= 0 || Math.abs(expectedTotal - totalIdr) / totalIdr > 0.15) {
+          price = Math.round(totalIdr / qty);
+        }
       }
     }
 
@@ -1554,7 +1581,7 @@
       fee_idr: Math.round(fee),
       currency: raw.currency === 'USD' || cfg.currency === 'USD' ? 'USD' : 'IDR',
       tx_date: txDate,
-      note: String(raw.note || '').trim(),
+      note,
       created_at: raw.created_at || nowIso,
       updated_at: raw.updated_at || nowIso
     };

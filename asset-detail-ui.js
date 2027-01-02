@@ -399,24 +399,25 @@
       const totalIdr = Math.max(0, Number(tx.total_idr) || 0);
       const fx = Number(tx.fx_rate_idr) > 1000 ? Number(tx.fx_rate_idr) : effectiveUsdRate;
 
-      if (cfg.group === 'saham_id') {
-        if (price > 0) return price * 100; // per lot
-        return qty > 0 ? totalIdr / qty : 0;
-      }
-      if (cfg.group === 'us_equity') {
-        if (price > 0) return price * fx;
-        return qty > 0 ? totalIdr / qty : 0;
-      }
-      if (cfg.subGroup === 'usd_cash') {
-        if (price > 0) return price;
-        return qty > 0 ? totalIdr / qty : fx;
-      }
       if (cfg.subGroup === 'idr_fund') {
         return 0;
       }
+      // Prefer implied IDR unit price from total_idr / qty so historical valuation
+      // stays consistent with Modal Aktif even if price_per_unit was saved in the wrong unit.
+      if (qty > 0 && totalIdr > 0) {
+        return totalIdr / qty;
+      }
+      if (cfg.group === 'saham_id') {
+        return price > 0 ? price * 100 : 0; // per lot fallback
+      }
+      if (cfg.group === 'us_equity') {
+        return price > 0 ? price * fx : 0;
+      }
+      if (cfg.subGroup === 'usd_cash') {
+        return price > 0 ? price : fx;
+      }
       // unit_idr (BTC, Gold)
-      if (price > 0) return price;
-      return qty > 0 ? totalIdr / qty : 0;
+      return price > 0 ? price : 0;
     };
 
     txChrono.forEach((tx) => {

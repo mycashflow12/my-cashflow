@@ -750,6 +750,19 @@
       const feeNum = Number(raw.fee_idr ?? raw.fee ?? 0);
       feeIdr = isFinite(feeNum) && feeNum >= 0 ? Math.round(feeNum) : 0;
       currency = 'IDR';
+      if (isAsset && totalAmount > 0 && quantity > 0) {
+        if (categoryOrInstrument === 'Saham ID') {
+          const expectedIdr = quantity * 100 * pricePerUnit;
+          if (pricePerUnit <= 0 || Math.abs(expectedIdr - totalAmount) / totalAmount > 0.15) {
+            pricePerUnit = Math.round(totalAmount / (quantity * 100));
+          }
+        } else if (categoryOrInstrument === 'BTC' || categoryOrInstrument === 'Gold') {
+          const expectedIdr = quantity * pricePerUnit;
+          if (pricePerUnit <= 0 || Math.abs(expectedIdr - totalAmount) / totalAmount > 0.15) {
+            pricePerUnit = Math.round((totalAmount / quantity) * 100) / 100;
+          }
+        }
+      }
     }
 
     if (isIncome && !note && rawItemName && !isGenericIncomeLabel(rawItemName) && rawItemName.toLowerCase() !== categoryOrInstrument.toLowerCase()) {
@@ -2402,6 +2415,8 @@
 
         const prevQty = Number(tx.quantity) || 0;
         const prevTotalUsd = Number(tx.totalUsd) || 0;
+        const prevTotalAmount = Number(tx.totalAmount) || 0;
+        const prevInst = tx.categoryOrInstrument;
 
         tx.type = nextType;
         tx.date = /^\d{4}-\d{2}-\d{2}$/.test(nextDate) ? nextDate : todayIso();
@@ -2476,6 +2491,28 @@
             tx.feeUsd = 0;
             const nextTotal = Math.round(Number(fd.get('totalAmount') || 0));
             tx.totalAmount = isFinite(nextTotal) && nextTotal > 0 ? nextTotal : 0;
+            const totalChanged = Math.abs(tx.totalAmount - prevTotalAmount) > 0.5;
+            const qtyChanged = Math.abs(tx.quantity - prevQty) > 1e-8;
+            const instChanged = tx.categoryOrInstrument !== prevInst;
+            if (tx.categoryOrInstrument === 'Saham ID') {
+              const curPrice = Number(tx.pricePerUnit) || 0;
+              const expectedIdr = tx.quantity * 100 * curPrice;
+              if (totalChanged || qtyChanged || instChanged || curPrice <= 0 || (tx.totalAmount > 0 && Math.abs(expectedIdr - tx.totalAmount) / tx.totalAmount > 0.15)) {
+                tx.pricePerUnit = tx.quantity > 0 && tx.totalAmount > 0
+                  ? Math.round(tx.totalAmount / (tx.quantity * 100))
+                  : 0;
+              }
+            } else if (tx.categoryOrInstrument === 'BTC' || tx.categoryOrInstrument === 'Gold') {
+              const curPrice = Number(tx.pricePerUnit) || 0;
+              const expectedIdr = tx.quantity * curPrice;
+              if (totalChanged || qtyChanged || instChanged || curPrice <= 0 || (tx.totalAmount > 0 && Math.abs(expectedIdr - tx.totalAmount) / tx.totalAmount > 0.15)) {
+                tx.pricePerUnit = tx.quantity > 0 && tx.totalAmount > 0
+                  ? Math.round((tx.totalAmount / tx.quantity) * 100) / 100
+                  : 0;
+              }
+            } else {
+              tx.pricePerUnit = tx.totalAmount;
+            }
           }
         } else {
           tx.itemName = nextItem || tx.itemName;

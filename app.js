@@ -14485,15 +14485,26 @@
     if (assetName === 'USD Cash') {
       quantity = totalUsd > 0 ? Math.round(totalUsd * 10000) / 10000 : quantity;
       pricePerUnit = fxRate;
-    } else if (pricePerUnit <= 0 && baseTotalIdr > 0 && quantity > 0) {
+    } else if (baseTotalIdr > 0 && quantity > 0) {
       if (assetName === 'Saham ID') {
-        pricePerUnit = Math.round(baseTotalIdr / (quantity * 100));
+        const expectedIdr = quantity * 100 * pricePerUnit;
+        if (pricePerUnit <= 0 || Math.abs(expectedIdr - baseTotalIdr) / baseTotalIdr > 0.15) {
+          pricePerUnit = Math.round(baseTotalIdr / (quantity * 100));
+        }
       } else if (isUsdAsset) {
         const baseUsd = feeAlreadyIncluded && rawFeeUsd > 0
           ? Math.max(0, totalUsd - rawFeeUsd)
           : (totalUsd > 0 ? totalUsd : (baseTotalIdr / fxRate));
-        pricePerUnit = Math.round((baseUsd / quantity) * 10000) / 10000;
-      } else {
+        const expectedUsd = quantity * pricePerUnit;
+        if (pricePerUnit <= 0 || (baseUsd > 0 && Math.abs(expectedUsd - baseUsd) / baseUsd > 0.15)) {
+          pricePerUnit = Math.round((baseUsd / quantity) * 10000) / 10000;
+        }
+      } else if (assetName === 'BTC' || assetName === 'Gold') {
+        const expectedIdr = quantity * pricePerUnit;
+        if (pricePerUnit <= 0 || Math.abs(expectedIdr - baseTotalIdr) / baseTotalIdr > 0.15) {
+          pricePerUnit = Math.round((baseTotalIdr / quantity) * 100) / 100;
+        }
+      } else if (pricePerUnit <= 0) {
         pricePerUnit = Math.round((baseTotalIdr / quantity) * 100) / 100;
       }
     }
